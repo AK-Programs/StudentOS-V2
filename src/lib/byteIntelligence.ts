@@ -103,6 +103,19 @@ export function normalizeByteRole(rawRole?: string | null): ByteNormalizedRole {
   return 'student';
 }
 
+
+/** Exact class-scope matching used before Byte converts database rows into context. */
+export function isByteClassScopeMatch(record: any, grade: unknown, section: unknown, allowAllSections = true): boolean {
+  const norm = (v: unknown) => String(v ?? '').trim().toLowerCase().replace(/^grade\s*/, '');
+  const rowGrade = norm(record?.class_grade ?? record?.grade);
+  const wantedGrade = norm(grade);
+  if (!rowGrade || !wantedGrade || rowGrade !== wantedGrade) return false;
+  const rowSection = norm(record?.class_section ?? record?.section);
+  const wantedSection = norm(section);
+  if (allowAllSections && (!rowSection || ['all', 'all sections'].includes(rowSection))) return true;
+  return !!wantedSection && rowSection === wantedSection;
+}
+
 export function sanitizeByteContextText(input: unknown, maxLen = 320): string {
   if (input === null || input === undefined) return '';
   return String(input)
@@ -510,27 +523,27 @@ async function resolveVerifiedLinkedChildren(
     }
   }
 
-  // Try API endpoint when running in browser
+  // Parent-child data must come from a server-verified authenticated relationship.
   if (typeof fetch === 'function') {
     try {
+      const { data: sessionData } = await defaultSupabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) return [];
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 1400) : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 1800) : null;
       const res = await fetch(`/api/parent/linked-children?parentUid=${encodeURIComponent(uid)}`, {
-        signal: controller?.signal
+        headers: { Authorization: `Bearer ${token}` }, signal: controller?.signal
       });
       if (timer) clearTimeout(timer);
       if (res.ok) {
         const json = await res.json().catch(() => null);
-        if (json?.success && Array.isArray(json.children)) {
-          return json.children;
-        }
+        if (json?.success && Array.isArray(json.children)) return json.children;
       }
     } catch {
-      // fall back to local verified cache if offline
+      // A failed verification must not fall back to localStorage for child data.
     }
   }
-
-  return readLocalLinkedChildren(uid, currentUser?.email);
+  return [];
 }
 
 /**
@@ -694,13 +707,19 @@ export async function buildRoleAwareByteContext(
             sb.from('announcements').select('title, target_audience, created_at').order('created_at', { ascending: false }).limit(5)
           ]);
 
-          if (hwRes.status === 'fulfilled' && Array.isArray(hwRes.value?.data) && hwRes.value.data.length > 0) {
-            const hwLines = hwRes.value.data.map((h: any) => {
-              const completedArr = Array.isArray(h.completed_list) ? h.completed_list : [];
-              const completedByChild = childIds.some((cid) => completedArr.includes(cid));
-              return `- [${completedByChild ? 'COMPLETED' : 'PENDING'}] ${sanitizeByteContextText(h.subject, 35)}: "${sanitizeByteContextText(h.title, 75)}" (${sanitizeByteContextText(h.class_grade, 20)}) | Due: ${h.due_date || 'Unspecified'}`;
-            });
-            sections.push(`Linked Child Authorized Homework:\n${hwLines.join('\n')}`);
+          if (hwRes.status === 'fulfilled' && Array.isArray(hwRes.value?.data)) {
+            const scopedHomework = hwRes.value.data.filter((h: any) => linkedChildren.some((child: any) =>
+              isByteClassScopeMatch(h, child.grade, child.section, true)
+            ));
+            if (scopedHomework.length) {
+              const hwLines = scopedHomework.map((h: any) => {
+                const completedArr = Array.isArray(h.completed_list) ? h.completed_list : [];
+                const matchingChildIds = linkedChildren.filter((child: any) => isByteClassScopeMatch(h, child.grade, child.section, true)).map((child: any) => child.uid).filter(Boolean);
+                const completedByChild = matchingChildIds.some((cid: string) => completedArr.includes(cid));
+                return `- [${completedByChild ? 'COMPLETED' : 'PENDING'}] ${sanitizeByteContextText(h.subject, 35)}: "${sanitizeByteContextText(h.title, 75)}" (${sanitizeByteContextText(h.class_grade, 20)} ${sanitizeByteContextText(h.class_section || '', 16)}) | Due: ${h.due_date || 'Unspecified'}`;
+              });
+              sections.push(`Linked Child Authorized Homework:\n${hwLines.join('\n')}`);
+            }
           }
 
           if (attRes.status === 'fulfilled' && Array.isArray(attRes.value?.data) && attRes.value.data.length > 0) {
@@ -776,13 +795,9 @@ export async function buildRoleAwareByteContext(
 
         const roster =
           rosterRes.status === 'fulfilled' && Array.isArray(rosterRes.value?.data)
-            ? rosterRes.value.data.filter((s: any) => {
-                if (normalizedRole === 'coordinator' && (!currentUser.assignedSections || currentUser.assignedSections.length === 0)) {
-                  return true;
-                }
-                const sec = String(s.section || '').toLowerCase();
-                return !sec || authorizedSections.map((x) => x.toLowerCase()).includes(sec);
-              })
+            ? rosterRes.value.data.filter((student: any) =>
+                authorizedSections.some((section: string) => isByteClassScopeMatch({ grade: student.grade, section: student.section }, student.grade, section, false))
+              )
             : [];
 
         if (roster.length > 0) {
@@ -791,8 +806,13 @@ export async function buildRoleAwareByteContext(
           );
         }
 
-        if (hwRes.status === 'fulfilled' && Array.isArray(hwRes.value?.data) && hwRes.value.data.length > 0) {
-          const hwLines = hwRes.value.data.map((h: any) => {
+        const scopedHomework = hwRes.status === 'fulfilled' && Array.isArray(hwRes.value?.data)
+          ? hwRes.value.data.filter((homework: any) => authorizedGrades.includes(homework.class_grade) && (
+              !homework.class_section || ['all sections', 'all'].includes(String(homework.class_section).toLowerCase()) ||
+              authorizedSections.some((section: string) => String(homework.class_section).toLowerCase() === String(section).toLowerCase())
+            )) : [];
+        if (scopedHomework.length > 0) {
+          const hwLines = scopedHomework.map((h: any) => {
             const completedCount = Array.isArray(h.completed_list) ? h.completed_list.length : 0;
             const subCount = Array.isArray(h.submissions) ? h.submissions.length : completedCount;
             const denom = roster.length > 0 ? `/${roster.length}` : '';
@@ -804,13 +824,10 @@ export async function buildRoleAwareByteContext(
         }
 
         if (attRes.status === 'fulfilled' && Array.isArray(attRes.value?.data) && attRes.value.data.length > 0) {
-          const recs = attRes.value.data.filter((r: any) => {
-            if (normalizedRole === 'coordinator' && (!currentUser.assignedSections || currentUser.assignedSections.length === 0)) {
-              return true;
-            }
-            const sec = String(r.section || '').toLowerCase();
-            return !sec || authorizedSections.map((x) => x.toLowerCase()).includes(sec);
-          });
+          const recs = attRes.value.data.filter((r: any) =>
+            authorizedSections.some((section: string) => String(r.section || '').toLowerCase() === String(section).toLowerCase()) &&
+            authorizedGrades.some((grade: string) => String(r.grade || '').toLowerCase() === String(grade).toLowerCase())
+          );
           if (recs.length > 0) {
             const present = recs.filter((r: any) => r.status === 'present').length;
             const absent = recs.filter((r: any) => r.status === 'absent').length;
@@ -943,7 +960,7 @@ export async function buildRoleAwareByteContext(
           .limit(6),
         sb
           .from('materials')
-          .select('title, subject, category, description, class_grade, due_date')
+          .select('title, subject, category, description, class_grade, class_section, due_date')
           .eq('is_public', true)
           .order('created_at', { ascending: false })
           .limit(6),
@@ -971,8 +988,10 @@ export async function buildRoleAwareByteContext(
         hasVeylentraData = true;
         const [hwRes, notesRes, matRes, attRes, calRes, gamRes, houseRes] = settled;
 
-        if (hwRes.status === 'fulfilled' && Array.isArray(hwRes.value?.data) && hwRes.value.data.length > 0) {
-          const hwLines = hwRes.value.data.map((h: any) => {
+        const scopedStudentHomework = hwRes.status === 'fulfilled' && Array.isArray(hwRes.value?.data)
+          ? hwRes.value.data.filter((homework: any) => isByteClassScopeMatch(homework, userGrade, userSection, true)) : [];
+        if (scopedStudentHomework.length > 0) {
+          const hwLines = scopedStudentHomework.map((h: any) => {
             const completedArr = Array.isArray(h.completed_list) ? h.completed_list : [];
             const isDone = completedArr.includes(userId);
             return `- [${isDone ? 'COMPLETED' : 'PENDING'}] ${sanitizeByteContextText(h.subject, 35)}: "${sanitizeByteContextText(h.title, 75)}" (${sanitizeByteContextText(h.class_grade, 15)} ${sanitizeByteContextText(h.class_section || '', 15)}) | Due: ${h.due_date || 'Unspecified'} | Details: ${sanitizeByteContextText(h.content, 120)}`;
@@ -998,9 +1017,11 @@ export async function buildRoleAwareByteContext(
           );
         }
 
-        if (matRes.status === 'fulfilled' && Array.isArray(matRes.value?.data) && matRes.value.data.length > 0) {
+        const scopedStudentMaterials = matRes.status === 'fulfilled' && Array.isArray(matRes.value?.data)
+          ? matRes.value.data.filter((material: any) => isByteClassScopeMatch(material, userGrade, userSection, true)) : [];
+        if (scopedStudentMaterials.length > 0) {
           sections.push(
-            `Recent School Materials:\n${matRes.value.data
+            `Recent School Materials:\n${scopedStudentMaterials
               .map(
                 (m: any) =>
                   `- [${sanitizeByteContextText(m.category || m.subject, 35)}] "${sanitizeByteContextText(m.title, 75)}": ${sanitizeByteContextText(m.description, 120)}`
