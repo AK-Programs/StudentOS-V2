@@ -124,10 +124,16 @@ const MODE_OPTIONS: Array<{
 ];
 
 const PROVIDER_DISPLAY: Record<string, string> = {
-  auto: 'Auto Router',
-  ministral: 'Ministral (ministral-8b-2410)',
-  groq: 'Groq Rotation',
-  zai: 'Z.ai (GLM-4.7 Flash)'
+  auto: 'Smart Auto (Free Tier)',
+  zai: 'Z.ai (GLM-4.7-Flash Primary)',
+  'zai/glm-4.5-flash': 'Z.ai (GLM-4.5-Flash Backup)',
+  'zai/glm-4.6v-flash': 'Z.ai (GLM-4.6V-Flash Vision)',
+  groq: 'Groq Free Tier (Auto)',
+  'groq/qwen/qwen3.8-27b': 'Groq · Qwen 3.8 27B (Vision)',
+  'groq/llama-3.3-70b-versatile': 'Groq · Llama 3.3 70B',
+  'gemini/gemini-2.5-flash': 'Google Gemini 2.5 Flash (Vision)',
+  'nvidia/mistral-7b-instruct-v0.3': 'NVIDIA NIM · Mistral-7B-v0.3',
+  ministral: 'Ministral (ministral-8b-2512 · Paid API)',
 };
 
 function isAssistantErrorContent(content?: string): boolean {
@@ -642,7 +648,7 @@ export const ByteWorkspace: React.FC<ByteWorkspaceProps> = ({
                       </select>
                     </div>
 
-                    {/* Super Admin Provider Override (including Z.ai GLM-4.7 Flash) */}
+                    {/* Super Admin Provider Override (Z.ai, Groq, Gemini, NVIDIA NIM, Paid Ministral) */}
                     {isSuperAdmin && (
                       <div className="space-y-1.5 pt-2 border-t border-white/10">
                         <label htmlFor="byte-provider-select" className="block text-[11px] font-medium text-indigo-300">
@@ -655,16 +661,34 @@ export const ByteWorkspace: React.FC<ByteWorkspaceProps> = ({
                           className="w-full rounded-xl bg-slate-900 border border-indigo-500/40 px-3 py-2 text-xs text-indigo-100 focus:outline-none focus:border-indigo-400 cursor-pointer"
                         >
                           <option value="auto" className="bg-slate-900 text-white">
-                            Auto Router
-                          </option>
-                          <option value="ministral" className="bg-slate-900 text-white">
-                            Ministral (ministral-8b-2410)
-                          </option>
-                          <option value="groq" className="bg-slate-900 text-white">
-                            Groq Rotation
+                            Smart Auto (Free Tier)
                           </option>
                           <option value="zai" className="bg-slate-900 text-white">
-                            Z.ai (GLM-4.7 Flash)
+                            Z.ai (GLM-4.7 Flash · Primary Free)
+                          </option>
+                          <option value="zai/glm-4.5-flash" className="bg-slate-900 text-white">
+                            Z.ai (GLM-4.5 Flash · Secondary Free)
+                          </option>
+                          <option value="zai/glm-4.6v-flash" className="bg-slate-900 text-white">
+                            Z.ai (GLM-4.6V Flash · Vision OCR)
+                          </option>
+                          <option value="groq" className="bg-slate-900 text-white">
+                            Groq Free Tier (Auto)
+                          </option>
+                          <option value="groq/qwen/qwen3.8-27b" className="bg-slate-900 text-white">
+                            Groq · Qwen 3.8 27B (Vision / Reasoning)
+                          </option>
+                          <option value="groq/llama-3.3-70b-versatile" className="bg-slate-900 text-white">
+                            Groq · Llama 3.3 70B
+                          </option>
+                          <option value="gemini/gemini-2.5-flash" className="bg-slate-900 text-white">
+                            Google Gemini 2.5 Flash (Vision · 65K)
+                          </option>
+                          <option value="nvidia/mistral-7b-instruct-v0.3" className="bg-slate-900 text-white">
+                            NVIDIA NIM · Mistral-7B-v0.3 (Free Prototyping)
+                          </option>
+                          <option value="ministral" className="bg-slate-900 text-white">
+                            Ministral (ministral-8b-2512 · Paid API)
                           </option>
                         </select>
                       </div>

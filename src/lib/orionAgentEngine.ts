@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { getClientAuthToken } from './authSession';
 import {
   OrionAction,
   OrionActionType,
@@ -587,12 +588,15 @@ export async function executeOrionViaServer(params: {
   };
 
   try {
-    const refreshed = await supabase.auth.refreshSession().catch(() => null);
-    const session = refreshed?.data?.session || (await supabase.auth.getSession()).data?.session;
-    const token = session?.access_token;
+    let token = await getClientAuthToken();
+    if (!token) {
+      const refreshed = await supabase.auth.refreshSession().catch(() => null);
+      const session = refreshed?.data?.session || (await supabase.auth.getSession()).data?.session;
+      token = session?.access_token || '';
+    }
     if (token) headers['Authorization'] = `Bearer ${token}`;
   } catch {
-    // Session lookup optional for PIN/demo accounts
+    // Session lookup error ignored
   }
 
   // Identity is established only by the Supabase Bearer token above.

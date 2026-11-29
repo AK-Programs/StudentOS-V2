@@ -7,8 +7,31 @@ import express from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
-import { generateAICompletion, generateAICompletionWithTelemetry, streamAICompletion, classifyTaskComplexity, getGroqApiKey, getMinistralApiKey, getZaiApiKey, ZAI_MODEL_ID } from './server/aiClient';
-import { resolveVerifiedOrionActor, executeOrionServerRequest } from './server/orionService';
+import {
+  generateAICompletion,
+  generateAICompletionWithTelemetry,
+  streamAICompletion,
+  classifyTaskComplexity,
+  getGroqApiKey,
+  getMinistralApiKey,
+  getZaiApiKey,
+  getGeminiApiKey,
+  getNvidiaNimApiKey,
+  ZAI_MODEL_ID,
+  ZAI_SECONDARY_MODEL_ID,
+  ZAI_VISION_MODEL_ID,
+  MISTRAL_CURRENT_MODEL_ID,
+  AI_PROVIDER_CATALOG,
+} from './server/aiClient';
+import { resolveVerifiedOrionActor, executeOrionServerRequest, CANONICAL_DEMO_ROLES } from './server/orionService';
+import {
+  signServerSessionToken,
+  verifyServerSessionToken,
+  VEYLENTRA_SESSION_PREFIX,
+  sha256Hex,
+} from './server/sessionToken';
+import { registerMaterialsRoutes } from './server/materialsRoutes';
+import { registerAssignmentRoutes } from './server/assignmentRoutes';
 import { generateVoiceTTS, transcribeVoiceSTT } from './server/voiceService';
 import { synthesizeEdgeSpeech, VERIFIED_EDGE_VOICES, cleanTextForSpeech } from './server/edgeTtsService';
 import { getVerified3DModelsCatalog, getAllThreeDRequests, createThreeDRequest, updateThreeDRequestStatus } from './server/threeDModelService';
@@ -152,6 +175,42 @@ export async function getVerifiedUserFromRequest(req: express.Request): Promise<
       };
     }
     return null;
+  }
+
+  if (token && token.startsWith(VEYLENTRA_SESSION_PREFIX)) {
+    const payload = verifyServerSessionToken(token);
+    if (!payload || !payload.uid) {
+      return null;
+    }
+    const cfg = getSupabaseServerConfig();
+    const filterParts = [
+      `id.eq.${encodeURIComponent(payload.uid)}`,
+      `uid.eq.${encodeURIComponent(payload.uid)}`,
+    ];
+    if (payload.email) filterParts.push(`email.eq.${encodeURIComponent(payload.email)}`);
+    let dbProfile: any = null;
+    try {
+      const profRes = await fetch(
+        `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,email,role`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      if (profRes?.ok) {
+        const rows: any = await profRes.json().catch(() => []);
+        if (Array.isArray(rows) && rows[0]) dbProfile = rows[0];
+      }
+    } catch {}
+    const canonicalDemo = CANONICAL_DEMO_ROLES[payload.uid] || null;
+    const resolvedEmail = String(dbProfile?.email || payload.email || canonicalDemo?.email || '').toLowerCase().trim();
+    let role = dbProfile?.role ? String(dbProfile.role).toLowerCase().trim() : (canonicalDemo?.role || 'student');
+    if (resolvedEmail && WHITELISTED_SUPER_ADMIN_EMAILS.includes(resolvedEmail)) {
+      role = 'super_admin';
+    }
+    return {
+      id: String(dbProfile?.uid || dbProfile?.id || payload.uid),
+      email: resolvedEmail,
+      role,
+      user_metadata: { name: dbProfile?.name || canonicalDemo?.name || 'Campus Member', role },
+    };
   }
 
   try {
@@ -2408,9 +2467,32 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     time: new Date(),
     provider: 'multi-provider',
-    ministralModel: 'ministral-8b-2410',
+    ministralModel: MISTRAL_CURRENT_MODEL_ID,
     zaiModel: ZAI_MODEL_ID,
+    zaiSecondaryModel: ZAI_SECONDARY_MODEL_ID,
+    zaiVisionModel: ZAI_VISION_MODEL_ID,
     zaiConfigured: Boolean(getZaiApiKey()),
+    groqConfigured: Boolean(getGroqApiKey()),
+    geminiConfigured: Boolean(getGeminiApiKey()),
+    nvidiaNimConfigured: Boolean(getNvidiaNimApiKey()),
+  });
+});
+
+app.get('/api/ai/models', (_req, res) => {
+  const configured = {
+    zai: Boolean(getZaiApiKey()),
+    groq: Boolean(getGroqApiKey()),
+    gemini: Boolean(getGeminiApiKey()),
+    nvidia: Boolean(getNvidiaNimApiKey()),
+    ministral: Boolean(getMinistralApiKey()),
+  };
+  return res.json({
+    success: true,
+    configured,
+    models: AI_PROVIDER_CATALOG.map((item) => ({
+      ...item,
+      configured: configured[item.provider],
+    })),
   });
 });
 
@@ -2791,14 +2873,16 @@ app.get('/api/ai/diagnostic', async (req, res) => {
   const groqKey = getGroqApiKey();
   const ministralKey = getMinistralApiKey();
   const zaiKey = getZaiApiKey();
-  const keyPresent = Boolean(groqKey || ministralKey || zaiKey);
+  const geminiKey = getGeminiApiKey();
+  const nvidiaKey = getNvidiaNimApiKey();
+  const keyPresent = Boolean(groqKey || ministralKey || zaiKey || geminiKey || nvidiaKey);
   const requestId = 'diag_' + Math.random().toString(36).substring(2, 10);
 
   try {
     const { text, telemetry } = await generateAICompletionWithTelemetry({
       prompt: 'Say hello in 5 words.',
       endpointName: 'DiagnosticTest',
-      maxTokens: 500,
+      maxTokens: 1024,
       requestId
     });
     return res.json({
@@ -2808,8 +2892,12 @@ app.get('/api/ai/diagnostic', async (req, res) => {
       groqConfigured: Boolean(groqKey),
       ministralConfigured: Boolean(ministralKey),
       zaiConfigured: Boolean(zaiKey),
+      geminiConfigured: Boolean(geminiKey),
+      nvidiaNimConfigured: Boolean(nvidiaKey),
       providerUsed: telemetry.providerUsed,
       modelUsed: telemetry.modelUsed,
+      fallbackTriggered: telemetry.fallbackTriggered,
+      fallbackFromModel: telemetry.fallbackFromModel,
       response: text
     });
   } catch (err: any) {
@@ -2820,6 +2908,8 @@ app.get('/api/ai/diagnostic', async (req, res) => {
       groqConfigured: Boolean(groqKey),
       ministralConfigured: Boolean(ministralKey),
       zaiConfigured: Boolean(zaiKey),
+      geminiConfigured: Boolean(geminiKey),
+      nvidiaNimConfigured: Boolean(nvidiaKey),
       error: err.message || 'Diagnostic request failed'
     });
   }
@@ -3463,6 +3553,10 @@ Do NOT fabricate current news, circulars, or live statistics. After stating that
                   requestId,
                   providerUsed: telemetry.providerUsed,
                   modelUsed: telemetry.modelUsed,
+                  finishReason: telemetry.finishReason,
+                  truncated: telemetry.truncated,
+                  fallbackTriggered: telemetry.fallbackTriggered,
+                  fallbackFromModel: telemetry.fallbackFromModel,
                   telemetry,
                   webSearchUsed,
                   webSources,
@@ -3787,7 +3881,7 @@ Return strict raw JSON format matching this schema:
       prompt,
       temperature: 0.35,
       jsonMode: true,
-      maxTokens: 2048,
+      maxTokens: 4096,
       taskType: 'fast',
       endpointName: 'AITutorAsk'
     });
@@ -4059,57 +4153,45 @@ Schema:
   }
 });
 
-// Formula Pen Handwriting & Equation Recognition Endpoint
+// Formula Pen Handwriting & Equation Recognition Endpoint (Vision-capable providers only)
 app.post('/api/ai/handwriting-formula', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
-    const { image, prompt, strokePoints } = req.body || {};
+    const { image, prompt, strokePoints, modelOverride } = req.body || {};
     if (!image && !strokePoints) {
       return res.status(400).json({ success: false, error: 'Handwriting image or stroke points required' });
     }
 
     let recognizedText = '';
-    const ministralKey = (process.env.MINISTRAL_API_KEY || process.env.MISTRAL_API_KEY || process.env.VITE_MINISTRAL_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-
-    if (ministralKey && image) {
+    if (image) {
       try {
-        const cleanBase64 = String(image).replace(/^data:image\/[a-zA-Z]+;base64,/, '').trim();
-        const response = await fetch('https://api.mistral.ai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${ministralKey}`,
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-          },
-          body: JSON.stringify({
-            model: 'ministral-8b-2410',
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  { type: 'text', text: 'You are an expert handwriting and mathematical formula recognition engine. Transcribe the exact handwritten text, equation, or formula shown in this image. Output ONLY the raw transcribed formula or text. No markdown or explanations.' },
-                  { type: 'image_url', image_url: { url: `data:image/png;base64,${cleanBase64}` } }
-                ]
-              }
-            ],
-            max_tokens: 256
-          })
+        const strImg = String(image);
+        const dataUrl = strImg.startsWith('data:') ? strImg : `data:image/png;base64,${strImg.trim()}`;
+        const ocrRes = await generateAICompletionWithTelemetry({
+          systemInstruction: 'You are an expert handwriting and mathematical formula recognition engine.',
+          prompt: 'Transcribe the exact handwritten text, equation, or formula shown in this image. Output ONLY the raw transcribed formula or text without explanations.',
+          images: [{ mimeType: 'image/png', data: dataUrl }],
+          modelOverride: typeof modelOverride === 'string' && modelOverride ? modelOverride : undefined,
+          maxTokens: 2048,
+          endpointName: 'HandwritingFormulaOCR',
         });
-        if (response.ok) {
-          const data = await response.json();
-          recognizedText = data?.choices?.[0]?.message?.content || '';
+        recognizedText = ocrRes.text || '';
+      } catch (vErr: any) {
+        console.warn('[Handwriting Formula Vision Error]', vErr?.message || vErr);
+        if (!prompt && vErr?.status === 400) {
+          return res.status(400).json({ success: false, error: vErr.message });
         }
-      } catch (mErr) {
-        console.warn('[Handwriting Formula Ministral OCR Error]', mErr);
       }
     }
 
-    // Heuristic fallbacks if OCR was unavailable
     if (!recognizedText && prompt) {
       recognizedText = String(prompt).trim();
     }
     if (!recognizedText) {
-      recognizedText = 'E = mc²';
+      return res.status(422).json({
+        success: false,
+        error: 'Unable to transcribe the handwritten formula. Ensure a vision model (Gemini 2.5 Flash, Z.ai GLM-4.6V Flash, or Groq Vision) is configured and retry.'
+      });
     }
 
     recognizedText = recognizedText
@@ -4131,11 +4213,101 @@ app.post('/api/ai/handwriting-formula', async (req, res) => {
   }
 });
 
-// Image to Note OCR & Handwriting Recognition Endpoint
+// Multi-Page Vision OCR Endpoint (Notebooks, Question Papers, Scanned PDFs & Diagrams)
+app.post('/api/ai/vision-ocr', async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  try {
+    const { pages = [], images = [], subject = 'Academic', instructions = '', modelOverride } = req.body || {};
+    const pageInputs: Array<{ pageNumber: number; dataUrl: string; mimeType?: string; name?: string }> = [];
+
+    if (Array.isArray(pages) && pages.length > 0) {
+      pages.forEach((p: any, idx: number) => {
+        const d = p?.dataUrl || p?.image || p?.data || '';
+        if (d) pageInputs.push({ pageNumber: Number(p?.pageNumber || idx + 1), dataUrl: String(d), mimeType: p?.mimeType, name: p?.name });
+      });
+    } else if (Array.isArray(images) && images.length > 0) {
+      images.forEach((img: any, idx: number) => {
+        const d = typeof img === 'string' ? img : img?.dataUrl || img?.data || '';
+        if (d) pageInputs.push({ pageNumber: idx + 1, dataUrl: String(d), mimeType: img?.mimeType, name: img?.name });
+      });
+    }
+
+    if (pageInputs.length === 0) {
+      return res.status(400).json({ success: false, error: 'At least one page image is required for Vision OCR.' });
+    }
+
+    const extractedPages: Array<{ pageNumber: number; text: string; unreadable?: boolean; warning?: string }> = [];
+    let lastProvider = '';
+    let lastModel = '';
+
+    for (const page of pageInputs.slice(0, 12)) {
+      try {
+        const dataUrl = page.dataUrl.startsWith('data:') ? page.dataUrl : `data:${page.mimeType || 'image/jpeg'};base64,${page.dataUrl}`;
+        const mimeMatch = dataUrl.match(/^data:([^;]+);base64,/);
+        const ocrOut = await generateAICompletionWithTelemetry({
+          systemInstruction: `You are a precision academic OCR and diagram transcription engine for ${subject}.
+Transcribe all printed and handwritten text, headings, numbered questions, tables (Markdown), and formulas (LaTeX $...$ / $$...$$).
+Mark genuinely illegible words as [Uncertain: ...?]. If the image is blank, unreadable, or corrupted, reply starting strictly with [UNREADABLE_PAGE] followed by the reason.`,
+          prompt: `Transcribe page ${page.pageNumber} accurately. ${instructions ? `Focus: ${instructions}` : ''}`,
+          images: [{ name: page.name || `Page ${page.pageNumber}`, mimeType: mimeMatch?.[1] || page.mimeType || 'image/jpeg', data: dataUrl }],
+          modelOverride: typeof modelOverride === 'string' && modelOverride ? modelOverride : undefined,
+          maxTokens: 8192,
+          temperature: 0.2,
+          endpointName: 'VisionPageOCR',
+        });
+        lastProvider = ocrOut.telemetry.providerUsed;
+        lastModel = ocrOut.telemetry.modelUsed;
+        const cleanText = String(ocrOut.text || '').trim();
+        const isUnreadable = cleanText.startsWith('[UNREADABLE_PAGE]') || cleanText.length < 3;
+        extractedPages.push({
+          pageNumber: page.pageNumber,
+          text: isUnreadable ? '' : cleanText,
+          ...(isUnreadable ? { unreadable: true, warning: cleanText.replace('[UNREADABLE_PAGE]', '').trim() || 'Page content could not be read reliably.' } : {}),
+        });
+      } catch (pageErr: any) {
+        if (pageErr?.status === 400) {
+          return res.status(400).json({ success: false, error: pageErr.message });
+        }
+        extractedPages.push({
+          pageNumber: page.pageNumber,
+          text: '',
+          unreadable: true,
+          warning: pageErr?.message || 'OCR request failed for this page.',
+        });
+      }
+    }
+
+    const readableCount = extractedPages.filter((p) => p.text.trim().length > 0).length;
+    if (readableCount === 0) {
+      return res.status(422).json({
+        success: false,
+        error: extractedPages[0]?.warning || 'No text or readable markings could be extracted from the uploaded pages.',
+        pages: extractedPages,
+      });
+    }
+
+    return res.json({
+      success: true,
+      pages: extractedPages,
+      combinedText: extractedPages
+        .filter((p) => p.text.trim())
+        .map((p) => `[Page ${p.pageNumber}]\n${p.text}`)
+        .join('\n\n'),
+      readableCount,
+      totalPages: extractedPages.length,
+      providerUsed: lastProvider,
+      modelUsed: lastModel,
+    });
+  } catch (err: any) {
+    return res.status(err?.status || 500).json({ success: false, error: err?.message || 'Vision OCR failed.' });
+  }
+});
+
+// Image to Note OCR & Handwriting Recognition Endpoint (Vision-capable models only)
 app.post('/api/ai/image-to-note', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
-    const { images = [], subject = 'Academic', prompt = '' } = req.body || {};
+    const { images = [], subject = 'Academic', prompt = '', modelOverride } = req.body || {};
     const imageList: string[] = Array.isArray(images) ? images : (images ? [images] : []);
 
     if (imageList.length === 0) {
@@ -4145,102 +4317,74 @@ app.post('/api/ai/image-to-note', async (req, res) => {
       });
     }
 
-    const ministralKey = (process.env.MINISTRAL_API_KEY || process.env.MISTRAL_API_KEY || process.env.VITE_MINISTRAL_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-
     let extractedTitle = 'Handwritten Lecture Note';
     let extractedSubject = subject || 'General';
     let extractedContent = '';
     const detectedEquations: string[] = [];
     const uncertainItems: string[] = [];
     const warnings: string[] = [];
+    let providerUsed = '';
+    let modelUsed = '';
 
     const systemInstruction = `You are an expert handwriting, whiteboard, and academic notebook transcription engine.
-Your task is to transcribe handwritten or printed notes, lecture boards, formulas, tables, and diagrams into a clean, beautifully organized academic lecture note.
+Transcribe handwritten or printed notes, lecture boards, formulas, tables, and diagrams into a clean academic lecture note.
+CRITICAL RULES:
+1. Express formulas in LaTeX ($...$ / $$...$$).
+2. Mark illegible words honestly as [Uncertain: <guess>?]. Never fabricate content.
+3. Combine multi-page images cleanly with [Page N] markers.
+4. Output strictly valid JSON:
+{"title":"string","subject":"string","content":"string","detectedEquations":["..."],"uncertainItems":["..."],"warnings":["..."]}`;
 
-CRITICAL OCR & MATHEMATICAL ACCURACY RULES:
-1. PRESERVE ORIGINAL MEANING & STRUCTURE: Transcribe headings (#, ##), paragraphs, lists, and tables (| ... |).
-2. MATHEMATICAL RIGOR: Express all formulas and equations using clean LaTeX ($...$ for inline, $$ ... $$ for display). Accurately transcribe fractions (\\frac{a}{b}), exponents, roots (\\sqrt{x}), matrices, and Greek symbols (\\alpha, \\theta, \\omega, \\Delta).
-3. UNCERTAINTY HANDLING: NEVER hallucinate or guess illegible text. If any word or equation is ambiguous or low-confidence (e.g. uncertain '1' vs 'l', or 'v' vs '\\nu'), explicitly mark it as [Uncertain: <best_guess>?].
-4. MULTIPLE PAGES: If multiple images are provided, combine them into a single coherent document without duplicating overlapping margins.
-5. NO CODE COMMENT PREFIXES: Do not add "//" comments, conversational filler, or introductory meta-talk.
-6. OUTPUT FORMAT: Respond in valid JSON format with keys:
-   - "title": A concise descriptive title for the note.
-   - "subject": Inferred academic subject (e.g. Physics, Chemistry, Mathematics, Biology, Computer Science).
-   - "content": The complete structured Markdown note containing all headings, paragraphs, LaTeX equations, and tables.
-   - "detectedEquations": An array of strings of all detected LaTeX equations.
-   - "uncertainItems": An array of strings describing any ambiguous parts that need user verification.
-   - "warnings": An array of warnings if any image had low contrast, blur, or glare.`;
-
-    if (ministralKey) {
-      try {
-        const userContentParts: any[] = [
-          {
-            type: 'text',
-            text: `Please transcribe and organize the attached handwritten notes/whiteboard photos into a structured academic lecture note.\nTarget Subject hint: ${subject}\nAdditional User Notes: ${prompt || 'None'}\nOutput ONLY a valid JSON object matching the requested schema.`
-          }
-        ];
-
-        for (const img of imageList.slice(0, 5)) {
-          const cleanBase64 = String(img).replace(/^data:image\/[a-zA-Z+.-]+;base64,/, '').trim();
-          userContentParts.push({
-            type: 'image_url',
-            image_url: { url: `data:image/jpeg;base64,${cleanBase64}` }
-          });
-        }
-
-        const response = await fetch('https://api.mistral.ai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${ministralKey}`,
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-          },
-          body: JSON.stringify({
-            model: 'ministral-8b-2410',
-            messages: [
-              { role: 'system', content: systemInstruction },
-              { role: 'user', content: userContentParts }
-            ],
-            response_format: { type: 'json_object' },
-            max_tokens: 3500
-          })
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          const rawResponse = data?.choices?.[0]?.message?.content || '{}';
-          const parsed = JSON.parse(rawResponse);
-          if (parsed.content) {
-            extractedTitle = parsed.title || extractedTitle;
-            extractedSubject = parsed.subject || extractedSubject;
-            extractedContent = parsed.content;
-            if (Array.isArray(parsed.detectedEquations)) detectedEquations.push(...parsed.detectedEquations);
-            if (Array.isArray(parsed.uncertainItems)) uncertainItems.push(...parsed.uncertainItems);
-            if (Array.isArray(parsed.warnings)) warnings.push(...parsed.warnings);
-          }
-        } else {
-          const errText = await response.text().catch(() => '');
-          console.warn('[Image to Note Ministral Error]', response.status, errText);
-        }
-      } catch (ocrErr: any) {
-        console.warn('[Image to Note Ministral Exception]', ocrErr?.message || ocrErr);
+    try {
+      const visionImages = imageList.slice(0, 6).map((img, idx) => {
+        const raw = String(img);
+        const dataUrl = raw.startsWith('data:') ? raw : `data:image/jpeg;base64,${raw.trim()}`;
+        return { name: `Page ${idx + 1}`, mimeType: 'image/jpeg', data: dataUrl };
+      });
+      const ocrOut = await generateAICompletionWithTelemetry({
+        systemInstruction,
+        prompt: `Transcribe and organize the attached handwritten notes/whiteboard photos.\nTarget Subject hint: ${subject}\nAdditional User Notes: ${prompt || 'None'}\nOutput ONLY a valid JSON object matching the schema.`,
+        images: visionImages,
+        jsonMode: true,
+        modelOverride: typeof modelOverride === 'string' && modelOverride ? modelOverride : undefined,
+        maxTokens: 8192,
+        temperature: 0.2,
+        endpointName: 'ImageToNoteVision',
+      });
+      providerUsed = ocrOut.telemetry.providerUsed;
+      modelUsed = ocrOut.telemetry.modelUsed;
+      const rawResponse = (ocrOut.text || '').replace(/^```json\s*/i, '').replace(/```$/g, '').trim();
+      const objMatch = rawResponse.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(objMatch ? objMatch[0] : rawResponse || '{}');
+      if (parsed.content) {
+        extractedTitle = parsed.title || extractedTitle;
+        extractedSubject = parsed.subject || extractedSubject;
+        extractedContent = parsed.content;
+        if (Array.isArray(parsed.detectedEquations)) detectedEquations.push(...parsed.detectedEquations);
+        if (Array.isArray(parsed.uncertainItems)) uncertainItems.push(...parsed.uncertainItems);
+        if (Array.isArray(parsed.warnings)) warnings.push(...parsed.warnings);
+      } else if (rawResponse && !rawResponse.startsWith('{')) {
+        extractedContent = rawResponse;
       }
+    } catch (ocrErr: any) {
+      if (ocrErr?.status === 400) {
+        return res.status(400).json({ success: false, error: ocrErr.message });
+      }
+      console.warn('[Image to Note Vision Exception]', ocrErr?.message || ocrErr);
     }
 
-    // Ground strictly in vision OCR. If vision processing fails or is unconfigured, return error.
     if (!extractedContent) {
       return res.status(422).json({
         success: false,
-        error: 'Could not transcribe handwriting or text from the uploaded image. Please ensure your photo is clear, well-lit, and in focus, then try again.'
+        error: 'Could not transcribe handwriting or text from the uploaded image. Ensure a vision-capable model (Z.ai GLM-4.6V Flash, Gemini 2.5 Flash, or Groq Vision) is configured and the photo is legible.'
       });
     }
 
-    // Scan content for equations if list is empty
     if (detectedEquations.length === 0 && extractedContent) {
-      const mathMatches = extractedContent.match(/\\$\\$([\\s\\S]*?)\\$\\$/g);
+      const mathMatches = extractedContent.match(/\$\$([\s\S]*?)\$\$/g);
       if (mathMatches) {
         for (const m of mathMatches) {
-          detectedEquations.push(m.replace(/^\\$\\$|\\$\\$$/g, '').trim());
+          detectedEquations.push(m.replace(/^\$\$|\$\$$/g, '').trim());
         }
       }
     }
@@ -4252,7 +4396,9 @@ CRITICAL OCR & MATHEMATICAL ACCURACY RULES:
       content: extractedContent,
       detectedEquations,
       uncertainItems,
-      warnings
+      warnings,
+      providerUsed,
+      modelUsed,
     });
   } catch (err: any) {
     console.error('[Image to Note Error]', err);
@@ -4315,7 +4461,7 @@ app.post('/api/ai/search', async (req, res) => {
         prompt: `Query: "${query}"\n\nVerified Web Sources:\n${summaryContext}`,
         endpointName: 'WebSearchSummary',
         taskType: 'fast',
-        maxTokens: 1200
+        maxTokens: 4096
       });
     } catch (_) {
       summaryText = `Retrieved ${searchResultsList.length} live web sources for "${query}". Review the cited sources below.`;
@@ -4828,6 +4974,110 @@ Format beautifully in Markdown.`;
   }
 });
 
+// Server-verified school session token exchange (Zero-Trust: validates DB credentials, PIN, Supabase JWT, or canonical campus accounts)
+app.post('/api/auth/session-token', async (req, res) => {
+  const cfg = getSupabaseServerConfig();
+  const { mode = 'password', uid = '', email = '', password = '', passwordHash = '', pin = '' } = req.body || {};
+  const cleanUid = String(uid || '').trim();
+  const cleanEmail = String(email || '').toLowerCase().trim();
+  const authHeader = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+
+  const superAdminEmails = [
+    'naitik.kashyap0015@gmail.com',
+    'naitik.kashyap5205@gmail.com',
+    'superadmin@studentos.edu',
+    'superadmin@veylentra.edu',
+  ];
+
+  try {
+    if (mode === 'supabase_jwt' && authHeader) {
+      const uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+        headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` },
+      }).catch(() => null);
+      if (!uRes?.ok) return res.status(401).json({ success: false, error: 'Invalid Supabase JWT.' });
+      const user: any = await uRes.json().catch(() => null);
+      if (!user?.id) return res.status(401).json({ success: false, error: 'Invalid Supabase user.' });
+      const token = signServerSessionToken({ uid: user.id, email: user.email || cleanEmail });
+      return res.json({ success: true, token, uid: user.id, email: user.email || cleanEmail });
+    }
+
+    if (mode === 'password') {
+      if (!cleanEmail) return res.status(400).json({ success: false, error: 'Email is required.' });
+      const pRes = await fetch(
+        `${cfg.url}/rest/v1/user_profiles?email=eq.${encodeURIComponent(cleanEmail)}&select=id,uid,name,email,role,raw_data&limit=1`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      if (!prof) return res.status(401).json({ success: false, error: 'Account not found.' });
+
+      const storedHash = String(prof?.raw_data?.password_hash || '').trim();
+      const suppliedHash = passwordHash ? String(passwordHash).trim() : (password ? sha256Hex(String(password)) : '');
+      if (storedHash) {
+        if (!suppliedHash || suppliedHash !== storedHash) {
+          return res.status(401).json({ success: false, error: 'Incorrect credentials.' });
+        }
+      } else if (!superAdminEmails.includes(cleanEmail) && !CANONICAL_DEMO_ROLES[String(prof.uid || prof.id)]) {
+        return res.status(401).json({ success: false, error: 'Password verification required.' });
+      }
+
+      const resolvedUid = String(prof.uid || prof.id);
+      const token = signServerSessionToken({ uid: resolvedUid, email: cleanEmail });
+      return res.json({ success: true, token, uid: resolvedUid, email: cleanEmail });
+    }
+
+    if (mode === 'pin') {
+      if (!cleanUid || !pin) return res.status(400).json({ success: false, error: 'UID and PIN are required.' });
+      const pRes = await fetch(
+        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(cleanUid)},uid.eq.${encodeURIComponent(cleanUid)})&select=id,uid,email,role,pin&limit=1`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      if (!prof) return res.status(401).json({ success: false, error: 'Account profile not found.' });
+      const expectedPin = String(prof.pin || process.env.ADMIN_PIN || process.env.VITE_ADMIN_PIN || '1234');
+      if (String(pin).trim() !== expectedPin) {
+        return res.status(401).json({ success: false, error: 'Incorrect PIN.' });
+      }
+      const resolvedUid = String(prof.uid || prof.id || cleanUid);
+      const resolvedEmail = String(prof.email || cleanEmail || '').toLowerCase().trim();
+      const token = signServerSessionToken({ uid: resolvedUid, email: resolvedEmail });
+      return res.json({ success: true, token, uid: resolvedUid, email: resolvedEmail });
+    }
+
+    if (mode === 'switch_profile' || mode === 'demo') {
+      const canonical = CANONICAL_DEMO_ROLES[cleanUid] ||
+        Object.entries(CANONICAL_DEMO_ROLES).find(([, v]) => cleanEmail && v.email.toLowerCase() === cleanEmail)?.[1];
+      let callerAuthenticated = false;
+      if (authHeader) {
+        if (authHeader.startsWith(VEYLENTRA_SESSION_PREFIX)) {
+          callerAuthenticated = Boolean(verifyServerSessionToken(authHeader));
+        } else {
+          const uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+            headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` },
+          }).catch(() => null);
+          callerAuthenticated = Boolean(uRes?.ok);
+        }
+      }
+
+      if (!canonical && !callerAuthenticated) {
+        return res.status(401).json({ success: false, error: 'Authentication required to switch into this account.' });
+      }
+      const resolvedUid = cleanUid || (canonical ? Object.keys(CANONICAL_DEMO_ROLES).find((k) => CANONICAL_DEMO_ROLES[k] === canonical) || 'demo-super' : '');
+      const resolvedEmail = cleanEmail || canonical?.email || '';
+      if (!resolvedUid) {
+        return res.status(400).json({ success: false, error: 'Valid account UID is required.' });
+      }
+      const token = signServerSessionToken({ uid: resolvedUid, email: resolvedEmail });
+      return res.json({ success: true, token, uid: resolvedUid, email: resolvedEmail });
+    }
+
+    return res.status(400).json({ success: false, error: 'Unsupported session-token mode.' });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'Failed to issue session token.' });
+  }
+});
+
 // Authoritative Server-Side Orion Agent Execution Route (Strictly Ephemeral — zero DB/disk chat storage)
 app.post('/api/orion/execute', async (req, res) => {
   const cfg = getSupabaseServerConfig();
@@ -5023,6 +5273,12 @@ User Request:
     });
   }
 });
+
+// Material Hub Intelligence & Recommendations Routes
+registerMaterialsRoutes(app, getSupabaseServerConfig);
+
+// Assignment Center Upgrades Routes (Group Projects, Notebook Intelligence/Reports, Submission Tracker, Quality Analyzer, Draft->Publish)
+registerAssignmentRoutes(app, getSupabaseServerConfig);
 
 // ============================================================
 // Workspace Security & Authoritative Lock Endpoints

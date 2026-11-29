@@ -151,31 +151,53 @@ async function runTests() {
       assert.equal(retryRes.text, '{"status":"ok","answer":"42"}');
       assert.ok(!retryRes.text.includes('SECRET INTERNAL CHAIN OF THOUGHT'));
 
-      // 2b. HTTP 429 on Z.ai falls back cleanly to Ministral
-      const seenUrls: string[] = [];
-      globalThis.fetch = (async (input: any) => {
+      // 2b. HTTP 429 on Z.ai glm-4.7-flash retries and falls back strictly INSIDE Z.ai to glm-4.5-flash (NEVER Ministral or Groq)
+      const seenRequests: Array<{ url: string; model: string }> = [];
+      globalThis.fetch = (async (input: any, init: any) => {
         const url = String(input);
-        seenUrls.push(url);
-        if (url === ZAI_CHAT_COMPLETIONS_URL) {
-          return new Response('Rate limited', { status: 429 });
+        const body = JSON.parse(String(init?.body || '{}'));
+        seenRequests.push({ url, model: body.model });
+        if (url === ZAI_CHAT_COMPLETIONS_URL && body.model === 'glm-4.7-flash') {
+          return new Response('Rate limited / overloaded', { status: 429 });
         }
-        return new Response(
-          JSON.stringify({
-            choices: [{ message: { content: 'Fallback Ministral answer' }, finish_reason: 'stop' }],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
+        if (url === ZAI_CHAT_COMPLETIONS_URL && body.model === 'glm-4.5-flash') {
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { content: 'Fallback GLM-4.5-Flash answer' }, finish_reason: 'stop' }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        throw new Error(`Forbidden cross-provider request to ${url}`);
       }) as any;
 
       const fallbackRes = await generateAICompletionWithTelemetry({
         prompt: 'Explain photosynthesis',
         modelOverride: 'zai',
       });
-      assert.equal(seenUrls[0], ZAI_CHAT_COMPLETIONS_URL);
-      assert.ok(seenUrls[1].includes('api.mistral.ai'));
-      assert.equal(fallbackRes.telemetry.providerUsed, 'ministral');
+      assert.ok(seenRequests.every((r) => r.url === ZAI_CHAT_COMPLETIONS_URL), 'Must stay strictly within Z.ai endpoint');
+      assert.ok(seenRequests.some((r) => r.model === 'glm-4.7-flash'));
+      assert.ok(seenRequests.some((r) => r.model === 'glm-4.5-flash'));
+      assert.equal(fallbackRes.telemetry.providerUsed, 'zai');
+      assert.equal(fallbackRes.telemetry.modelUsed, 'glm-4.5-flash');
       assert.equal(fallbackRes.telemetry.fallbackTriggered, true);
-      assert.equal(fallbackRes.text, 'Fallback Ministral answer');
+      assert.equal(fallbackRes.telemetry.fallbackFromModel, 'glm-4.7-flash');
+      assert.equal(fallbackRes.text, 'Fallback GLM-4.5-Flash answer');
+
+      // When BOTH Z.ai models fail, reject cleanly without switching to Groq or Mistral
+      process.env.GROQ_API_KEY = 'groq-should-never-be-called';
+      globalThis.fetch = (async (input: any) => {
+        assert.equal(String(input), ZAI_CHAT_COMPLETIONS_URL, 'Must never cross-fallback to Groq or Mistral on Z.ai failure');
+        return new Response('Service unavailable', { status: 503 });
+      }) as any;
+      await assert.rejects(
+        () => generateAICompletionWithTelemetry({ prompt: 'Test', modelOverride: 'zai' }),
+        (err: any) => {
+          assert.ok(String(err.message).includes('Z.ai'));
+          return true;
+        }
+      );
+      delete process.env.GROQ_API_KEY;
 
       // 2c. Timeout error never exposes ZAI_API_KEY
       delete process.env.MINISTRAL_API_KEY;

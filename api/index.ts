@@ -1,35 +1,85 @@
+import crypto from 'crypto';
+
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Standalone Vercel Serverless Function Handler for StudentOS.
- * Completely self-contained handler with ZERO top-level server imports.
- *
- * Routing Architecture:
- * - Short chat, fast/normal Buddy chat, taskType "short"/"fast", or modelOverride containing groq, llama, qwen, or gpt-oss
- *   -> Groq (POST https://api.groq.com/openai/v1/chat/completions with GROQ_API_KEY)
- *   -> Models: llama-3.1-8b-instant, openai/gpt-oss-120b, qwen/qwen3.8-27b
- * - General chat, complex tasks, revision guides, lecture notes, tools, or modelOverride containing ministral or mistral
- *   -> Ministral (POST https://api.mistral.ai/v1/chat/completions with MINISTRAL_API_KEY, model: ministral-8b-2410)
- * - Z.ai explicit provider / modelOverride containing zai or glm-4.7
- *   -> Z.ai (POST https://api.z.ai/api/paas/v4/chat/completions with server-only ZAI_API_KEY, model: glm-4.7-flash)
- * - Approved AI Providers strictly: Ministral, Groq, Z.ai.
+ * Standalone Vercel Serverless Function Handler for Veylentra.
+ * Completely self-contained handler with ZERO top-level ./server imports.
  */
 
-export type AIProviderName = 'groq' | 'ministral' | 'zai';
+export type AIProviderName = 'groq' | 'ministral' | 'zai' | 'gemini' | 'nvidia';
 export type TaskComplexityTier = 'short' | 'fast' | 'general' | 'complex' | 'tool';
 
 const GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const MINISTRAL_CHAT_COMPLETIONS_URL = 'https://api.mistral.ai/v1/chat/completions';
+const NVIDIA_CHAT_COMPLETIONS_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 export const ZAI_API_BASE_URL = 'https://api.z.ai/api/paas/v4';
 export const ZAI_CHAT_COMPLETIONS_URL = 'https://api.z.ai/api/paas/v4/chat/completions';
+
 export const ZAI_MODEL_ID = 'glm-4.7-flash';
+export const ZAI_SECONDARY_MODEL_ID = 'glm-4.5-flash';
+export const ZAI_VISION_MODEL_ID = 'glm-4.6v-flash';
+export const MISTRAL_CURRENT_MODEL_ID = 'ministral-8b-2512';
+export const NVIDIA_MISTRAL_MODEL_ID = 'mistralai/mistral-7b-instruct-v0.3';
+export const GEMINI_PRIMARY_MODEL_ID = 'gemini-2.5-flash';
+export const GEMINI_LITE_MODEL_ID = 'gemini-2.5-flash-lite';
 
 const GROQ_MODELS = [
   'llama-3.1-8b-instant',
   'openai/gpt-oss-120b',
+  'llama-3.3-70b-versatile',
   'qwen/qwen3.8-27b'
 ];
+const GROQ_VISION_MODELS = [
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'qwen/qwen3.8-27b'
+];
+
+const VEYLENTRA_SESSION_PREFIX = 'vy_sess_';
+
+function getServerlessSessionSecret(): string {
+  const explicit = (process.env.ORION_SESSION_SECRET || process.env.VEYLENTRA_SESSION_SECRET || '').trim();
+  if (explicit) return explicit;
+  const seed = [
+    process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+    process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '',
+    process.env.ZAI_API_KEY || '',
+    process.env.GROQ_API_KEY || '',
+    'veylentra-orion-hmac-v1',
+  ].filter(Boolean).join('|');
+  return crypto.createHash('sha256').update(seed).digest('hex');
+}
+
+function signServerlessSessionToken(uid: string, email: string): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = { uid: uid.trim(), email: email.toLowerCase().trim(), iat: nowSec, exp: nowSec + 86400, nonce: crypto.randomBytes(12).toString('hex') };
+  const enc = Buffer.from(JSON.stringify(payload)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  const sig = crypto.createHmac('sha256', getServerlessSessionSecret()).update(enc).digest().toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return `${VEYLENTRA_SESSION_PREFIX}${enc}.${sig}`;
+}
+
+function verifyServerlessSessionToken(token: string): { uid: string; email: string } | null {
+  const clean = String(token || '').trim();
+  if (!clean.startsWith(VEYLENTRA_SESSION_PREFIX)) return null;
+  const body = clean.slice(VEYLENTRA_SESSION_PREFIX.length);
+  const dot = body.indexOf('.');
+  if (dot <= 0) return null;
+  const enc = body.slice(0, dot);
+  const sig = body.slice(dot + 1);
+  try {
+    const expected = crypto.createHmac('sha256', getServerlessSessionSecret()).update(enc).digest();
+    const normSig = sig.replace(/-/g, '+').replace(/_/g, '/');
+    const provided = Buffer.from(normSig + '='.repeat((4 - (normSig.length % 4)) % 4), 'base64');
+    if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) return null;
+    const normEnc = enc.replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(Buffer.from(normEnc + '='.repeat((4 - (normEnc.length % 4)) % 4), 'base64').toString('utf8'));
+    if (!parsed?.uid || typeof parsed.exp !== 'number' || parsed.exp <= Math.floor(Date.now() / 1000)) return null;
+    return { uid: String(parsed.uid), email: String(parsed.email || '').toLowerCase() };
+  } catch {
+    return null;
+  }
+}
 
 let groqRotationIndex = 0;
 
@@ -43,6 +93,12 @@ function resolveGroqModel(modelOverride?: string): { model: string; isExplicitMo
   if (modelOverride && typeof modelOverride === 'string') {
     const clean = modelOverride.trim();
     const lower = clean.toLowerCase();
+    if (lower.includes('llama-4') || lower.includes('scout')) {
+      return { model: 'meta-llama/llama-4-scout-17b-16e-instruct', isExplicitModel: true };
+    }
+    if (lower.includes('70b') || lower.includes('versatile')) {
+      return { model: 'llama-3.3-70b-versatile', isExplicitModel: true };
+    }
     if (lower.includes('llama')) {
       return { model: 'llama-3.1-8b-instant', isExplicitModel: true };
     }
@@ -57,25 +113,35 @@ function resolveGroqModel(modelOverride?: string): { model: string; isExplicitMo
 }
 
 function getGroqApiKey(): string {
-  const rawKey =
-    process.env.GROQ_API_KEY ||
-    process.env.VITE_GROQ_API_KEY ||
-    '';
+  const rawKey = process.env.GROQ_API_KEY || process.env.VITE_GROQ_API_KEY || '';
   return rawKey.trim().replace(/^["']|["']$/g, '');
 }
 
 function getMinistralApiKey(): string {
-  const rawKey =
-    process.env.MINISTRAL_API_KEY ||
-    process.env.MISTRAL_API_KEY ||
-    process.env.VITE_MINISTRAL_API_KEY ||
-    '';
+  const rawKey = process.env.MINISTRAL_API_KEY || process.env.MISTRAL_API_KEY || '';
   return rawKey.trim().replace(/^["']|["']$/g, '');
 }
 
 // Security rule: Z.ai key is strictly read from server-side ZAI_API_KEY (never VITE_ZAI_API_KEY).
 export function getZaiApiKey(): string {
   return (process.env.ZAI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+}
+
+function getGeminiApiKey(): string {
+  return (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+}
+
+function getNvidiaNimApiKey(): string {
+  return (process.env.NVIDIA_NIM_API_KEY || process.env.NVIDIA_API_KEY || '').trim().replace(/^["']|["']$/g, '');
+}
+
+function isVisionModel(provider: AIProviderName, model: string): boolean {
+  const m = model.toLowerCase();
+  if (provider === 'gemini') return true;
+  if (provider === 'zai') return m.includes('4.6v') || m.includes('4v') || m.includes('vision');
+  if (provider === 'groq') return GROQ_VISION_MODELS.some((vm) => vm.toLowerCase() === m);
+  if (provider === 'ministral') return m.includes('2512') || m.includes('pixtral');
+  return false;
 }
 
 function isShortPrompt(prompt: string): boolean {
@@ -99,13 +165,7 @@ function isShortPrompt(prompt: string): boolean {
 
 function isLongOrComplexPrompt(
   prompt: string,
-  options?: {
-    endpointName?: string;
-    taskType?: string;
-    modelOverride?: string;
-    mode?: string;
-    contextLength?: number;
-  }
+  options?: { endpointName?: string; taskType?: string; modelOverride?: string; mode?: string; contextLength?: number }
 ): boolean {
   const clean = (prompt || '').trim();
   const lower = clean.toLowerCase();
@@ -113,7 +173,6 @@ function isLongOrComplexPrompt(
   const mode = (options?.mode || '').trim().toLowerCase();
   const override = (options?.modelOverride || '').trim().toLowerCase();
 
-  // If caller explicitly requested groq, ministral, zai, fast, short, or general, do not override with long check
   if (
     override.includes('groq') ||
     override.includes('llama') ||
@@ -121,9 +180,11 @@ function isLongOrComplexPrompt(
     override.includes('gpt-oss') ||
     override.includes('ministral') ||
     override.includes('mistral') ||
+    override.includes('gemini') ||
+    override.includes('nvidia') ||
     override === 'zai' ||
     override.startsWith('zai/') ||
-    override.includes('glm-4.7') ||
+    override.includes('glm-4') ||
     taskType === 'short' ||
     taskType === 'general' ||
     taskType === 'fast' ||
@@ -133,49 +194,26 @@ function isLongOrComplexPrompt(
     return false;
   }
 
-  if (isShortPrompt(clean)) {
-    return false;
-  }
-
-  if (taskType === 'complex') {
-    return !isShortPrompt(clean);
-  }
-
-  if (clean.length > 2500) {
-    return true;
-  }
-
-  if (mode.includes('step') || mode.includes('deep') || mode.includes('reasoning')) {
-    return true;
-  }
+  if (isShortPrompt(clean)) return false;
+  if (taskType === 'complex') return !isShortPrompt(clean);
+  if (clean.length > 2500) return true;
+  if (mode.includes('step') || mode.includes('deep') || mode.includes('reasoning')) return true;
 
   const longAndComplexPatterns = [
-    // Revision guides, study guides, exam prep
     /\b(revision\s*guide|study\s*guide|complete\s*guide|comprehensive\s*guide|exam\s*prep|masterclass)\b/i,
-    // Essays, long answers, deep explanations
     /\b(essay|long\s*answer|long\s*reasoning|long\s*class|long\s*explanation|long\s*note|in\s+detail|detailed|in[\s-]*depth|deep\s*dive|comprehensive|thorough|thoroughly|elaborate|full\s*explanation|step[\s-]*by[\s-]*step|walk\s+me\s+through|breakdown|break\s+down)\b/i,
-    // Analysis & evaluation
     /\b(analysis|analyze|analyse|critically|evaluate|compare\s+and\s+contrast|comparative\s+analysis|correlate|regression|root\s+cause|detailed\s+academic\s+report|school-wide\s+analytics)\b/i,
-    // Multi-chapter explanations, chapters, units, syllabus
     /\b(multi[\s-]*chapter|chapters?|units?|modules?|syllabus|curriculum)\b/i,
     /\b(\d+\s*(chapters?|topics?|units?|lessons?|modules?))\b/i,
     /\b(two|three|four|five|six|multiple|all|entire|full|whole)\s+(chapters?|topics?|units?|lessons?|modules?)\b/i,
-    // Hard STEM / proofs / derivations
     /\b(prove|proof|derive|derivation|theorem|calculus|integral|differential|eigenvalue|matrix|trigonometric\s+identity|quadratic\s+formula\s+proof|quantum|thermodynamics|stoichiometry|electrochemistry|organic\s+synthesis|system\s+of\s+equations|simultaneous\s+equations|vector\s+calculus)\b/i
   ];
-
   return longAndComplexPatterns.some((regex) => regex.test(lower));
 }
 
 export function classifyTaskComplexity(
   prompt: string,
-  options?: {
-    endpointName?: string;
-    taskType?: string;
-    modelOverride?: string;
-    mode?: string;
-    contextLength?: number;
-  }
+  options?: { endpointName?: string; taskType?: string; modelOverride?: string; mode?: string; contextLength?: number }
 ): { provider: AIProviderName; model: string; tier: TaskComplexityTier } {
   const clean = (prompt || '').trim();
   const lower = clean.toLowerCase();
@@ -184,92 +222,54 @@ export function classifyTaskComplexity(
   const mode = (options?.mode || '').trim().toLowerCase();
   const override = (options?.modelOverride || '').trim().toLowerCase();
 
-  // 1. Explicit modelOverride checks
-  if (
-    override.includes('groq') ||
-    override.includes('llama') ||
-    override.includes('qwen') ||
-    override.includes('gpt-oss')
-  ) {
-    const { model } = resolveGroqModel(options?.modelOverride);
+  // 1. Authoritative explicit modelOverride routing
+  if (override.includes('nvidia') || override.includes('mistral-7b')) {
+    return { provider: 'nvidia', model: NVIDIA_MISTRAL_MODEL_ID, tier: 'general' };
+  }
+  if (override.includes('gemini')) {
     return {
-      provider: 'groq',
-      model,
-      tier: 'short'
+      provider: 'gemini',
+      model: override.includes('lite') ? GEMINI_LITE_MODEL_ID : GEMINI_PRIMARY_MODEL_ID,
+      tier: 'complex',
     };
   }
-
+  if (override.includes('groq') || override.includes('llama') || override.includes('qwen') || override.includes('gpt-oss')) {
+    const { model } = resolveGroqModel(options?.modelOverride);
+    return { provider: 'groq', model, tier: 'short' };
+  }
   if (override.includes('ministral') || override.includes('mistral')) {
     return {
       provider: 'ministral',
-      model: 'ministral-8b-2410',
-      tier: 'general'
+      model: override.includes('14b') ? 'ministral-14b-2512' : override.includes('3b') ? 'ministral-3b-2512' : MISTRAL_CURRENT_MODEL_ID,
+      tier: 'general',
     };
   }
-
-  if (override === 'zai' || override.startsWith('zai/') || override.includes('glm-4.7') || taskType === 'zai') {
-    return {
-      provider: 'zai',
-      model: ZAI_MODEL_ID,
-      tier: taskType === 'complex' ? 'complex' : 'general'
-    };
+  if (override === 'zai' || override.startsWith('zai/') || override.includes('glm-4') || taskType === 'zai') {
+    const model = override.includes('4.6v') ? ZAI_VISION_MODEL_ID : override.includes('4.5') ? ZAI_SECONDARY_MODEL_ID : ZAI_MODEL_ID;
+    return { provider: 'zai', model, tier: taskType === 'complex' ? 'complex' : 'general' };
   }
 
-  // 2. Explicit taskType checks
-  if (taskType === 'complex') {
-    if (!isShortPrompt(clean)) {
-      return {
-        provider: 'ministral',
-        model: 'ministral-8b-2410',
-        tier: 'complex'
-      };
-    }
+  // 2. Free Auto Routing (never defaults to paid Mistral endpoints)
+  if (taskType === 'complex' && !isShortPrompt(clean)) {
+    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' };
   }
-
   if (taskType === 'short') {
     const { model } = resolveGroqModel(options?.modelOverride);
-    return {
-      provider: 'groq',
-      model,
-      tier: 'short'
-    };
+    return { provider: 'groq', model, tier: 'short' };
   }
-
   if (taskType === 'general') {
-    return {
-      provider: 'ministral',
-      model: 'ministral-8b-2410',
-      tier: 'general'
-    };
+    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'general' };
   }
-
   if (taskType === 'fast') {
     const { model } = resolveGroqModel(options?.modelOverride);
-    return {
-      provider: 'groq',
-      model,
-      tier: 'fast'
-    };
+    return { provider: 'groq', model, tier: 'fast' };
   }
-
   if (taskType === 'tool' || taskType === 'orion_command') {
-    return {
-      provider: 'ministral',
-      model: 'ministral-8b-2410',
-      tier: 'tool'
-    };
+    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'tool' };
   }
-
-  // 3. Long context, revision guides, essays, multi-chapter explanations, analysis -> Ministral
   if (isLongOrComplexPrompt(clean, options)) {
-    return {
-      provider: 'ministral',
-      model: 'ministral-8b-2410',
-      tier: 'complex'
-    };
+    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' };
   }
-
-  // 4. Tool / JSON / Diagram / Flashcard / 3D task -> Ministral
   if (
     endpoint.includes('json') ||
     endpoint.includes('diagram') ||
@@ -279,27 +279,14 @@ export function classifyTaskComplexity(
     lower.includes('raw json format') ||
     lower.includes('structured output')
   ) {
-    return { provider: 'ministral', model: 'ministral-8b-2410', tier: 'tool' };
+    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'tool' };
   }
-
-  // 5. Mode-based routing if mode explicitly specifies short or general
   if (mode === 'short') {
-    return {
-      provider: 'groq',
-      model: getNextGroqModel(),
-      tier: 'short'
-    };
+    return { provider: 'groq', model: getNextGroqModel(), tier: 'short' };
   }
-
   if (mode === 'general') {
-    return {
-      provider: 'ministral',
-      model: 'ministral-8b-2410',
-      tier: 'general'
-    };
+    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'general' };
   }
-
-  // 6. Fast chat and normal Buddy chat stay on Groq
   return { provider: 'groq', model: getNextGroqModel(), tier: 'fast' };
 }
 
@@ -430,11 +417,22 @@ function buildChatMessages(
 
 
 /**
- * Self-contained Groq completion handler.
- * - Calls POST https://api.groq.com/openai/v1/chat/completions with GROQ_API_KEY
- * - Rotates models: llama-3.1-8b-instant, openai/gpt-oss-120b, qwen/qwen3.8-27b
- * - Never falls back silently to unapproved providers; returns real HTTP status and error if Groq fails.
- */
+ * async function sleepServerlessMs(ms: number): Promise<void> {
+  if (ms <= 0) return;
+  await new Promise((r) => setTimeout(r, ms));
+}
+
+function isZaiTransientError(status: number, bodyText: string): boolean {
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || status === 408) return true;
+  const lower = (bodyText || '').toLowerCase();
+  return /overload|overloaded|1302|1305|rate[\s_-]*limit|too many|busy|temporarily unavailable/i.test(lower);
+}
+
+function getGroqMaxCompletionTokens(model: string, requested?: number): number {
+  const cap = model.includes('llama-3.1-8b') ? 16384 : model.includes('gpt-oss') || model.includes('qwen') ? 16384 : 32768;
+  return requested ? Math.min(Math.max(requested, 300), cap) : Math.min(8192, cap);
+}
+
 async function callGroqCompletion(
   prompt: string,
   systemPrompt: string | undefined,
@@ -445,6 +443,7 @@ async function callGroqCompletion(
     jsonMode?: boolean;
     maxTokens?: number;
     requestId?: string;
+    images?: { name?: string; mimeType: string; data: string }[];
   }
 ): Promise<{
   text: string;
@@ -453,9 +452,14 @@ async function callGroqCompletion(
   tier: 'short';
   totalMs: number;
   retries: number;
+  finishReason?: string;
+  truncated?: boolean;
 }> {
   const apiKey = getGroqApiKey();
-  const primaryModel = options.initialModel || getNextGroqModel();
+  const hasImages = Boolean(options.images && options.images.length > 0);
+  const primaryModel = hasImages && !isVisionModel('groq', options.initialModel)
+    ? GROQ_VISION_MODELS[0]
+    : (options.initialModel || getNextGroqModel());
 
   if (!apiKey) {
     const err: any = new Error('GROQ_API_KEY environment variable is not configured on the server.');
@@ -466,16 +470,9 @@ async function callGroqCompletion(
   }
 
   const start = Date.now();
-  const messages = buildChatMessages(systemPrompt, history, prompt);
-  const effectiveMaxTokens = options.maxTokens
-    ? Math.min(Math.max(options.maxTokens, 300), 8192)
-    : 1200;
-
-  // Candidate Groq models starting with primaryModel, followed by the remaining rotation models
-  const candidateModels = [
-    primaryModel,
-    ...GROQ_MODELS.filter((m) => m !== primaryModel)
-  ];
+  const messages = buildChatMessages(systemPrompt, history, prompt, options.images);
+  const pool = hasImages ? GROQ_VISION_MODELS : GROQ_MODELS;
+  const candidateModels = [primaryModel, ...pool.filter((m) => m !== primaryModel)];
 
   let lastStatus = 500;
   let lastErrorText = 'Groq request failed';
@@ -488,7 +485,8 @@ async function callGroqCompletion(
     if (i > 0) retries++;
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25000);
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    const maxComp = getGroqMaxCompletionTokens(candidateModel, options.maxTokens);
 
     try {
       const resp = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
@@ -502,7 +500,7 @@ async function callGroqCompletion(
           model: candidateModel,
           messages,
           temperature: 0.6,
-          max_tokens: effectiveMaxTokens,
+          max_completion_tokens: maxComp,
           ...(options.jsonMode ? { response_format: { type: 'json_object' } } : {})
         }),
         signal: controller.signal
@@ -514,16 +512,14 @@ async function callGroqCompletion(
         const rawErr = await resp.text().catch(() => '');
         lastStatus = resp.status;
         lastErrorText = rawErr || resp.statusText || 'Groq request failed';
-        // If auth failed (401/403), do not bother rotating models; surface immediately
-        if (resp.status === 401 || resp.status === 403) {
-          break;
-        }
+        if (resp.status === 401 || resp.status === 403) break;
         continue;
       }
 
       const data = await resp.json();
       const choice = data?.choices?.[0];
       const text = extractTextFromChoiceMessage(choice, data);
+      const finishReason = choice?.finish_reason || 'stop';
 
       if (text) {
         return {
@@ -532,7 +528,9 @@ async function callGroqCompletion(
           modelUsed: candidateModel,
           tier: 'short',
           totalMs: Date.now() - start,
-          retries
+          retries,
+          finishReason,
+          truncated: finishReason === 'length'
         };
       } else {
         lastStatus = 502;
@@ -552,33 +550,32 @@ async function callGroqCompletion(
   throw err;
 }
 
-/**
- * Self-contained Ministral completion handler.
- * - Calls POST https://api.mistral.ai/v1/chat/completions with MINISTRAL_API_KEY and model ministral-8b-2410
- * - Returns real Ministral HTTP status and error if Ministral fails.
- */
 async function callMinistralCompletion(
   prompt: string,
   systemPrompt: string | undefined,
   history: any[] = [],
   options?: {
+    model?: string;
     jsonMode?: boolean;
     maxTokens?: number;
     requestId?: string;
     timeoutMs?: number;
+    images?: { name?: string; mimeType: string; data: string }[];
   }
 ): Promise<{
   text: string;
   providerUsed: 'ministral';
-  modelUsed: 'ministral-8b-2410';
+  modelUsed: string;
   tier: 'general';
   totalMs: number;
+  finishReason?: string;
+  truncated?: boolean;
 }> {
   const apiKey = getMinistralApiKey();
-  const effectiveModel = 'ministral-8b-2410' as const;
+  const effectiveModel = options?.model || MISTRAL_CURRENT_MODEL_ID;
 
   if (!apiKey) {
-    const err: any = new Error('MINISTRAL_API_KEY environment variable is not configured on the server.');
+    const err: any = new Error('MINISTRAL_API_KEY is not configured. Official Ministral API models (ministral-8b-2512) require a paid Mistral billing plan; select Auto, Z.ai, Groq, Gemini, or NVIDIA NIM for free inference.');
     err.status = 500;
     err.providerUsed = 'ministral';
     err.modelUsed = effectiveModel;
@@ -586,11 +583,9 @@ async function callMinistralCompletion(
   }
 
   const start = Date.now();
-  const messages = buildChatMessages(systemPrompt, history, prompt);
-  const effectiveMaxTokens = options?.maxTokens
-    ? Math.min(Math.max(options.maxTokens, 300), 8192)
-    : 2048;
-  const timeoutMs = options?.timeoutMs || 25000;
+  const messages = buildChatMessages(systemPrompt, history, prompt, options?.images);
+  const effectiveMaxTokens = options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 32768) : 8192;
+  const timeoutMs = options?.timeoutMs || 35000;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -617,9 +612,7 @@ async function callMinistralCompletion(
 
     if (!resp.ok) {
       const rawErr = await resp.text().catch(() => '');
-      const err: any = new Error(
-        `Ministral HTTP ${resp.status}: ${rawErr || resp.statusText || 'Ministral request failed'}`
-      );
+      const err: any = new Error(`Ministral (${effectiveModel}) HTTP ${resp.status}: ${rawErr || resp.statusText || 'Ministral request failed'}`);
       err.status = resp.status;
       err.providerUsed = 'ministral';
       err.modelUsed = effectiveModel;
@@ -629,12 +622,10 @@ async function callMinistralCompletion(
     const data = await resp.json();
     const choice = data?.choices?.[0];
     const text = extractTextFromChoiceMessage(choice, data);
+    const finishReason = choice?.finish_reason || data?.finish_reason || 'stop';
 
     if (!text) {
-      const finishReason = choice?.finish_reason || data?.finish_reason || 'unknown';
-      const err: any = new Error(
-        `Ministral HTTP 200 returned empty content (finish_reason=${finishReason})`
-      );
+      const err: any = new Error(`Ministral HTTP 200 returned empty content (finish_reason=${finishReason})`);
       err.status = 502;
       err.providerUsed = 'ministral';
       err.modelUsed = effectiveModel;
@@ -646,18 +637,15 @@ async function callMinistralCompletion(
       providerUsed: 'ministral',
       modelUsed: effectiveModel,
       tier: 'general',
-      totalMs: Date.now() - start
+      totalMs: Date.now() - start,
+      finishReason,
+      truncated: finishReason === 'length'
     };
   } catch (fetchErr: any) {
     clearTimeout(timeout);
-    if (fetchErr?.providerUsed === 'ministral') {
-      throw fetchErr;
-    }
+    if (fetchErr?.providerUsed === 'ministral') throw fetchErr;
     const isTimeout = fetchErr?.name === 'AbortError' || fetchErr?.message?.includes('aborted');
-    const msg = isTimeout
-      ? `Ministral request timed out after ${Math.round(timeoutMs / 1000)} seconds`
-      : (fetchErr?.message || 'Ministral network request failed');
-    const err: any = new Error(msg);
+    const err: any = new Error(isTimeout ? `Ministral request timed out after ${Math.round(timeoutMs / 1000)}s` : (fetchErr?.message || 'Ministral network error'));
     err.status = isTimeout ? 504 : (fetchErr?.status || 502);
     err.providerUsed = 'ministral';
     err.modelUsed = effectiveModel;
@@ -670,113 +658,229 @@ async function callZaiCompletion(
   systemPrompt: string | undefined,
   history: any[] = [],
   options?: {
+    model?: string;
     jsonMode?: boolean;
     maxTokens?: number;
     requestId?: string;
     timeoutMs?: number;
+    images?: { name?: string; mimeType: string; data: string }[];
   }
 ): Promise<{
   text: string;
   providerUsed: 'zai';
-  modelUsed: typeof ZAI_MODEL_ID;
+  modelUsed: string;
   tier: 'general';
   totalMs: number;
+  retries: number;
+  finishReason?: string;
+  truncated?: boolean;
+  fallbackTriggered?: boolean;
+  fallbackFromModel?: string;
 }> {
   const apiKey = getZaiApiKey();
-  const effectiveModel = ZAI_MODEL_ID;
+  const hasImages = Boolean(options?.images && options.images.length > 0);
+  const requestedModel = options?.model || (hasImages ? ZAI_VISION_MODEL_ID : ZAI_MODEL_ID);
 
   if (!apiKey) {
     const err: any = new Error('ZAI_API_KEY environment variable is not configured on the server.');
     err.status = 500;
     err.providerUsed = 'zai';
-    err.modelUsed = effectiveModel;
+    err.modelUsed = requestedModel;
+    throw err;
+  }
+
+  if (hasImages && !isVisionModel('zai', requestedModel)) {
+    const err: any = new Error(`Model "${requestedModel}" is text-only; image inputs require Z.ai vision model "${ZAI_VISION_MODEL_ID}".`);
+    err.status = 400;
+    err.providerUsed = 'zai';
+    err.modelUsed = requestedModel;
     throw err;
   }
 
   const start = Date.now();
-  const messages = buildChatMessages(systemPrompt, history, prompt);
-  const effectiveMaxTokens = options?.maxTokens
-    ? Math.min(Math.max(options.maxTokens, 300), 4096)
-    : 2048;
-  const timeoutMs = options?.timeoutMs || 28000;
+  const messages = buildChatMessages(systemPrompt, history, prompt, options?.images);
+  const effectiveMaxTokens = options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 65536) : 16384;
+  const timeoutMs = options?.timeoutMs || 40000;
+  const modelsToTry = hasImages
+    ? [ZAI_VISION_MODEL_ID]
+    : (requestedModel === ZAI_SECONDARY_MODEL_ID ? [ZAI_SECONDARY_MODEL_ID] : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID]);
 
-  async function doFetch(allowJsonFormat: boolean): Promise<{ text: string }> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const resp = await fetch(ZAI_CHAT_COMPLETIONS_URL, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'Accept': 'application/json'
-        },
-        body: JSON.stringify({
-          model: effectiveModel,
-          messages,
-          temperature: 0.6,
-          max_tokens: effectiveMaxTokens,
-          ...(allowJsonFormat ? { response_format: { type: 'json_object' } } : {})
-        }),
-        signal: controller.signal
-      });
-      clearTimeout(timeout);
+  let totalRetries = 0;
+  let lastError: any = null;
 
-      if (!resp.ok) {
-        const rawErr = await resp.text().catch(() => '');
-        if (resp.status === 400 && allowJsonFormat && /response_format|json_object|unsupported/i.test(rawErr)) {
-          return await doFetch(false);
+  for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+    const currentModel = modelsToTry[mIdx];
+    const maxAttempts = mIdx === 0 ? 2 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (attempt > 1) {
+        totalRetries++;
+        await sleepServerlessMs(Math.min(1200, 250 * Math.pow(2, attempt - 2)));
+      }
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        let allowJson = Boolean(options?.jsonMode && !hasImages);
+        let resp = await fetch(ZAI_CHAT_COMPLETIONS_URL, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({
+            model: currentModel,
+            messages,
+            temperature: 0.6,
+            max_tokens: effectiveMaxTokens,
+            ...(allowJson ? { response_format: { type: 'json_object' } } : {})
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(timeout);
+
+        if (!resp.ok && resp.status === 400 && allowJson) {
+          const rawErr400 = await resp.text().catch(() => '');
+          if (/response_format|json_object|unsupported/i.test(rawErr400)) {
+            allowJson = false;
+            resp = await fetch(ZAI_CHAT_COMPLETIONS_URL, {
+              method: 'POST',
+              headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+              body: JSON.stringify({ model: currentModel, messages, temperature: 0.6, max_tokens: effectiveMaxTokens })
+            });
+          } else {
+            const err: any = new Error(`zai HTTP 400: ${rawErr400 || 'Bad request'}`);
+            err.status = 400;
+            err.providerUsed = 'zai';
+            err.modelUsed = currentModel;
+            throw err;
+          }
         }
-        const err: any = new Error(
-          `zai HTTP ${resp.status}: ${rawErr || resp.statusText || 'Z.ai request failed'}`
-        );
-        err.status = resp.status;
-        err.providerUsed = 'zai';
-        err.modelUsed = effectiveModel;
-        throw err;
-      }
 
-      const data = await resp.json();
-      const choice = data?.choices?.[0];
-      const text = extractTextFromChoiceMessage(choice, data);
-      if (!text) {
-        const err: any = new Error(`zai HTTP 200 returned empty content for ${effectiveModel}`);
-        err.status = 502;
-        err.providerUsed = 'zai';
-        err.modelUsed = effectiveModel;
-        throw err;
+        if (!resp.ok) {
+          const rawErr = await resp.text().catch(() => '');
+          const err: any = new Error(`zai (${currentModel}) HTTP ${resp.status}: ${rawErr || resp.statusText}`);
+          err.status = resp.status;
+          err.providerUsed = 'zai';
+          err.modelUsed = currentModel;
+          if (!isZaiTransientError(resp.status, rawErr)) throw err;
+          lastError = err;
+          continue;
+        }
+
+        const data = await resp.json();
+        const choice = data?.choices?.[0];
+        const text = extractTextFromChoiceMessage(choice, data);
+        const finishReason = choice?.finish_reason || data?.finish_reason || 'stop';
+        if (!text) {
+          lastError = Object.assign(new Error(`zai HTTP 200 returned empty content for ${currentModel}`), { status: 502, providerUsed: 'zai', modelUsed: currentModel });
+          continue;
+        }
+        return {
+          text: text.trim(),
+          providerUsed: 'zai',
+          modelUsed: currentModel,
+          tier: 'general',
+          totalMs: Date.now() - start,
+          retries: totalRetries,
+          finishReason,
+          truncated: finishReason === 'length',
+          fallbackTriggered: mIdx > 0,
+          ...(mIdx > 0 ? { fallbackFromModel: modelsToTry[0] } : {})
+        };
+      } catch (fetchErr: any) {
+        clearTimeout(timeout);
+        if (fetchErr?.status === 400 || fetchErr?.status === 401 || fetchErr?.status === 403) throw fetchErr;
+        lastError = fetchErr;
       }
-      return { text: text.trim() };
-    } catch (fetchErr: any) {
-      clearTimeout(timeout);
-      if (fetchErr?.providerUsed === 'zai') throw fetchErr;
-      const isTimeout = fetchErr?.name === 'AbortError' || String(fetchErr?.message || '').toLowerCase().includes('abort');
-      const err: any = new Error(
-        isTimeout
-          ? `Z.ai request timed out after ${Math.round(timeoutMs / 1000)} seconds`
-          : (fetchErr?.message || 'Z.ai network request failed')
-      );
-      err.status = isTimeout ? 504 : 502;
-      err.providerUsed = 'zai';
-      err.modelUsed = effectiveModel;
-      throw err;
+    }
+    if (mIdx + 1 < modelsToTry.length) {
+      totalRetries++;
     }
   }
 
-  const out = await doFetch(Boolean(options?.jsonMode));
+  throw lastError || Object.assign(new Error('All configured Z.ai models failed.'), { status: 502, providerUsed: 'zai', modelUsed: modelsToTry[modelsToTry.length - 1] });
+}
+
+async function callGeminiCompletion(
+  prompt: string,
+  systemPrompt: string | undefined,
+  history: any[] = [],
+  options?: { model?: string; jsonMode?: boolean; maxTokens?: number; images?: { name?: string; mimeType: string; data: string }[] }
+): Promise<{ text: string; providerUsed: 'gemini'; modelUsed: string; tier: 'complex'; totalMs: number; finishReason?: string; truncated?: boolean }> {
+  const apiKey = getGeminiApiKey();
+  const model = options?.model || GEMINI_PRIMARY_MODEL_ID;
+  if (!apiKey) {
+    throw Object.assign(new Error('GEMINI_API_KEY is not configured on the server.'), { status: 500, providerUsed: 'gemini', modelUsed: model });
+  }
+  const start = Date.now();
+  const { GoogleGenAI } = await import('@google/genai');
+  const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+
+  const contents: any[] = [];
+  for (const h of (history || []).slice(-10)) {
+    if (h?.content) {
+      contents.push({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(h.content) }] });
+    }
+  }
+  const userParts: any[] = [{ text: prompt }];
+  for (const img of options?.images || []) {
+    const raw = String(img.data || '');
+    const m = raw.match(/^data:([^;]+);base64,(.+)$/);
+    userParts.push({ inlineData: { mimeType: m ? m[1] : (img.mimeType || 'image/jpeg'), data: m ? m[2] : raw } });
+  }
+  contents.push({ role: 'user', parts: userParts });
+
+  const resp = await ai.models.generateContent({
+    model,
+    contents,
+    config: {
+      ...(systemPrompt ? { systemInstruction: systemPrompt } : {}),
+      maxOutputTokens: options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 65536) : 16384,
+      ...(options?.jsonMode ? { responseMimeType: 'application/json' } : {})
+    }
+  });
+  const text = (resp.text || '').trim();
+  const finishReason = resp?.candidates?.[0]?.finishReason || 'STOP';
+  if (!text) throw Object.assign(new Error(`Gemini ${model} returned empty content.`), { status: 502, providerUsed: 'gemini', modelUsed: model });
   return {
-    text: out.text,
-    providerUsed: 'zai',
-    modelUsed: effectiveModel,
-    tier: 'general',
-    totalMs: Date.now() - start
+    text,
+    providerUsed: 'gemini',
+    modelUsed: model,
+    tier: 'complex',
+    totalMs: Date.now() - start,
+    finishReason,
+    truncated: String(finishReason).toUpperCase() === 'MAX_TOKENS'
   };
 }
 
-/**
- * Unified non-streaming completion router for api/index.ts.
- * Dispatches strictly across approved providers: Groq, Ministral, and Z.ai.
- */
+async function callNvidiaCompletion(
+  prompt: string,
+  systemPrompt: string | undefined,
+  history: any[] = [],
+  options?: { jsonMode?: boolean; maxTokens?: number }
+): Promise<{ text: string; providerUsed: 'nvidia'; modelUsed: string; tier: 'general'; totalMs: number }> {
+  const apiKey = getNvidiaNimApiKey();
+  if (!apiKey) {
+    throw Object.assign(new Error('NVIDIA_NIM_API_KEY is not configured on the server.'), { status: 500, providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID });
+  }
+  const start = Date.now();
+  const resp = await fetch(NVIDIA_CHAT_COMPLETIONS_URL, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: NVIDIA_MISTRAL_MODEL_ID,
+      messages: buildChatMessages(systemPrompt, history, prompt),
+      temperature: 0.6,
+      max_tokens: options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 16384) : 4096
+    })
+  });
+  if (!resp.ok) {
+    const t = await resp.text().catch(() => '');
+    throw Object.assign(new Error(`NVIDIA NIM HTTP ${resp.status}: ${t || resp.statusText}`), { status: resp.status, providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID });
+  }
+  const data = await resp.json();
+  const text = extractTextFromChoiceMessage(data?.choices?.[0], data);
+  if (!text) throw Object.assign(new Error('NVIDIA NIM returned empty content.'), { status: 502, providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID });
+  return { text: text.trim(), providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID, tier: 'general', totalMs: Date.now() - start };
+}
+
 export async function callRoutedCompletion(
   prompt: string,
   systemPrompt?: string,
@@ -799,122 +903,73 @@ export async function callRoutedCompletion(
   tier: TaskComplexityTier;
   totalMs: number;
   retries?: number;
+  finishReason?: string;
+  truncated?: boolean;
+  fallbackTriggered?: boolean;
+  fallbackFromModel?: string;
 }> {
   const { provider, model: classifiedModel, tier } = classifyTaskComplexity(prompt, options);
   const hasImages = Boolean(options?.images && options.images.length > 0);
-  const modelOverride = String(options?.modelOverride || '').trim().toLowerCase();
-  const explicitProvider = Boolean(modelOverride && /(groq|llama|qwen|gpt-oss|ministral|mistral|zai|glm-4\.7)/i.test(modelOverride));
-  if (hasImages && explicitProvider && provider !== 'ministral') throw new Error('The selected provider does not support this image request. Select Ministral explicitly or remove the image.');
+  const overrideRaw = String(options?.modelOverride || '').trim();
+  const explicitProvider = Boolean(overrideRaw && overrideRaw.toLowerCase() !== 'auto');
 
   if (hasImages) {
-    return await callMinistralCompletion(prompt, systemPrompt, history, {
-      jsonMode: options?.jsonMode,
-      maxTokens: options?.maxTokens,
-      requestId: options?.requestId
-    });
-  }
-
-  const explicit = Boolean((options?.modelOverride || '').trim());
-
-  // 1. Z.ai explicit route. A chosen model does not silently switch.
-  if (provider === 'zai') {
-    try {
-      return await callZaiCompletion(prompt, systemPrompt, history, {
-        jsonMode: options?.jsonMode,
-        maxTokens: options?.maxTokens,
-        requestId: options?.requestId
-      });
-    } catch (zaiErr: any) {
-      if (explicit) throw zaiErr;
-      if (getMinistralApiKey()) {
-        try {
-          return await callMinistralCompletion(prompt, systemPrompt, history, {
-            jsonMode: options?.jsonMode,
-            maxTokens: options?.maxTokens,
-            requestId: options?.requestId
-          });
-        } catch (_) {}
-      }
-      if (getGroqApiKey()) {
-        return await callGroqCompletion(prompt, systemPrompt, history, {
-          initialModel: 'llama-3.1-8b-instant',
-          modelOverride: options?.modelOverride,
-          jsonMode: options?.jsonMode,
-          maxTokens: options?.maxTokens,
-          requestId: options?.requestId
-        });
-      }
-      throw zaiErr;
+    if (explicitProvider && !isVisionModel(provider, classifiedModel)) {
+      throw Object.assign(
+        new Error(`The selected model "${classifiedModel}" (${provider}) is text-only and cannot read images. Select Z.ai GLM-4.6V Flash, Gemini 2.5 Flash, Groq Vision, or Auto.`),
+        { status: 400, providerUsed: provider, modelUsed: classifiedModel }
+      );
     }
-  }
+    if (explicitProvider && provider === 'gemini') return await callGeminiCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
+    if (explicitProvider && provider === 'zai') return await callZaiCompletion(prompt, systemPrompt, history, { model: ZAI_VISION_MODEL_ID, ...options });
+    if (explicitProvider && provider === 'groq') return await callGroqCompletion(prompt, systemPrompt, history, { initialModel: classifiedModel, ...options });
+    if (explicitProvider && provider === 'ministral') return await callMinistralCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
 
-  // 2. General / Complex / Tool -> Ministral (cross-fallback to Groq -> Z.ai)
-  if (provider === 'ministral' || tier === 'complex' || tier === 'tool') {
-    try {
-      return await callMinistralCompletion(prompt, systemPrompt, history, {
-        jsonMode: options?.jsonMode,
-        maxTokens: options?.maxTokens,
-        requestId: options?.requestId
-      });
-    } catch (minErr: any) {
-      if (explicit) throw minErr;
-      if (getGroqApiKey()) {
-        try {
-          return await callGroqCompletion(prompt, systemPrompt, history, {
-            initialModel: 'llama-3.1-8b-instant',
-            modelOverride: options?.modelOverride,
-            jsonMode: options?.jsonMode,
-            maxTokens: options?.maxTokens,
-            requestId: options?.requestId
-          });
-        } catch (_) {}
-      }
-      if (getZaiApiKey()) {
-        return await callZaiCompletion(prompt, systemPrompt, history, {
-          jsonMode: options?.jsonMode,
-          maxTokens: options?.maxTokens,
-          requestId: options?.requestId
-        });
-      }
-      throw minErr;
-    }
-  }
-
-  // 3. Short / Fast / Groq -> Groq (cross-fallback to Ministral -> Z.ai)
-  try {
-    return await callGroqCompletion(prompt, systemPrompt, history, {
-      initialModel: classifiedModel,
-      modelOverride: options?.modelOverride,
-      jsonMode: options?.jsonMode,
-      maxTokens: options?.maxTokens,
-      requestId: options?.requestId
-    });
-  } catch (groqErr: any) {
-    if (explicit) throw groqErr;
-    if (getMinistralApiKey()) {
+    // Auto vision routing: Z.ai glm-4.6v-flash -> Gemini 2.5 Flash -> Groq Vision
+    if (getZaiApiKey()) {
       try {
-        return await callMinistralCompletion(prompt, systemPrompt, history, {
-          jsonMode: options?.jsonMode,
-          maxTokens: options?.maxTokens,
-          requestId: options?.requestId
-        });
+        return await callZaiCompletion(prompt, systemPrompt, history, { model: ZAI_VISION_MODEL_ID, ...options });
       } catch (_) {}
     }
+    if (getGeminiApiKey()) {
+      try {
+        return await callGeminiCompletion(prompt, systemPrompt, history, { model: GEMINI_PRIMARY_MODEL_ID, ...options });
+      } catch (_) {}
+    }
+    if (getGroqApiKey()) {
+      return await callGroqCompletion(prompt, systemPrompt, history, { initialModel: GROQ_VISION_MODELS[0], ...options });
+    }
+    throw Object.assign(new Error('No vision-capable AI provider key is configured on the server.'), { status: 500 });
+  }
+
+  // Z.ai strictly stays inside Z.ai (glm-4.7-flash -> glm-4.5-flash) and never cross-falls back to Groq/Mistral/Gemini
+  if (provider === 'zai') {
+    return await callZaiCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
+  }
+  if (provider === 'gemini') {
+    return await callGeminiCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
+  }
+  if (provider === 'nvidia') {
+    return await callNvidiaCompletion(prompt, systemPrompt, history, options);
+  }
+  if (provider === 'ministral') {
+    return await callMinistralCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
+  }
+
+  try {
+    return await callGroqCompletion(prompt, systemPrompt, history, { initialModel: classifiedModel, ...options });
+  } catch (groqErr: any) {
+    if (explicitProvider) throw groqErr;
     if (getZaiApiKey()) {
-      return await callZaiCompletion(prompt, systemPrompt, history, {
-        jsonMode: options?.jsonMode,
-        maxTokens: options?.maxTokens,
-        requestId: options?.requestId
-      });
+      return await callZaiCompletion(prompt, systemPrompt, history, options);
+    }
+    if (getGeminiApiKey()) {
+      return await callGeminiCompletion(prompt, systemPrompt, history, options);
     }
     throw groqErr;
   }
 }
 
-/**
- * Unified SSE streaming router strictly for Groq, Ministral, and Z.ai.
- * Keeps raw streamed token text (including spaces) and trims only the finished reply.
- */
 async function streamRoutedCompletion(
   prompt: string,
   systemPrompt: string | undefined,
@@ -934,119 +989,71 @@ async function streamRoutedCompletion(
   const { provider, model: classifiedModel, tier } = classifyTaskComplexity(prompt, options);
   const requestId = options.requestId || 'req_' + Math.random().toString(36).substring(2, 10);
   const hasImages = Boolean(options.images && options.images.length > 0);
-  const explicitModel = String(options.modelOverride || '').trim().toLowerCase();
-  const explicitProvider: AIProviderName | null =
-    /(?:\bzai\b|glm-4\.7)/i.test(explicitModel) ? 'zai' :
-    /ministral|mistral/i.test(explicitModel) ? 'ministral' :
-    /groq|llama|qwen|gpt-oss/i.test(explicitModel) ? 'groq' : null;
-  if (explicitProvider && hasImages && explicitProvider !== 'ministral') {
+  const explicitOverride = String(options.modelOverride || '').trim();
+  const isExplicit = Boolean(explicitOverride && explicitOverride.toLowerCase() !== 'auto');
+
+  if (hasImages && isExplicit && !isVisionModel(provider, classifiedModel)) {
     return sendJson(res, 400, {
       success: false,
       status: 400,
-      error: `The explicitly selected ${explicitProvider} provider does not support image input in this route. Select Ministral for image requests.`,
-      providerUsed: explicitProvider,
+      error: `Model "${classifiedModel}" (${provider}) is text-only and cannot process images.`,
+      providerUsed: provider,
       requestId
     });
   }
 
-  const targets: { provider: AIProviderName; targetUrl: string; apiKey: string; candidateModels: string[]; missingKeyError: string }[] = [];
-  const groqKey = getGroqApiKey();
-  const ministralKey = getMinistralApiKey();
-  const zaiKey = getZaiApiKey();
-
-  if (provider === 'zai' && !hasImages) {
-    if (zaiKey) {
-      targets.push({
-        provider: 'zai',
-        targetUrl: ZAI_CHAT_COMPLETIONS_URL,
-        apiKey: zaiKey,
-        candidateModels: [ZAI_MODEL_ID],
-        missingKeyError: 'ZAI_API_KEY environment variable is not configured on the server.'
-      });
-    }
-    if (ministralKey) {
-      targets.push({
-        provider: 'ministral',
-        targetUrl: MINISTRAL_CHAT_COMPLETIONS_URL,
-        apiKey: ministralKey,
-        candidateModels: ['ministral-8b-2410'],
-        missingKeyError: 'MINISTRAL_API_KEY environment variable is not configured on the server.'
-      });
-    }
-    if (groqKey) {
-      const fallbackGroq = getNextGroqModel();
-      targets.push({
-        provider: 'groq',
-        targetUrl: GROQ_CHAT_COMPLETIONS_URL,
-        apiKey: groqKey,
-        candidateModels: [fallbackGroq, ...GROQ_MODELS.filter((m) => m !== fallbackGroq)],
-        missingKeyError: 'GROQ_API_KEY environment variable is not configured on the server.'
-      });
-    }
-  } else if (provider === 'ministral' || hasImages) {
-    if (ministralKey) {
-      targets.push({
-        provider: 'ministral',
-        targetUrl: MINISTRAL_CHAT_COMPLETIONS_URL,
-        apiKey: ministralKey,
-        candidateModels: ['ministral-8b-2410'],
-        missingKeyError: 'MINISTRAL_API_KEY environment variable is not configured on the server.'
-      });
-    }
-    if (!hasImages && groqKey) {
-      const fallbackGroq = getNextGroqModel();
-      targets.push({
-        provider: 'groq',
-        targetUrl: GROQ_CHAT_COMPLETIONS_URL,
-        apiKey: groqKey,
-        candidateModels: [fallbackGroq, ...GROQ_MODELS.filter((m) => m !== fallbackGroq)],
-        missingKeyError: 'GROQ_API_KEY environment variable is not configured on the server.'
-      });
-    }
-    if (!hasImages && zaiKey) {
-      targets.push({
-        provider: 'zai',
-        targetUrl: ZAI_CHAT_COMPLETIONS_URL,
-        apiKey: zaiKey,
-        candidateModels: [ZAI_MODEL_ID],
-        missingKeyError: 'ZAI_API_KEY environment variable is not configured on the server.'
-      });
-    }
-  } else {
-    if (groqKey) {
-      const primaryModel = classifiedModel || getNextGroqModel();
-      targets.push({
-        provider: 'groq',
-        targetUrl: GROQ_CHAT_COMPLETIONS_URL,
-        apiKey: groqKey,
-        candidateModels: [primaryModel, ...GROQ_MODELS.filter((m) => m !== primaryModel)],
-        missingKeyError: 'GROQ_API_KEY environment variable is not configured on the server.'
-      });
-    }
-    if (ministralKey) {
-      targets.push({
-        provider: 'ministral',
-        targetUrl: MINISTRAL_CHAT_COMPLETIONS_URL,
-        apiKey: ministralKey,
-        candidateModels: ['ministral-8b-2410'],
-        missingKeyError: 'MINISTRAL_API_KEY environment variable is not configured on the server.'
-      });
-    }
-    if (zaiKey) {
-      targets.push({
-        provider: 'zai',
-        targetUrl: ZAI_CHAT_COMPLETIONS_URL,
-        apiKey: zaiKey,
-        candidateModels: [ZAI_MODEL_ID],
-        missingKeyError: 'ZAI_API_KEY environment variable is not configured on the server.'
-      });
+  // For Gemini streaming/multimodal fallback cleanly via non-stream Gemini SDK emitted as SSE events
+  if (provider === 'gemini' || (hasImages && !getZaiApiKey() && getGeminiApiKey())) {
+    try {
+      const gem = await callGeminiCompletion(prompt, systemPrompt, history, { model: provider === 'gemini' ? classifiedModel : GEMINI_PRIMARY_MODEL_ID, ...options });
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.write(`data: ${JSON.stringify({ type: 'meta', requestId, model: gem.modelUsed, provider: 'gemini', tier })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'token', token: gem.text, firstTokenLatencyMs: gem.totalMs })}\n\n`);
+      let committedUsage: any = undefined;
+      if (options.onUsageCommit) committedUsage = await options.onUsageCommit().catch(() => undefined);
+      res.write(`data: ${JSON.stringify({ type: 'done', text: gem.text, requestId, providerUsed: 'gemini', modelUsed: gem.modelUsed, finishReason: gem.finishReason, truncated: gem.truncated, telemetry: { requestId, providerUsed: 'gemini', modelUsed: gem.modelUsed, complexityTier: tier, firstTokenLatencyMs: gem.totalMs, totalGenerationTimeMs: gem.totalMs, streamed: true }, ...(committedUsage ? { usage: committedUsage } : {}) })}\n\n`);
+      return res.end();
+    } catch (gErr: any) {
+      return sendJson(res, gErr?.status || 502, { success: false, error: gErr?.message || 'Gemini failed', requestId });
     }
   }
 
-  // A user-selected provider is authoritative: remove every cross-provider fallback.
-  if (explicitProvider) {
-    for (let index = targets.length - 1; index >= 0; index--) {
-      if (targets[index].provider !== explicitProvider) targets.splice(index, 1);
+  const targets: { provider: AIProviderName; targetUrl: string; apiKey: string; candidateModels: string[] }[] = [];
+  const groqKey = getGroqApiKey();
+  const ministralKey = getMinistralApiKey();
+  const zaiKey = getZaiApiKey();
+  const nvidiaKey = getNvidiaNimApiKey();
+
+  if (provider === 'zai') {
+    if (zaiKey) {
+      targets.push({
+        provider: 'zai',
+        targetUrl: ZAI_CHAT_COMPLETIONS_URL,
+        apiKey: zaiKey,
+        candidateModels: hasImages
+          ? [ZAI_VISION_MODEL_ID]
+          : (classifiedModel === ZAI_SECONDARY_MODEL_ID ? [ZAI_SECONDARY_MODEL_ID] : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID]),
+      });
+    }
+  } else if (provider === 'nvidia') {
+    if (nvidiaKey) {
+      targets.push({ provider: 'nvidia', targetUrl: NVIDIA_CHAT_COMPLETIONS_URL, apiKey: nvidiaKey, candidateModels: [NVIDIA_MISTRAL_MODEL_ID] });
+    }
+  } else if (provider === 'ministral') {
+    if (ministralKey) {
+      targets.push({ provider: 'ministral', targetUrl: MINISTRAL_CHAT_COMPLETIONS_URL, apiKey: ministralKey, candidateModels: [classifiedModel] });
+    }
+  } else {
+    if (groqKey) {
+      const pool = hasImages ? GROQ_VISION_MODELS : GROQ_MODELS;
+      const primaryModel = isVisionModel('groq', classifiedModel) || !hasImages ? classifiedModel : pool[0];
+      targets.push({ provider: 'groq', targetUrl: GROQ_CHAT_COMPLETIONS_URL, apiKey: groqKey, candidateModels: [primaryModel, ...pool.filter((m) => m !== primaryModel)] });
+    }
+    if (!isExplicit && zaiKey) {
+      targets.push({ provider: 'zai', targetUrl: ZAI_CHAT_COMPLETIONS_URL, apiKey: zaiKey, candidateModels: hasImages ? [ZAI_VISION_MODEL_ID] : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID] });
     }
   }
 
@@ -1054,11 +1061,7 @@ async function streamRoutedCompletion(
     return sendJson(res, 500, {
       success: false,
       status: 500,
-      error: provider === 'zai'
-        ? 'ZAI_API_KEY environment variable is not configured on the server.'
-        : provider === 'ministral'
-        ? 'MINISTRAL_API_KEY environment variable is not configured on the server.'
-        : 'GROQ_API_KEY, MINISTRAL_API_KEY, and ZAI_API_KEY environment variables are not configured on the server.',
+      error: `Required API key for ${provider} is not configured on the server.`,
       providerUsed: provider,
       modelUsed: classifiedModel,
       requestId
@@ -1070,28 +1073,35 @@ async function streamRoutedCompletion(
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
-  if (typeof res.flushHeaders === 'function') {
-    res.flushHeaders();
-  }
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
 
   const start = Date.now();
   const messages = buildChatMessages(systemPrompt, history, prompt, options.images);
-  const effectiveMaxTokens = options.maxTokens
-    ? Math.max(options.maxTokens, 300)
-    : (tier === 'fast' || tier === 'short' ? 1200 : 2048);
 
   let lastStatus = 500;
   let lastErrorText = `${provider} stream request failed`;
   let activeProvider: AIProviderName = targets[0].provider;
   let activeModel = targets[0].candidateModels[0];
+  let tokenEmitted = false;
+  let fallbackTriggered = false;
+  let fallbackFromModel: string | undefined;
 
   for (const target of targets) {
     activeProvider = target.provider;
     for (let i = 0; i < target.candidateModels.length; i++) {
+      if (tokenEmitted) break; // CRITICAL: Never retry or fall back once response tokens have been sent to client
       activeModel = target.candidateModels[i];
+      if (i > 0) {
+        fallbackTriggered = true;
+        fallbackFromModel = target.candidateModels[0];
+      }
 
       const streamController = new AbortController();
-      const streamTimeout = setTimeout(() => streamController.abort(), 30000);
+      const streamTimeout = setTimeout(() => streamController.abort(), 35000);
+      const tokenField = target.provider === 'groq'
+        ? { max_completion_tokens: getGroqMaxCompletionTokens(activeModel, options.maxTokens) }
+        : { max_tokens: options.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 65536) : 16384 };
+
       try {
         const resp = await fetch(target.targetUrl, {
           method: 'POST',
@@ -1104,7 +1114,7 @@ async function streamRoutedCompletion(
             model: activeModel,
             messages,
             temperature: 0.6,
-            max_tokens: effectiveMaxTokens,
+            ...tokenField,
             stream: true
           }),
           signal: streamController.signal
@@ -1117,22 +1127,13 @@ async function streamRoutedCompletion(
           lastErrorText = errText || resp.statusText || `${activeProvider} stream failed`;
           continue;
         }
-
         if (!resp.body) {
           lastStatus = 502;
           lastErrorText = `${activeProvider} stream response body is empty`;
           continue;
         }
 
-        res.write(
-          `data: ${JSON.stringify({
-            type: 'meta',
-            requestId,
-            model: activeModel,
-            provider: activeProvider,
-            tier
-          })}\n\n`
-        );
+        res.write(`data: ${JSON.stringify({ type: 'meta', requestId, model: activeModel, provider: activeProvider, tier, fallbackTriggered, ...(fallbackFromModel ? { fallbackFromModel } : {}) })}\n\n`);
 
         const contentType = (resp.headers.get('content-type') || '').toLowerCase();
         if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
@@ -1140,38 +1141,13 @@ async function streamRoutedCompletion(
           const choice = data?.choices?.[0];
           const text = extractTextFromChoiceMessage(choice, data);
           if (text) {
+            tokenEmitted = true;
             const latency = Date.now() - start;
+            const finishReason = choice?.finish_reason || 'stop';
             res.write(`data: ${JSON.stringify({ type: 'token', token: text, firstTokenLatencyMs: latency })}\n\n`);
-            const finishedReply = text.trim();
-            let committedUsage: any = undefined;
-            if (options.onUsageCommit) {
-              try {
-                committedUsage = await options.onUsageCommit();
-              } catch (uErr) {
-                console.warn('[Vercel AI Quota] Commit warning:', uErr);
-              }
-            }
-            res.write(
-              `data: ${JSON.stringify({
-                type: 'done',
-                text: finishedReply,
-                requestId,
-                providerUsed: activeProvider,
-                modelUsed: activeModel,
-                telemetry: {
-                  requestId,
-                  providerUsed: activeProvider,
-                  modelUsed: activeModel,
-                  complexityTier: tier,
-                  firstTokenLatencyMs: latency,
-                  totalGenerationTimeMs: Date.now() - start,
-                  streamed: true
-                },
-                ...(committedUsage ? { usage: committedUsage } : {})
-              })}\n\n`
-            );
-            res.end();
-            return;
+            const committedUsage = options.onUsageCommit ? await options.onUsageCommit().catch(() => undefined) : undefined;
+            res.write(`data: ${JSON.stringify({ type: 'done', text: text.trim(), requestId, providerUsed: activeProvider, modelUsed: activeModel, finishReason, truncated: finishReason === 'length', fallbackTriggered, telemetry: { requestId, providerUsed: activeProvider, modelUsed: activeModel, complexityTier: tier, firstTokenLatencyMs: latency, totalGenerationTimeMs: Date.now() - start, streamed: true, finishReason, truncated: finishReason === 'length' }, ...(committedUsage ? { usage: committedUsage } : {}) })}\n\n`);
+            return res.end();
           }
         }
 
@@ -1185,24 +1161,21 @@ async function streamRoutedCompletion(
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split('\n');
           buffer = lines.pop() || '';
-
           for (const rawLine of lines) {
             const line = rawLine.trim();
             if (!line || !line.startsWith('data:')) continue;
             const payload = line.slice(5).trim();
             if (payload === '[DONE]') continue;
-
             try {
               const parsed = JSON.parse(payload);
               const choice = parsed.choices?.[0];
               if (choice) lastChoice = choice;
-
               const token = extractStreamingToken(choice);
               if (token.length > 0) {
+                tokenEmitted = true;
                 if (firstTokenLatencyMs === null) firstTokenLatencyMs = Date.now() - start;
                 fullText += token;
                 res.write(`data: ${JSON.stringify({ type: 'token', token, firstTokenLatencyMs })}\n\n`);
@@ -1213,53 +1186,31 @@ async function streamRoutedCompletion(
 
         const finishedReply = fullText.trim();
         if (finishedReply.length > 0) {
-          let committedUsage: any = undefined;
-          if (options.onUsageCommit) {
-            try {
-              committedUsage = await options.onUsageCommit();
-            } catch (uErr) {
-              console.warn('[Vercel AI Quota] Stream commit warning:', uErr);
-            }
-          }
-          res.write(
-            `data: ${JSON.stringify({
-              type: 'done',
-              text: finishedReply,
-              requestId,
-              providerUsed: activeProvider,
-              modelUsed: activeModel,
-              telemetry: {
-                requestId,
-                providerUsed: activeProvider,
-                modelUsed: activeModel,
-                complexityTier: tier,
-                firstTokenLatencyMs: firstTokenLatencyMs ?? (Date.now() - start),
-                totalGenerationTimeMs: Date.now() - start,
-                streamed: true
-              },
-              ...(committedUsage ? { usage: committedUsage } : {})
-            })}\n\n`
-          );
-          res.end();
-          return;
+          const finishReason = lastChoice?.finish_reason || 'stop';
+          const committedUsage = options.onUsageCommit ? await options.onUsageCommit().catch(() => undefined) : undefined;
+          res.write(`data: ${JSON.stringify({ type: 'done', text: finishedReply, requestId, providerUsed: activeProvider, modelUsed: activeModel, finishReason, truncated: finishReason === 'length', fallbackTriggered, ...(fallbackFromModel ? { fallbackFromModel } : {}), telemetry: { requestId, providerUsed: activeProvider, modelUsed: activeModel, complexityTier: tier, firstTokenLatencyMs: firstTokenLatencyMs ?? (Date.now() - start), totalGenerationTimeMs: Date.now() - start, streamed: true, finishReason, truncated: finishReason === 'length' }, ...(committedUsage ? { usage: committedUsage } : {}) })}\n\n`);
+          return res.end();
+        } else if (tokenEmitted) {
+          return res.end();
         } else {
-          const finishReason = lastChoice?.finish_reason || 'unknown';
           lastStatus = 502;
-          lastErrorText = `Stream finished without returning text tokens (finish_reason=${finishReason})`;
+          lastErrorText = `Stream finished without returning text tokens (finish_reason=${lastChoice?.finish_reason || 'unknown'})`;
         }
       } catch (err: any) {
         clearTimeout(streamTimeout);
         lastStatus = err?.status || 502;
         lastErrorText = err?.message || `${activeProvider} stream request failed`;
+        if (tokenEmitted) break;
       }
     }
+    if (tokenEmitted) break;
   }
 
   res.write(
     `data: ${JSON.stringify({
       type: 'error',
       status: lastStatus,
-      error: `${activeProvider} HTTP ${lastStatus}: ${lastErrorText}`,
+      error: lastErrorText,`${activeProvider} HTTP ${lastStatus}: ${lastErrorText}`,
       providerUsed: activeProvider,
       modelUsed: activeModel,
       requestId
@@ -1630,7 +1581,7 @@ async function generateSearchSummary(
   try {
     const res1 = await callRoutedCompletion(userPrompt, systemPrompt, [], {
       taskType: 'fast',
-      maxTokens: 1200,
+      maxTokens: 4096,
       requestId,
       endpointName: 'WebSearchSummary'
     });
@@ -1997,18 +1948,93 @@ export default async function handler(req: any, res: any) {
       time: new Date().toISOString(),
       provider: 'multi-provider',
       groqModels: GROQ_MODELS,
-      ministralModel: 'ministral-8b-2410',
+      groqVisionModels: GROQ_VISION_MODELS,
+      ministralModel: MISTRAL_CURRENT_MODEL_ID,
+      nvidiaMistralModel: NVIDIA_MISTRAL_MODEL_ID,
+      geminiModel: GEMINI_PRIMARY_MODEL_ID,
       zaiModel: ZAI_MODEL_ID,
+      zaiSecondaryModel: ZAI_SECONDARY_MODEL_ID,
+      zaiVisionModel: ZAI_VISION_MODEL_ID,
       zaiConfigured: Boolean(getZaiApiKey()),
+      geminiConfigured: Boolean(getGeminiApiKey()),
+      nvidiaConfigured: Boolean(getNvidiaNimApiKey()),
       runtime: 'vercel-serverless'
     });
+  }
+
+  if (pathname === '/api/ai/models' || pathname === '/api/ai/models/') {
+    return sendJson(res, 200, {
+      success: true,
+      providers: [
+        { id: 'zai', label: 'Z.ai GLM-4.7-Flash (Primary Free)', model: ZAI_MODEL_ID, visionModel: ZAI_VISION_MODEL_ID, configured: Boolean(getZaiApiKey()) },
+        { id: 'groq', label: 'Groq Free Tier', model: 'llama-3.1-8b-instant', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) },
+        { id: 'gemini', label: 'Google Gemini 2.5 Flash', model: GEMINI_PRIMARY_MODEL_ID, configured: Boolean(getGeminiApiKey()) },
+        { id: 'nvidia', label: 'NVIDIA NIM Mistral-7B-v0.3', model: NVIDIA_MISTRAL_MODEL_ID, configured: Boolean(getNvidiaNimApiKey()) },
+        { id: 'ministral', label: 'Mistral Official (ministral-8b-2512 · Paid API)', model: MISTRAL_CURRENT_MODEL_ID, configured: Boolean(getMinistralApiKey()), paid: true }
+      ],
+      requestId
+    });
+  }
+
+  if (pathname === '/api/auth/session-token' || pathname === '/api/auth/session-token/') {
+    const body = await parseJsonBody(req);
+    const cfg = getServerlessSupabaseConfig();
+    const { mode = 'password', uid = '', email = '', password = '', passwordHash = '', pin = '' } = body;
+    const cleanUid = String(uid || '').trim();
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const authHeader = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const canonicalMap: Record<string, { role: string; email: string }> = {
+      'demo-super': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
+      'demo-super-admin-uid': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
+      'demo-teacher-uid': { role: 'teacher', email: 'teacher@demo.com' },
+      'demo-student-uid': { role: 'student', email: 'student@demo.com' },
+      'demo-admin-uid': { role: 'admin', email: 'admin@demo.com' },
+      'demo-parent-uid': { role: 'parent', email: 'parent@demo.com' },
+    };
+    if (mode === 'password' && cleanEmail) {
+      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?email=eq.${encodeURIComponent(cleanEmail)}&select=id,uid,email,raw_data&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
+      const storedHash = String(prof?.raw_data?.password_hash || '').trim();
+      const suppliedHash = passwordHash ? String(passwordHash).trim() : (password ? crypto.createHash('sha256').update(String(password)).digest('hex') : '');
+      if (storedHash && suppliedHash !== storedHash) return sendJson(res, 401, { success: false, error: 'Incorrect credentials.', requestId });
+      const resolvedUid = String(prof.uid || prof.id);
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, cleanEmail), uid: resolvedUid, email: cleanEmail, requestId });
+    }
+    if (mode === 'pin' && cleanUid && pin) {
+      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(cleanUid)},uid.eq.${encodeURIComponent(cleanUid)})&select=id,uid,email,pin&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
+      if (String(pin).trim() !== String(prof.pin || process.env.ADMIN_PIN || process.env.VITE_ADMIN_PIN || '1234')) {
+        return sendJson(res, 401, { success: false, error: 'Incorrect PIN.', requestId });
+      }
+      const resolvedUid = String(prof.uid || prof.id || cleanUid);
+      const resolvedEmail = String(prof.email || cleanEmail || '');
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
+    }
+    if (mode === 'switch_profile' || mode === 'demo') {
+      const can = canonicalMap[cleanUid];
+      let callerOk = false;
+      if (authHeader) {
+        callerOk = authHeader.startsWith(VEYLENTRA_SESSION_PREFIX)
+          ? Boolean(verifyServerlessSessionToken(authHeader))
+          : Boolean((await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` } }).catch(() => null))?.ok);
+      }
+      if (!can && !callerOk) return sendJson(res, 401, { success: false, error: 'Authentication required.', requestId });
+      const resolvedUid = cleanUid || 'demo-super';
+      const resolvedEmail = cleanEmail || can?.email || '';
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
+    }
+    return sendJson(res, 400, { success: false, error: 'Invalid session-token request.', requestId });
   }
 
   // 2. Disabled legacy diagnostic endpoint
   if (pathname === '/api/debug/nvidia') {
     return sendJson(res, 410, {
       success: false,
-      error: 'This diagnostic endpoint has been disabled. Veylentra AI routes strictly through Ministral, Groq, and Z.ai.',
+      error: 'This diagnostic endpoint has been disabled.',
       requestId
     });
   }
@@ -2152,8 +2178,8 @@ Schema:
           success: true,
           title: parsed.title || userPrompt,
           strokes: parsed.strokes,
-          providerUsed: resResult?.providerUsed || 'ministral',
-          modelUsed: resResult?.modelUsed || 'ministral-8b-2410',
+          providerUsed: resResult?.providerUsed || 'zai',
+          modelUsed: resResult?.modelUsed || ZAI_MODEL_ID,
           requestId
         });
       }
@@ -2173,65 +2199,62 @@ Schema:
     }
   }
 
-  // 2.6 Formula Pen Handwriting & Equation Recognition endpoint
+  // 2.6 Formula Pen Handwriting & Equation Recognition endpoint (Vision OCR)
   if (pathname === '/api/ai/handwriting-formula' || pathname === '/api/ai/handwriting-formula/') {
     const body = await parseJsonBody(req);
-    const { image, prompt } = body;
+    const { image, prompt, modelOverride } = body;
     let recognizedText = '';
 
-    if (image && String(image).startsWith('data:image/')) {
+    if (image) {
       try {
-        const cleanBase64 = String(image).replace(/^data:image\/[a-zA-Z]+;base64,/, '').trim();
-        const ministralKey = getMinistralApiKey();
-        if (ministralKey) {
-          const resOcr = await fetch(MINISTRAL_CHAT_COMPLETIONS_URL, {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${ministralKey}`,
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-              model: 'ministral-8b-2410',
-              messages: [
-                {
-                  role: 'user',
-                  content: [
-                    { type: 'text', text: 'Transcribe the exact handwritten mathematical formula or text in this image. Output ONLY the raw formula or text, no markdown codeblocks or quotes.' },
-                    { type: 'image_url', image_url: { url: `data:image/png;base64,${cleanBase64}` } }
-                  ]
-                }
-              ],
-              max_tokens: 256
-            })
-          });
-          if (resOcr.ok) {
-            const dataOcr = await resOcr.json();
-            recognizedText = dataOcr?.choices?.[0]?.message?.content || '';
-          }
-        }
-      } catch (e) {
-        console.warn('[Handwriting OCR] Ministral attempt error:', e);
+        const strImg = String(image);
+        const dataUrl = strImg.startsWith('data:') ? strImg : `data:image/png;base64,${strImg.trim()}`;
+        const ocr = await callRoutedCompletion(
+          'Transcribe the exact handwritten text or mathematical formula in this image. Output ONLY the raw formula or text.',
+          'You are an expert handwriting and mathematical formula recognition engine.',
+          [],
+          { images: [{ mimeType: 'image/png', data: dataUrl }], modelOverride, maxTokens: 2048, requestId }
+        );
+        recognizedText = ocr.text || '';
+      } catch (e: any) {
+        if (!prompt && e?.status === 400) return sendJson(res, 400, { success: false, error: e.message, requestId });
       }
     }
 
-    if (!recognizedText && prompt) {
-      recognizedText = String(prompt).trim();
-    }
+    if (!recognizedText && prompt) recognizedText = String(prompt).trim();
     if (!recognizedText) {
-      recognizedText = 'E = mc²';
+      return sendJson(res, 422, { success: false, error: 'Unable to transcribe handwriting from the image.', requestId });
     }
 
-    recognizedText = recognizedText
-      .replace(/^```[a-z]*\s*/i, '')
-      .replace(/\s*```$/, '')
-      .replace(/^["']|["']$/g, '')
-      .trim();
+    recognizedText = recognizedText.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/, '').replace(/^["']|["']$/g, '').trim();
+    return sendJson(res, 200, { success: true, text: recognizedText, requestId });
+  }
 
-    return sendJson(res, 200, {
-      success: true,
-      text: recognizedText,
-      requestId
-    });
+  // 2.7 Multi-page Vision OCR endpoint
+  if (pathname === '/api/ai/vision-ocr' || pathname === '/api/ai/vision-ocr/') {
+    const body = await parseJsonBody(req);
+    const { pages = [], images = [], subject = 'General', modelOverride } = body;
+    const rawItems: Array<{ pageNumber: number; dataUrl: string }> = Array.isArray(pages) && pages.length > 0
+      ? pages.map((p: any, idx: number) => ({ pageNumber: Number(p?.pageNumber) || idx + 1, dataUrl: String(p?.imageDataUrl || p?.dataUrl || p?.image || '') })).filter((p) => p.dataUrl)
+      : (Array.isArray(images) ? images : []).map((img: any, idx: number) => ({ pageNumber: idx + 1, dataUrl: String(typeof img === 'string' ? img : img?.data || '') })).filter((p) => p.dataUrl);
+    if (rawItems.length === 0) return sendJson(res, 400, { success: false, error: 'At least one page image is required for OCR.', requestId });
+    const extractedPages: Array<{ pageNumber: number; text: string; providerUsed: string; modelUsed: string }> = [];
+    for (const item of rawItems.slice(0, 12)) {
+      const dataUrl = item.dataUrl.startsWith('data:') ? item.dataUrl : `data:image/jpeg;base64,${item.dataUrl.trim()}`;
+      try {
+        const ocr = await callRoutedCompletion(
+          `Transcribe page ${item.pageNumber} completely (${subject}). Use LaTeX for formulas and preserve headings/tables.`,
+          'You are an accurate academic Vision OCR assistant. Never invent illegible words; mark them [Uncertain].',
+          [],
+          { images: [{ mimeType: 'image/jpeg', data: dataUrl }], modelOverride, maxTokens: 8192, requestId }
+        );
+        extractedPages.push({ pageNumber: item.pageNumber, text: ocr.text, providerUsed: ocr.providerUsed, modelUsed: ocr.modelUsed });
+      } catch (e: any) {
+        if (e?.status === 400) return sendJson(res, 400, { success: false, error: e.message, requestId });
+        extractedPages.push({ pageNumber: item.pageNumber, text: `[Unreadable page ${item.pageNumber}: ${e?.message || 'OCR error'}]`, providerUsed: 'unknown', modelUsed: 'unknown' });
+      }
+    }
+    return sendJson(res, 200, { success: true, pages: extractedPages, providerUsed: extractedPages[0]?.providerUsed || '', modelUsed: extractedPages[0]?.modelUsed || '', requestId });
   }
 
   // 3. AI Chat & SSE Streaming Endpoint
@@ -2410,6 +2433,10 @@ ${combinedContext}
           complexityTier: result.tier,
           totalGenerationTimeMs: result.totalMs,
           retries: result.retries || 0,
+          finishReason: result.finishReason,
+          truncated: result.truncated,
+          fallbackTriggered: result.fallbackTriggered,
+          fallbackFromModel: result.fallbackFromModel,
           streamed: false
         },
         providerUsed: result.providerUsed,
@@ -2420,7 +2447,7 @@ ${combinedContext}
       const statusCode = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
       const errProvider = err?.providerUsed || 'groq';
       const errModel = err?.modelUsed || 'llama-3.1-8b-instant';
-      const errTier = err?.tier || (errProvider === 'ministral' ? 'general' : 'fast');
+      const errTier = err?.tier || (errProvider === 'zai' ? 'general' : 'fast');
 
       return sendJson(res, statusCode, {
         success: false,
@@ -2543,8 +2570,8 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
         success: false,
         status: statusCode,
         error: err.message || 'Notes AI generation failed.',
-        providerUsed: err?.providerUsed || 'ministral',
-        modelUsed: err?.modelUsed || 'ministral-8b-2410',
+        providerUsed: err?.providerUsed || 'zai',
+        modelUsed: err?.modelUsed || ZAI_MODEL_ID,
         requestId
       });
     }
@@ -2641,35 +2668,70 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
     let actor = { userId: 'guest', email: '', name: 'Guest User', role: 'student', grade: '', section: '', authenticated: false };
     let tokenOk = false;
 
-    if (token) {
+    const canonicalDemoMap: Record<string, { role: string; name: string; email: string; grade?: string; section?: string }> = {
+      'demo-super': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
+      'demo-super-admin-uid': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
+      'demo-teacher-uid': { role: 'teacher', name: 'Prof. Elara Vance', email: 'teacher@demo.com' },
+      'demo-student-uid': { role: 'student', name: 'Aarav Sharma', email: 'student@demo.com', grade: 'Grade 10', section: 'Astra' },
+      'demo-admin-uid': { role: 'admin', name: 'Principal Arthur Vance', email: 'admin@demo.com' },
+      'demo-parent-uid': { role: 'parent', name: 'Rajesh Kashyap', email: 'parent@demo.com' },
+    };
+
+    if (token && token.startsWith(VEYLENTRA_SESSION_PREFIX)) {
+      const payload = verifyServerlessSessionToken(token);
+      if (!payload) return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'Invalid or expired school session token.', requestId });
+      const pRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(payload.uid)},uid.eq.${encodeURIComponent(payload.uid)}${payload.email ? `,email.eq.${encodeURIComponent(payload.email)}` : ''})&select=id,uid,name,email,role,grade,section`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      const can = canonicalDemoMap[payload.uid];
+      const email = String(prof?.email || payload.email || can?.email || '').toLowerCase().trim();
+      let role = prof?.role ? String(prof.role).toLowerCase().trim() : (can?.role || '');
+      if (email && superAdminEmails.includes(email)) role = 'super_admin';
+      if (!role) return sendJson(res, 403, { success: false, status: 'forbidden', error: 'A verified school role profile is required for Orion.', requestId });
+      actor = { userId: String(prof?.uid || prof?.id || payload.uid), email, name: String(prof?.name || can?.name || 'Campus Member'), role, grade: String(prof?.grade || can?.grade || ''), section: String(prof?.section || can?.section || ''), authenticated: true };
+      tokenOk = true;
+    } else if (token) {
       const uRes = await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }).catch(() => null);
       if (uRes && uRes.ok) {
-      tokenOk = true;
-      const user: any = await uRes.json().catch(() => null);
-      if (!user?.id) {
-        return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'Invalid authentication session.', requestId });
-      }
-      const email = String(user.email || '').toLowerCase().trim();
-      let role = 'student';
-      let grade = '';
-      let section = '';
-      let name = String(user.user_metadata?.name || email.split('@')[0] || 'Campus Member');
-      if (superAdminEmails.includes(email)) {
-        role = 'super_admin';
-      } else {
-        const pRes = await fetchServerlessSupabaseWithAnonRetry(
-          `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,name,role,grade,section`,
-          { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+        tokenOk = true;
+        const user: any = await uRes.json().catch(() => null);
+        if (!user?.id) {
+          return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'Invalid authentication session.', requestId });
+        }
+        const email = String(user.email || '').toLowerCase().trim();
+        let role = 'student';
+        let grade = '';
+        let section = '';
+        let name = String(user.user_metadata?.name || email.split('@')[0] || 'Campus Member');
+        let pRes = await fetchServerlessSupabaseWithAnonRetry(
+          `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,uid,name,role,grade,section`,
+          { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }
         ).catch(() => null);
-        if (!pRes?.ok) return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Your school role could not be verified.', requestId });
-        const rows: any[] = await pRes.json().catch(() => []);
-        if (!Array.isArray(rows) || !rows[0]?.role) return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Your school role could not be verified.', requestId });
-        role = String(rows[0].role).toLowerCase().trim();
-        name = String(rows[0].name || name);
-        grade = String(rows[0].grade || '');
-        section = String(rows[0].section || '');
-      }
-      actor = { userId: user.id, email, name, role, grade, section, authenticated: true };
+        if (!pRes?.ok) {
+          pRes = await fetchServerlessSupabaseWithAnonRetry(
+            `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,uid,name,role,grade,section`,
+            { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+          ).catch(() => null);
+        }
+        const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+        if (superAdminEmails.includes(email)) {
+          role = 'super_admin';
+          if (rows[0]) {
+            name = String(rows[0].name || name);
+            grade = String(rows[0].grade || '');
+            section = String(rows[0].section || '');
+          }
+        } else {
+          if (!pRes?.ok || !Array.isArray(rows) || !rows[0]?.role) return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Your school role could not be verified.', requestId });
+          role = String(rows[0].role).toLowerCase().trim();
+          name = String(rows[0].name || name);
+          grade = String(rows[0].grade || '');
+          section = String(rows[0].section || '');
+        }
+        actor = { userId: user.id, email, name, role, grade, section, authenticated: true };
       }
     }
     if (!tokenOk) return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'A valid school sign-in session is required for Orion.', requestId });
@@ -2709,13 +2771,13 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
 
     if (plannedSteps.length === 0) {
       const quick = detectAction();
-      if ((quick === 'general_chat' || cmdTrimmed.split(/\s+/).length >= 4) && (getGroqApiKey() || getMinistralApiKey() || getZaiApiKey())) {
+      if ((quick === 'general_chat' || cmdTrimmed.split(/\s+/).length >= 4) && (getZaiApiKey() || getGroqApiKey() || getGeminiApiKey() || getNvidiaNimApiKey() || getMinistralApiKey())) {
         try {
           const planRes = await callRoutedCompletion(
             cmdTrimmed,
             `You are Veylentra Orion (${actor.role}, tab=${activeTab}). Output strict JSON: {"action":"get_homework|get_submissions|get_attendance|get_calendar|get_notifications|get_child_overview|generate_report|create_broadcast|create_notice|notify_users|create_event|create_competition|create_meeting|create_homework|delete_item|mark_attendance|web_search|general_chat","targetValue":"string","responseText":"string","details":{"title":"","content":"","subject":"","targetClass":"","targetAudience":"","date":""}}`,
             Array.isArray(history) ? history.slice(-6) : [],
-            { taskType: 'tool', jsonMode: true, modelOverride, requestId, maxTokens: 1200 }
+            { taskType: 'tool', jsonMode: true, modelOverride, requestId, maxTokens: 8192 }
           );
           usedProvider = planRes.providerUsed;
           usedModel = planRes.modelUsed;
@@ -2808,7 +2870,7 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
         if (st.action === 'general_chat') {
           let reply = plannerReply;
           if (!reply) {
-            const cRes = await callRoutedCompletion(cmdTrimmed, `You are Veylentra Orion, a helpful academic agent for role "${actor.role}". Never invent school records.`, Array.isArray(history) ? history.slice(-6) : [], { taskType: 'general', modelOverride, requestId, maxTokens: 1500 });
+            const cRes = await callRoutedCompletion(cmdTrimmed, `You are Veylentra Orion, a helpful academic agent for role "${actor.role}". Never invent school records.`, Array.isArray(history) ? history.slice(-6) : [], { taskType: 'general', modelOverride, requestId, maxTokens: 8192 });
             reply = cRes.text;
             usedProvider = cRes.providerUsed;
             usedModel = cRes.modelUsed;
@@ -2834,6 +2896,22 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
           structuredData = { title: 'Attendance Summary', metrics: [{ label: 'Present', value: present, status: 'good' }, { label: 'Logs', value: rows.length, status: 'neutral' }], columns: ['Date', 'Grade', 'Status'], rows: rows.slice(0, 8).map((r) => ({ Date: r.date || '—', Grade: r.grade || '—', Status: r.status })) };
           stepLog.status = 'verified';
           summaryParts.push(`Attendance summary across **${rows.length} recent logs**: **${present} present**.`);
+        } else if (st.action === 'create_homework' || st.action === 'create_assignment') {
+          const hwId = `hw_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const title = (st.title || st.targetValue || 'Assignment').trim().slice(0, 140);
+          const targetClassStr = String(st.targetClass || cmdTrimmed);
+          const gMatch = targetClassStr.match(/(?:grade|class)\s*(\d+)/i);
+          const grade = gMatch ? `Grade ${gMatch[1]}` : 'Grade 10';
+          const hwPayload = { id: hwId, title, content: st.content || st.message || cmdTrimmed, subject: st.subject || 'General Studies', class_grade: grade, class_section: 'All Sections', due_date: st.date || new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0], given_by: actor.name, teacher_id: actor.userId, status: 'published', max_score: 100, allow_late: true, completed_list: [], created_at: new Date().toISOString() };
+          const ins = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/homework`, { method: 'POST', headers: { ...headers, Prefer: 'return=representation' }, body: JSON.stringify(hwPayload) });
+          if (!ins.ok) throw new Error(`Homework insert failed (${ins.status})`);
+          const chk = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/homework?id=eq.${encodeURIComponent(hwId)}&select=id`, { headers });
+          const chkRows: any = chk.ok ? await chk.json() : [];
+          if (!Array.isArray(chkRows) || !chkRows.some((r) => r.id === hwId)) throw new Error('Read-back verification failed for homework.');
+          stepLog.status = 'verified';
+          stepLog.recordId = hwId;
+          refreshTables.push('homework');
+          summaryParts.push(`Assigned and verified homework **"${title}"** for **${grade}** (ID: \`${hwId}\`).`);
         } else if (st.action === 'create_broadcast' || st.action === 'create_notice') {
           const id = `bc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
           const title = (st.title || st.targetValue || 'School Notice').trim().slice(0, 140);
@@ -2891,20 +2969,43 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
     const authHeader = String(req.headers?.authorization || req.headers?.['x-supabase-auth'] || '').trim();
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
     let resolvedRole = 'student';
-    if (token) {
+    if (token && token.startsWith(VEYLENTRA_SESSION_PREFIX)) {
+      const p = verifyServerlessSessionToken(token);
+      if (!p) return sendJson(res, 401, { success: false, error: 'Invalid or expired session token.', requestId });
+      const profileRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(p.uid)},uid.eq.${encodeURIComponent(p.uid)}${p.email ? `,email.eq.${encodeURIComponent(p.email)}` : ''})&select=id,uid,email,role,grade,section`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      const profileRows: any[] = profileRes?.ok ? await profileRes.json().catch(() => []) : [];
+      const profile = Array.isArray(profileRows) ? profileRows[0] : null;
+      const email = String(profile?.email || p.email || '').toLowerCase().trim();
+      const superAdminEmails = ['naitik.kashyap0015@gmail.com', 'naitik.kashyap5205@gmail.com', 'superadmin@studentos.edu', 'superadmin@veylentra.edu'];
+      if (superAdminEmails.includes(email) || p.uid === 'demo-super' || p.uid === 'demo-super-admin-uid') resolvedRole = 'super_admin';
+      else if (p.uid === 'demo-teacher-uid') resolvedRole = 'teacher';
+      else if (p.uid === 'demo-admin-uid') resolvedRole = 'admin';
+      else if (p.uid === 'demo-parent-uid') resolvedRole = 'parent';
+      else if (profile?.role) resolvedRole = String(profile.role).toLowerCase().trim();
+      else return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
+    } else if (token) {
       const uRes = await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }).catch(() => null);
       if (!uRes || !uRes.ok) return sendJson(res, 401, { success: false, error: 'Invalid or expired authentication token.', requestId });
       const user: any = await uRes.json().catch(() => null);
       if (!user?.id) return sendJson(res, 401, { success: false, error: 'Invalid authentication session.', requestId });
-      const profileRes = await fetchServerlessSupabaseWithAnonRetry(
-        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(String(user.email || '').toLowerCase())})&select=id,uid,role,grade,section`,
-        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-      ).catch(() => null);
-      if (!profileRes?.ok) return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
-      const profileRows: any[] = await profileRes.json().catch(() => []);
-      const profile = Array.isArray(profileRows) ? profileRows[0] : null;
-      if (!profile?.role) return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
-      resolvedRole = String(profile.role).toLowerCase().trim();
+      const email = String(user.email || '').toLowerCase();
+      const superAdminEmails = ['naitik.kashyap0015@gmail.com', 'naitik.kashyap5205@gmail.com', 'superadmin@studentos.edu', 'superadmin@veylentra.edu'];
+      if (superAdminEmails.includes(email)) {
+        resolvedRole = 'super_admin';
+      } else {
+        const profileRes = await fetchServerlessSupabaseWithAnonRetry(
+          `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,uid,role,grade,section`,
+          { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+        ).catch(() => null);
+        if (!profileRes?.ok) return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
+        const profileRows: any[] = await profileRes.json().catch(() => []);
+        const profile = Array.isArray(profileRows) ? profileRows[0] : null;
+        if (!profile?.role) return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
+        resolvedRole = String(profile.role).toLowerCase().trim();
+      }
     } else {
       return sendJson(res, 401, { success: false, error: 'A valid school sign-in session is required.', requestId });
     }

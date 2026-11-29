@@ -14,7 +14,6 @@ import { getSupabaseResources, saveSupabaseResource, deleteSupabaseResource } fr
 import { InAppDocumentViewer } from './InAppDocumentViewer';
 import { getFolders, Folder, createFolder, renameFolder, deleteFolder } from '../lib/supabaseFolders';
 import { SkeletonList } from './ui/Skeleton';
-import { MaterialIntelligencePanel } from './materials/MaterialIntelligencePanel';
 
 export default function SimpleResourceManager({ 
   type, title, emoji, currentUser, effectiveRole, showNotification, goBack 
@@ -836,6 +835,4 @@ export default function SimpleResourceManager({
       )}
     </div>
   );
-        <MaterialIntelligencePanel currentUser={currentUser} materials={items.map((item) => ({ id: item.id, title: item.title, content: item.content }))} />
-
 }

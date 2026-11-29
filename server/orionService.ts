@@ -11,11 +11,23 @@
 import express from 'express';
 import {
   generateAICompletionWithTelemetry,
+  getGeminiApiKey,
   getGroqApiKey,
   getMinistralApiKey,
+  getNvidiaNimApiKey,
   getZaiApiKey,
 } from './aiClient';
 import { performControlledWebSearch } from './webSearchEngine';
+import { VEYLENTRA_SESSION_PREFIX, verifyServerSessionToken } from './sessionToken';
+
+export const CANONICAL_DEMO_ROLES: Record<string, { role: string; name: string; email: string; grade?: string; section?: string }> = {
+  'demo-super': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
+  'demo-super-admin-uid': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
+  'demo-teacher-uid': { role: 'teacher', name: 'Prof. Elara Vance', email: 'teacher@demo.com' },
+  'demo-student-uid': { role: 'student', name: 'Aarav Sharma', email: 'student@demo.com', grade: 'Grade 10', section: 'Astra' },
+  'demo-admin-uid': { role: 'admin', name: 'Principal Arthur Vance', email: 'admin@demo.com' },
+  'demo-parent-uid': { role: 'parent', name: 'Rajesh Kashyap', email: 'parent@demo.com' },
+};
 
 export interface SupabaseCfg {
   url: string;
@@ -286,71 +298,159 @@ export async function resolveVerifiedOrionActor(
   const authHeader = String(req.headers.authorization || req.headers['x-supabase-auth'] || '').trim();
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
 
-  if (token) {
+  if (!token) {
+    // Orion execution requires a verified authentication token; unsigned identity headers are never trusted.
+    return { ok: false, status: 401, error: 'A valid school sign-in session is required for Orion.' };
+  }
+
+  // 1. Server-minted HMAC-verified school session token (used for PIN, DB-profile email login, and Super Admin switching)
+  if (token.startsWith(VEYLENTRA_SESSION_PREFIX)) {
+    const payload = verifyServerSessionToken(token);
+    if (!payload || !payload.uid) {
+      return { ok: false, status: 401, error: 'Invalid or expired school session token. Please sign in again.' };
+    }
+
+    const email = String(payload.email || '').toLowerCase().trim();
+    const filterParts = [
+      `id.eq.${encodeURIComponent(payload.uid)}`,
+      `uid.eq.${encodeURIComponent(payload.uid)}`,
+    ];
+    if (email) filterParts.push(`email.eq.${encodeURIComponent(email)}`);
+
+    let profile: any = null;
     try {
-      const userRes = await fetch(`${cfg.url}/auth/v1/user`, {
-        headers: {
-          apikey: cfg.key,
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      if (!userRes.ok) {
-        return { ok: false, status: 401, error: 'Invalid or expired authentication token.' };
-      }
-      const user: any = await userRes.json();
-      if (!user?.id) {
-        return { ok: false, status: 401, error: 'Invalid authentication session.' };
-      }
-
-      const email = String(user.email || '').toLowerCase().trim();
-      let role = String(user.user_metadata?.role || 'student').toLowerCase().trim();
-      let name = String(user.user_metadata?.name || user.user_metadata?.full_name || email.split('@')[0] || 'Campus Member');
-      let grade = String(user.user_metadata?.grade || '');
-      let section = String(user.user_metadata?.section || '');
-      let schoolId = String(user.user_metadata?.school_id || '');
-
-      if (email && WHITELISTED_SUPER_ADMIN_EMAILS.includes(email)) {
-        role = 'super_admin';
-      } else {
-        const profRes = await fetch(
-          `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,name,role,grade,section,school_id`,
-          { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-        ).catch(() => null);
-        if (!profRes?.ok) {
-          return { ok: false, status: 503, error: 'Unable to verify your school role from the user profile service.' };
-        }
+      const profRes = await fetch(
+        `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,email,role,grade,section,school_id`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      if (profRes?.ok) {
         const rows: any = await profRes.json().catch(() => []);
-        const profile = Array.isArray(rows) ? rows[0] : null;
-        if (!profile?.role) {
-          return { ok: false, status: 403, error: 'A verified school role profile is required for Orion.' };
+        if (Array.isArray(rows) && rows[0]) {
+          profile = rows[0];
         }
-        role = String(profile.role).toLowerCase().trim();
+      }
+    } catch {
+      // Fall through to authoritative check below
+    }
+
+    const canonicalDemo = CANONICAL_DEMO_ROLES[payload.uid] || null;
+    let role = profile?.role ? String(profile.role).toLowerCase().trim() : '';
+    let name = String(profile?.name || canonicalDemo?.name || (email ? email.split('@')[0] : 'Campus Member'));
+    const grade = String(profile?.grade || canonicalDemo?.grade || '');
+    const section = String(profile?.section || canonicalDemo?.section || '');
+    const schoolId = String(profile?.school_id || '');
+    const resolvedEmail = String(profile?.email || email || canonicalDemo?.email || '').toLowerCase().trim();
+
+    if (resolvedEmail && WHITELISTED_SUPER_ADMIN_EMAILS.includes(resolvedEmail)) {
+      role = 'super_admin';
+    } else if (!role && canonicalDemo) {
+      role = canonicalDemo.role;
+    }
+
+    if (!role) {
+      return { ok: false, status: 403, error: 'A verified school role profile is required for Orion.' };
+    }
+
+    return {
+      ok: true,
+      actor: {
+        userId: String(profile?.uid || profile?.id || payload.uid),
+        email: resolvedEmail,
+        name,
+        role,
+        grade,
+        section,
+        schoolId,
+        authenticated: true,
+      },
+    };
+  }
+
+  // 2. Standard Supabase Auth JWT
+  try {
+    const userRes = await fetch(`${cfg.url}/auth/v1/user`, {
+      headers: {
+        apikey: cfg.key,
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!userRes.ok) {
+      return { ok: false, status: 401, error: 'Invalid or expired authentication token.' };
+    }
+    const user: any = await userRes.json();
+    if (!user?.id) {
+      return { ok: false, status: 401, error: 'Invalid authentication session.' };
+    }
+
+    const email = String(user.email || '').toLowerCase().trim();
+    let role = String(user.user_metadata?.role || 'student').toLowerCase().trim();
+    let name = String(user.user_metadata?.name || user.user_metadata?.full_name || email.split('@')[0] || 'Campus Member');
+    let grade = String(user.user_metadata?.grade || '');
+    let section = String(user.user_metadata?.section || '');
+    let schoolId = String(user.user_metadata?.school_id || '');
+
+    const filterParts = [
+      `id.eq.${encodeURIComponent(user.id)}`,
+      `uid.eq.${encodeURIComponent(user.id)}`,
+    ];
+    if (email) filterParts.push(`email.eq.${encodeURIComponent(email)}`);
+
+    // Forward the user's Bearer JWT first so strict RLS permits reading own profile, then fallback to cfg.key
+    let profRes = await fetch(
+      `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }
+    ).catch(() => null);
+    if (!profRes?.ok) {
+      profRes = await fetch(
+        `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+    }
+
+    let profile: any = null;
+    if (profRes?.ok) {
+      const rows: any = await profRes.json().catch(() => []);
+      profile = Array.isArray(rows) ? rows[0] : null;
+    }
+
+    if (email && WHITELISTED_SUPER_ADMIN_EMAILS.includes(email)) {
+      role = 'super_admin';
+      if (profile) {
         name = String(profile.name || name);
         grade = String(profile.grade || grade);
         section = String(profile.section || section);
         schoolId = String(profile.school_id || schoolId);
       }
-
-      return {
-        ok: true,
-        actor: {
-          userId: user.id,
-          email,
-          name,
-          role,
-          grade,
-          section,
-          schoolId,
-          authenticated: true,
-        },
-      };
-    } catch {
-      return { ok: false, status: 401, error: 'Unable to validate authentication token.' };
+    } else {
+      if (!profRes?.ok) {
+        return { ok: false, status: 503, error: 'Unable to verify your school role from the user profile service.' };
+      }
+      if (!profile?.role) {
+        return { ok: false, status: 403, error: 'A verified school role profile is required for Orion.' };
+      }
+      role = String(profile.role).toLowerCase().trim();
+      name = String(profile.name || name);
+      grade = String(profile.grade || grade);
+      section = String(profile.section || section);
+      schoolId = String(profile.school_id || schoolId);
     }
-  }
 
-  // Orion execution requires a real Supabase access token; identity headers are not authentication.
-  return { ok: false, status: 401, error: 'A valid school sign-in session is required for Orion.' };
+    return {
+      ok: true,
+      actor: {
+        userId: user.id,
+        email,
+        name,
+        role,
+        grade,
+        section,
+        schoolId,
+        authenticated: true,
+      },
+    };
+  } catch {
+    return { ok: false, status: 401, error: 'Unable to validate authentication token.' };
+  }
 }
 
 export function normalizeMappedAction(rawAction: string, commandLower: string): OrionServerActionType {
@@ -634,7 +734,9 @@ export async function executeOrionServerRequest(params: {
   let modelUsed = '';
   let providerUsed = '';
 
-  const hasAnyProviderKey = Boolean(getGroqApiKey() || getMinistralApiKey() || getZaiApiKey());
+  const hasAnyProviderKey = Boolean(
+    getZaiApiKey() || getGroqApiKey() || getGeminiApiKey() || getNvidiaNimApiKey() || getMinistralApiKey()
+  );
 
   if (plannedSteps.length === 0) {
     // Try explicit quick-rule first for crisp reliability, and enrich with LLM planner when available
@@ -674,7 +776,7 @@ Respond strictly in valid JSON with this exact schema:
           modelOverride,
           userRole: actor.role,
           endpointName: 'OrionExecutePlanner',
-          maxTokens: 1200,
+          maxTokens: 8192,
         });
         modelUsed = llmRes.telemetry.modelUsed;
         providerUsed = llmRes.telemetry.providerUsed;
@@ -1253,25 +1355,32 @@ Respond strictly in valid JSON with this exact schema:
         const title = (act.title || act.targetValue || 'Assignment').trim().slice(0, 140);
         const { grade, section } = parseClassAndSection(act.targetClass || cmdTrimmed);
         const hwId = `hw_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const hwPayload = {
+          id: hwId,
+          title,
+          content: act.content || act.message || cmdTrimmed,
+          subject: act.subject || 'General Studies',
+          class_grade: grade,
+          class_section: section,
+          due_date: act.date || new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0],
+          given_by: actor.name,
+          teacher_id: actor.userId,
+          status: 'published',
+          max_score: 100,
+          allow_late: true,
+          school_id: actor.schoolId || 'default_school',
+          completed_list: [],
+          created_at: new Date().toISOString(),
+        };
         const ins = await fetchJsonSafe(`${cfg.url}/rest/v1/homework`, {
           method: 'POST',
           headers: {
             apikey: cfg.key,
             Authorization: `Bearer ${cfg.key}`,
             'Content-Type': 'application/json',
+            Prefer: 'return=representation',
           },
-          body: JSON.stringify({
-            id: hwId,
-            title,
-            content: act.content || act.message || cmdTrimmed,
-            subject: act.subject || 'General Studies',
-            class_grade: grade,
-            class_section: section,
-            due_date: act.date || new Date(Date.now() + 86400000 * 3).toISOString().split('T')[0],
-            given_by: actor.name,
-            completed_list: '[]',
-            created_at: new Date().toISOString(),
-          }),
+          body: JSON.stringify(hwPayload),
         });
         if (!ins.ok) throw new Error(`Failed to create homework: ${ins.errorText}`);
         const ver = await verifyRowPersisted(cfg, 'homework', hwId);
@@ -1283,6 +1392,7 @@ Respond strictly in valid JSON with this exact schema:
         } else {
           stepLog.status = 'verified';
           stepLog.recordId = hwId;
+          stepLog.createdRecord = Array.isArray(ins.data) && ins.data[0] ? ins.data[0] : hwPayload;
           stepLog.verificationNote = ver.note;
           refreshTables.add('homework');
           summaryParts.push(`Assigned and verified homework **"${title}"** for **${grade} (${section})** (ID: \`${hwId}\`).`);

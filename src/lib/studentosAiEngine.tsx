@@ -216,7 +216,7 @@ export async function streamStudentOSAI(
     let buffer = '';
     let accumulated = '';
     let firstTokenMs: number | null = null;
-    let modelUsed = 'ministral-8b-2410';
+    let modelUsed = 'glm-4.7-flash';
     let complexityTier: 'short' | 'fast' | 'general' | 'complex' | 'tool' = 'general';
     let requestId = '';
     let usageData: any = undefined;
@@ -330,7 +330,7 @@ export async function streamStudentOSAI(
 
   const telemetry: AIStreamTelemetry = {
     requestId: parsedRes.requestId,
-    modelUsed: parsedRes.telemetry?.modelUsed || 'ministral-8b-2410',
+    modelUsed: parsedRes.telemetry?.modelUsed || 'glm-4.7-flash',
     complexityTier: parsedRes.telemetry?.complexityTier || 'general',
     requestStart,
     firstTokenLatencyMs: elapsed,

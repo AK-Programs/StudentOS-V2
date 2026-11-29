@@ -32,7 +32,7 @@ async function startHttpServer(
 async function runTests() {
   console.log('--- RUNNING PUSH SUBSCRIPTION & MODEL ROUTING TESTS ---');
 
-  // 1. Model Routing: strictly Groq and Ministral across BOTH server/aiClient.ts & api/index.ts
+  // 1. Model Routing: free-tier Z.ai / Groq / Gemini / NVIDIA + paid Ministral override across server & api/index.ts
   for (const [label, classifyFn] of [
     ['server/aiClient.ts', classifyServerTaskComplexity],
     ['api/index.ts', classifyApiTaskComplexity],
@@ -49,34 +49,46 @@ async function runTests() {
       'Write a comprehensive multi-chapter revision guide and proof for thermodynamics.',
       { taskType: 'complex' }
     );
-    assert.equal(complexRouting.provider, 'ministral', `${label}: complex tier must route to ministral`);
-    assert.equal(complexRouting.model, 'ministral-8b-2410');
+    assert.ok(
+      ['zai', 'gemini', 'groq'].includes(complexRouting.provider),
+      `${label}: complex tier must never silently pick paid Mistral (${complexRouting.provider})`
+    );
 
     const toolRouting = classifyFn('Generate structured json', { taskType: 'tool' });
-    assert.equal(toolRouting.provider, 'ministral', `${label}: tool tier must route to ministral`);
-    assert.equal(toolRouting.model, 'ministral-8b-2410');
+    assert.ok(
+      ['zai', 'gemini', 'groq'].includes(toolRouting.provider),
+      `${label}: tool tier must default to verified free provider (${toolRouting.provider})`
+    );
+
+    const explicitMinistral = classifyFn('Use official Mistral', { modelOverride: 'ministral' });
+    assert.equal(explicitMinistral.provider, 'ministral', `${label}: explicit ministral override preserved`);
+    assert.equal(explicitMinistral.model, 'ministral-8b-2512', `${label}: replaced deprecated ministral-8b-2410`);
+
+    const explicitNvidiaMistral = classifyFn('Use NVIDIA Mistral 7B', { modelOverride: 'nvidia/mistral-7b-instruct-v0.3' });
+    assert.equal(explicitNvidiaMistral.provider, 'nvidia');
+    assert.equal(explicitNvidiaMistral.model, 'mistralai/mistral-7b-instruct-v0.3');
 
     // Legacy APinex / gpt-6-luna / glm-5.3-flash overrides must NEVER select APinex
     for (const legacyOverride of ['apinex', 'free/gpt-6-luna', 'free/glm-5.3-flash', 'gpt-6-luna']) {
       const routed = classifyFn('Test prompt', { modelOverride: legacyOverride });
       assert.ok(
-        routed.provider === 'groq' || routed.provider === 'ministral',
+        ['groq', 'ministral', 'zai', 'gemini', 'nvidia'].includes(routed.provider),
         `${label}: legacy override "${legacyOverride}" must stay on approved providers`
       );
       assert.ok(!String(routed.model).includes('gpt-6-luna'));
       assert.ok(!String(routed.model).includes('glm-5.3'));
     }
 
-    // Rotate across all 3 approved Groq models
+    // Rotate across all 4 active Groq models
     const rotated = new Set<string>();
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 8; i++) {
       rotated.add(classifyFn(`Question ${i}`, { taskType: 'fast' }).model);
     }
-    for (const expectedModel of ['llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']) {
+    for (const expectedModel of ['llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'llama-3.3-70b-versatile']) {
       assert.ok(rotated.has(expectedModel), `${label}: Groq rotation must include ${expectedModel}`);
     }
   }
-  console.log('PASS: Test 1 - AI routing strictly uses Ministral & Groq (zero APinex)');
+  console.log('PASS: Test 1 - AI routing verified (free-tier default, ministral-8b-2512 explicit, zero APinex/OpenRouter)');
 
   // 2. Subscription target matching
   {

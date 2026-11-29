@@ -558,3 +558,174 @@ export async function extractAttachmentContent(file: File): Promise<ExtractedAtt
     isImage: false
   };
 }
+
+export interface StructuredDocumentPage {
+  pageNumber: number;
+  text: string;
+  imageDataUrl?: string;
+}
+
+export interface StructuredDocumentResult {
+  fileName: string;
+  fileType: string;
+  pages: StructuredDocumentPage[];
+  error?: string;
+  needsOcrCount: number;
+}
+
+/**
+ * Multi-page structured extraction for Material Hub "Ask to Materials",
+ * Assignment Quality Analyzer, Notebook Intelligence, and Assignment Builder.
+ * - Reports explicit errors on encrypted/corrupted files instead of silent empties.
+ * - Extracts page-by-page text from PDFs and rasterizes scanned pages (up to 8 pages)
+ *   into imageDataUrl so server Vision OCR can read multi-page scanned documents.
+ * - Preserves [Page N] / [Slide N] markers for DOCX/PPTX/text files.
+ */
+export async function extractStructuredDocumentPages(file: File): Promise<StructuredDocumentResult> {
+  const lowerName = file.name.toLowerCase();
+  const baseResult: StructuredDocumentResult = {
+    fileName: file.name,
+    fileType: file.type || (lowerName.split('.').pop() || 'unknown'),
+    pages: [],
+    needsOcrCount: 0,
+  };
+
+  if (file.size === 0) {
+    return { ...baseResult, error: `"${file.name}" is empty (0 bytes).` };
+  }
+
+  // Image files -> single page awaiting Vision OCR
+  if (
+    file.type.startsWith('image/') ||
+    lowerName.endsWith('.png') ||
+    lowerName.endsWith('.jpg') ||
+    lowerName.endsWith('.jpeg') ||
+    lowerName.endsWith('.webp') ||
+    lowerName.endsWith('.gif') ||
+    lowerName.endsWith('.heic')
+  ) {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve((e.target?.result as string) || '');
+        reader.onerror = () => reject(new Error('Failed reading image file.'));
+        reader.readAsDataURL(file);
+      });
+      return {
+        ...baseResult,
+        pages: [{ pageNumber: 1, text: '', imageDataUrl: dataUrl }],
+        needsOcrCount: 1,
+      };
+    } catch (err: any) {
+      return { ...baseResult, error: err?.message || `Failed to read image "${file.name}".` };
+    }
+  }
+
+  // PDF files -> page-by-page text extraction + canvas rasterization for scanned/image pages
+  if (file.type === 'application/pdf' || lowerName.endsWith('.pdf')) {
+    try {
+      const pdfjsLib = await ensurePdfJsLoaded();
+      const arrayBuffer = await file.arrayBuffer();
+      const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+      const pdf = await loadingTask.promise;
+      const pages: StructuredDocumentPage[] = [];
+      let needsOcrCount = 0;
+      const MAX_PAGES = Math.min(pdf.numPages || 1, 35);
+      const MAX_OCR_PAGES = 8;
+
+      for (let i = 1; i <= MAX_PAGES; i++) {
+        const page = await pdf.getPage(i);
+        const textContent = await page.getTextContent();
+        const lines: string[] = [];
+        let lineItems: string[] = [];
+        for (const item of textContent.items || []) {
+          const str = String(item?.str || '').trim();
+          if (str) lineItems.push(str);
+          if (item?.hasEOL && lineItems.length > 0) {
+            lines.push(lineItems.join(' '));
+            lineItems = [];
+          }
+        }
+        if (lineItems.length > 0) lines.push(lineItems.join(' '));
+        const pageText = lines.join('\n').trim();
+
+        let imageDataUrl: string | undefined;
+        if (pageText.length < 25 && needsOcrCount < MAX_OCR_PAGES) {
+          try {
+            const unscaled = page.getViewport({ scale: 1.0 });
+            const scale = Math.min(1.8, Math.max(1.0, 1000 / (unscaled.width || 800)));
+            const viewport = page.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              canvas.width = Math.floor(viewport.width);
+              canvas.height = Math.floor(viewport.height);
+              await page.render({ canvasContext: ctx, viewport }).promise;
+              imageDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+              needsOcrCount += 1;
+            }
+          } catch {
+            // Keep sparse page even if canvas failed
+          }
+        }
+
+        if (pageText || imageDataUrl) {
+          pages.push({ pageNumber: i, text: pageText, imageDataUrl });
+        }
+      }
+
+      if (pages.length === 0) {
+        return { ...baseResult, error: `PDF "${file.name}" has no extractable text or renderable pages.` };
+      }
+      return { ...baseResult, pages, needsOcrCount };
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (err?.name === 'PasswordException' || /password|encrypted/i.test(msg)) {
+        return {
+          ...baseResult,
+          error: `"${file.name}" is encrypted/password-protected and cannot be read. Unlock the PDF first.`,
+        };
+      }
+      return {
+        ...baseResult,
+        error: `PDF "${file.name}" could not be read (${msg || 'corrupted or unsupported PDF'}).`,
+      };
+    }
+  }
+
+  // DOCX / PPTX / Plain text fallback using existing extractors, splitting into [Page N] chunks
+  try {
+    const legacy = await extractAttachmentContent(file);
+    if (legacy.extractionError) {
+      return { ...baseResult, error: legacy.extractionError };
+    }
+    const rawText = String(legacy.content || '').trim();
+    if (!rawText) {
+      return { ...baseResult, error: `No readable text found inside "${file.name}".` };
+    }
+
+    const slideMatches = rawText.split(/\[(?:Slide|Page)\s+(\d+)\]\n?/i);
+    if (slideMatches.length > 2) {
+      const pages: StructuredDocumentPage[] = [];
+      for (let i = 1; i < slideMatches.length; i += 2) {
+        const pageNumber = Number(slideMatches[i]) || Math.ceil(i / 2);
+        const body = String(slideMatches[i + 1] || '').trim();
+        if (body) pages.push({ pageNumber, text: body });
+      }
+      if (pages.length > 0) return { ...baseResult, pages };
+    }
+
+    // Chunk long plain-text/DOCX content by ~2200 chars per logical page for exact citation references
+    const CHUNK = 2200;
+    const pages: StructuredDocumentPage[] = [];
+    for (let idx = 0; idx < rawText.length; idx += CHUNK) {
+      pages.push({
+        pageNumber: pages.length + 1,
+        text: rawText.slice(idx, idx + CHUNK),
+      });
+    }
+    return { ...baseResult, pages };
+  } catch (err: any) {
+    return { ...baseResult, error: err?.message || `Failed extracting "${file.name}".` };
+  }
+}

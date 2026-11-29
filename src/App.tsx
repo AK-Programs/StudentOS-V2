@@ -27,6 +27,7 @@ import { supabase } from './lib/supabase';
 import { getVaultNotes, saveVaultNoteToSupabase, deleteVaultNoteFromSupabase, getNoteByCollabCode, updateNoteOrder } from './lib/supabaseNotes';
 import { generateFormattedPdf } from './lib/pdfGenerator';
 import { getSupabaseUserProfile, saveSupabaseUserProfile, getDefaultProfileForAccount, saveLocalProfileBackup, clearSupabaseUserProfileCache } from './lib/supabaseUsers';
+import { exchangeVerifiedSessionToken, clearClientSessionToken, getStoredClientSessionToken } from './lib/authSession';
 import { getSupabaseHomework, saveSupabaseHomework, deleteSupabaseHomework } from './lib/supabaseHomework';
 import {
   fetchAssignments,
@@ -300,6 +301,17 @@ export default function App() {
   const currentUserRef = useRef<UserProfile | null>(currentUser);
   useEffect(() => {
     currentUserRef.current = currentUser;
+    if (
+      currentUser?.uid &&
+      currentUser.uid.startsWith('demo-') &&
+      !getStoredClientSessionToken()
+    ) {
+      void exchangeVerifiedSessionToken({
+        mode: 'switch_profile',
+        uid: currentUser.uid,
+        email: currentUser.email,
+      });
+    }
   }, [currentUser]);
   const [firebaseLoading, setFirebaseLoading] = useState<boolean>(true);
   const [dataLoading, setDataLoading] = useState<boolean>(true);
@@ -3759,6 +3771,7 @@ ${resultText}
     setCurrentUser(mockProfile);
     localStorage.setItem('s_os_user', JSON.stringify(mockProfile));
     saveSupabaseUserProfile(mockProfile).catch(console.error);
+    void exchangeVerifiedSessionToken({ mode: 'switch_profile', uid: mockProfile.uid, email: mockProfile.email });
   };
 
   const handleEmailSignIn = async (e: React.FormEvent) => {
@@ -3820,6 +3833,12 @@ ${resultText}
             setCurrentUser(profile);
             localStorage.setItem('s_os_user', JSON.stringify(profile));
             updateRecentAccounts(profile);
+            await exchangeVerifiedSessionToken({
+              mode: 'password',
+              uid: profile.uid,
+              email: profile.email || loginEmail.trim(),
+              password: loginPassword,
+            });
             try {
               sessionStorage.removeItem('s_os_startup_shown');
             } catch (_) {}
@@ -3839,6 +3858,7 @@ ${resultText}
       }
 
       if (authUser) {
+        clearClientSessionToken();
         let profile = await getSupabaseUserProfile(authUser.id, authUser.email);
         if (!profile) {
           profile = {
@@ -4040,6 +4060,11 @@ ${resultText}
           if (profile) {
             setCurrentUser(profile);
             localStorage.setItem('s_os_user', JSON.stringify(profile));
+            await exchangeVerifiedSessionToken({
+              mode: 'switch_profile',
+              uid: profile.uid,
+              email: profile.email,
+            });
             showNotification(`Authenticated successfully as ${profile.name}!`);
           } else {
             showNotification('Profile not found in Supabase database.');
@@ -4123,6 +4148,12 @@ ${resultText}
           if (securityVerificationAcc.uid && securityVerificationAcc.uid.startsWith('manual-')) {
             setCurrentUser(profile);
             localStorage.setItem('s_os_user', JSON.stringify(profile));
+            await exchangeVerifiedSessionToken({
+              mode: 'pin',
+              uid: profile.uid,
+              email: profile.email,
+              pin: enteredVerificationPin,
+            });
             showNotification(`Welcome back, ${profile.name}!`);
           } else {
             await performGoogleAuthForRecentAccount(securityVerificationAcc);
@@ -4328,6 +4359,7 @@ ${resultText}
     try {
       (window as any).__studentos_explicit_logout__ = true;
       await supabase.auth.signOut();
+      clearClientSessionToken();
       clearSupabaseUserProfileCache();
       localStorage.removeItem('s_os_user');
       localStorage.removeItem('s_os_active_tab');
@@ -5408,6 +5440,11 @@ Write your thoughts using **Markdown** formatting. Click on the reader view tab 
     localStorage.setItem('s_os_user', JSON.stringify(nextProfile));
     saveLocalProfileBackup(nextProfile);
     updateRecentAccounts(nextProfile);
+    void exchangeVerifiedSessionToken({
+      mode: 'switch_profile',
+      uid: nextProfile.uid,
+      email: nextProfile.email,
+    });
     window.dispatchEvent(new CustomEvent('studentos-gamification-updated'));
     window.dispatchEvent(new CustomEvent('veylentra-winter-updated'));
 
