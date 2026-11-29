@@ -451,8 +451,10 @@ CRITICAL GROUNDING RULES:
       return res.status(403).json({ success: false, error: 'Material recommendations are not available to Parent/Guardian accounts.' });
     }
 
-    const { limit = 8 } = req.body || {};
+    const { limit = 8, focusQuery = '', topic = '', subject = '' } = req.body || {};
     const maxItems = Math.min(Math.max(Number(limit) || 8, 1), 20);
+    const focusTerm = String(focusQuery || topic || subject || '').toLowerCase().trim();
+    const focusWords = focusTerm.split(/\W+/).filter((w) => w.length >= 2);
 
     try {
       const [materialsAll, homeworkRes, assessRes, profileRes] = await Promise.all([
@@ -511,6 +513,10 @@ CRITICAL GROUNDING RULES:
         const matGrade = normalizeCohortToken(mat.grade);
         const matSection = normalizeCohortToken(mat.section);
 
+        if (focusWords.length > 0 && focusWords.some((w) => matTitle.includes(w) || matSubj.includes(w) || matDesc.includes(w))) {
+          score += 50;
+          reasons.push(`Matches focus "${focusTerm}"`);
+        }
         if (actorGradeNorm && matGrade === actorGradeNorm) {
           score += 35;
           reasons.push(`Aligned with ${userProf?.grade || actor.grade}`);

@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { getClientAuthToken } from './authSession';
+import { getClientAuthHeaders } from './authSession';
 import {
   OrionAction,
   OrionActionType,
@@ -585,19 +585,8 @@ export async function executeOrionViaServer(params: {
 }): Promise<ServerOrionExecuteResponse> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...(await getClientAuthHeaders()),
   };
-
-  try {
-    let token = await getClientAuthToken();
-    if (!token) {
-      const refreshed = await supabase.auth.refreshSession().catch(() => null);
-      const session = refreshed?.data?.session || (await supabase.auth.getSession()).data?.session;
-      token = session?.access_token || '';
-    }
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-  } catch {
-    // Session lookup error ignored
-  }
 
   // Identity is established only by the Supabase Bearer token above.
 

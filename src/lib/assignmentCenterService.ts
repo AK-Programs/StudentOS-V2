@@ -1,4 +1,4 @@
-import { getClientAuthToken } from './authSession';
+import { getClientAuthHeaders } from './authSession';
 
 export type ProjectVisibility = 'private' | 'public' | 'targeted';
 
@@ -144,15 +144,15 @@ export interface AssignmentDraftArtifact {
 }
 
 async function apiFetch<T = any>(url: string, options: RequestInit = {}): Promise<T> {
-  const token = await getClientAuthToken();
-  if (!token) {
+  const authHeaders = await getClientAuthHeaders();
+  if (!authHeaders.Authorization) {
     throw new Error('A verified school sign-in session is required. Sign in again and retry.');
   }
   const resp = await fetch(url, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+      ...authHeaders,
       ...(options.headers || {}),
     },
   });

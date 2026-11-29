@@ -41,7 +41,7 @@ import {
   snoozeByteReminder,
   loadByteReminderState
 } from '../lib/byteReminderEngine';
-import { supabase } from '../lib/supabase';
+import { getClientAuthHeaders } from '../lib/authSession';
 import { saveVaultNoteToSupabase } from '../lib/supabaseNotes';
 import { recordEngagementActivity } from '../lib/engagementService';
 import { AcademicRichRenderer } from './ui/AcademicRichRenderer';
@@ -242,8 +242,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
     setOrionProviderMeta(null);
 
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
+      const authHeaders = await getClientAuthHeaders();
 
       const isFaculty = ['teacher', 'coordinator', 'hod', 'admin', 'super_admin'].includes(
         String(effectiveRole || '').toLowerCase()
@@ -253,7 +252,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+          ...authHeaders
         },
         body: JSON.stringify({
           userId,

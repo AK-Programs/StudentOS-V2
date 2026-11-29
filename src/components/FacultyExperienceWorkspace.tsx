@@ -49,6 +49,7 @@ import {
 } from '../types';
 import { OfficialClassTimetable } from '../types/syllabusTimetable';
 import { soundService } from '../lib/soundService';
+import { getClientAuthHeaders } from '../lib/authSession';
 import { VeylentraIcon } from './ui/VeylentraIcon';
 import { fetchPublicWinterCosmetics } from '../lib/winterFestivalService';
 import { ProfileBannerBackdrop, ProfileCosmeticAvatar } from './winter/ProfileCosmeticRenderer';
@@ -672,13 +673,12 @@ export const FacultyExperienceWorkspace: React.FC<FacultyExperienceWorkspaceProp
     const currentDraft = evalDrafts[key] || { score: '', feedback: '' };
     setEvalDrafts(prev => ({ ...prev, [key]: { ...currentDraft, orionLoading: true, error: undefined } }));
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
+      const authHeaders = await getClientAuthHeaders();
       const resp = await fetch('/api/ai/orion-assist', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+          ...authHeaders
         },
         body: JSON.stringify({
           userId,
@@ -813,14 +813,13 @@ export const FacultyExperienceWorkspace: React.FC<FacultyExperienceWorkspaceProp
       : 'Provide constructive, encouraging, actionable 2-week next steps.';
 
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
+      const authHeaders = await getClientAuthHeaders();
 
       const resp = await fetch('/api/ai/orion-assist', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+          ...authHeaders
         },
         body: JSON.stringify({
           userId,
@@ -919,14 +918,13 @@ export const FacultyExperienceWorkspace: React.FC<FacultyExperienceWorkspaceProp
         : `Faculty role: ${effectiveRole}. Authorized grades: ${authorizedGrades.join(', ')}. Cohort size: ${scopedStudents.length}.`;
 
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
+      const authHeaders = await getClientAuthHeaders();
 
       const resp = await fetch('/api/ai/orion-assist', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+          ...authHeaders
         },
         body: JSON.stringify({
           userId,

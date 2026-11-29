@@ -2658,6 +2658,9 @@ export default function App() {
       const supabaseUser = session?.user;
 
       if (supabaseUser) {
+        if (event === 'SIGNED_IN') {
+          clearClientSessionToken();
+        }
         setFirebaseOnboardingUser(supabaseUser as any);
 
         try {

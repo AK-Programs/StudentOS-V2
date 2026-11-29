@@ -8,12 +8,11 @@ import crypto from 'crypto';
  * Completely self-contained handler with ZERO top-level ./server imports.
  */
 
-export type AIProviderName = 'groq' | 'ministral' | 'zai' | 'gemini' | 'nvidia';
+export type AIProviderName = 'groq' | 'ministral' | 'zai';
 export type TaskComplexityTier = 'short' | 'fast' | 'general' | 'complex' | 'tool';
 
 const GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const MINISTRAL_CHAT_COMPLETIONS_URL = 'https://api.mistral.ai/v1/chat/completions';
-const NVIDIA_CHAT_COMPLETIONS_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 export const ZAI_API_BASE_URL = 'https://api.z.ai/api/paas/v4';
 export const ZAI_CHAT_COMPLETIONS_URL = 'https://api.z.ai/api/paas/v4/chat/completions';
 
@@ -21,9 +20,6 @@ export const ZAI_MODEL_ID = 'glm-4.7-flash';
 export const ZAI_SECONDARY_MODEL_ID = 'glm-4.5-flash';
 export const ZAI_VISION_MODEL_ID = 'glm-4.6v-flash';
 export const MISTRAL_CURRENT_MODEL_ID = 'ministral-8b-2512';
-export const NVIDIA_MISTRAL_MODEL_ID = 'mistralai/mistral-7b-instruct-v0.3';
-export const GEMINI_PRIMARY_MODEL_ID = 'gemini-2.5-flash';
-export const GEMINI_LITE_MODEL_ID = 'gemini-2.5-flash-lite';
 
 const GROQ_MODELS = [
   'llama-3.1-8b-instant',
@@ -127,17 +123,8 @@ export function getZaiApiKey(): string {
   return (process.env.ZAI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
 }
 
-function getGeminiApiKey(): string {
-  return (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-}
-
-function getNvidiaNimApiKey(): string {
-  return (process.env.NVIDIA_NIM_API_KEY || process.env.NVIDIA_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-}
-
 function isVisionModel(provider: AIProviderName, model: string): boolean {
   const m = model.toLowerCase();
-  if (provider === 'gemini') return true;
   if (provider === 'zai') return m.includes('4.6v') || m.includes('4v') || m.includes('vision');
   if (provider === 'groq') return GROQ_VISION_MODELS.some((vm) => vm.toLowerCase() === m);
   if (provider === 'ministral') return m.includes('2512') || m.includes('pixtral');
@@ -180,8 +167,6 @@ function isLongOrComplexPrompt(
     override.includes('gpt-oss') ||
     override.includes('ministral') ||
     override.includes('mistral') ||
-    override.includes('gemini') ||
-    override.includes('nvidia') ||
     override === 'zai' ||
     override.startsWith('zai/') ||
     override.includes('glm-4') ||
@@ -222,17 +207,7 @@ export function classifyTaskComplexity(
   const mode = (options?.mode || '').trim().toLowerCase();
   const override = (options?.modelOverride || '').trim().toLowerCase();
 
-  // 1. Authoritative explicit modelOverride routing
-  if (override.includes('nvidia') || override.includes('mistral-7b')) {
-    return { provider: 'nvidia', model: NVIDIA_MISTRAL_MODEL_ID, tier: 'general' };
-  }
-  if (override.includes('gemini')) {
-    return {
-      provider: 'gemini',
-      model: override.includes('lite') ? GEMINI_LITE_MODEL_ID : GEMINI_PRIMARY_MODEL_ID,
-      tier: 'complex',
-    };
-  }
+  // 1. Authoritative explicit modelOverride routing (Groq, Ministral, Z.ai only)
   if (override.includes('groq') || override.includes('llama') || override.includes('qwen') || override.includes('gpt-oss')) {
     const { model } = resolveGroqModel(options?.modelOverride);
     return { provider: 'groq', model, tier: 'short' };
@@ -416,8 +391,7 @@ function buildChatMessages(
 
 
 
-/**
- * async function sleepServerlessMs(ms: number): Promise<void> {
+async function sleepServerlessMs(ms: number): Promise<void> {
   if (ms <= 0) return;
   await new Promise((r) => setTimeout(r, ms));
 }
@@ -575,7 +549,7 @@ async function callMinistralCompletion(
   const effectiveModel = options?.model || MISTRAL_CURRENT_MODEL_ID;
 
   if (!apiKey) {
-    const err: any = new Error('MINISTRAL_API_KEY is not configured. Official Ministral API models (ministral-8b-2512) require a paid Mistral billing plan; select Auto, Z.ai, Groq, Gemini, or NVIDIA NIM for free inference.');
+    const err: any = new Error('MINISTRAL_API_KEY is not configured. Official Ministral API models (ministral-8b-2512) require a paid Mistral billing plan; select Auto, Z.ai, or Groq for free inference.');
     err.status = 500;
     err.providerUsed = 'ministral';
     err.modelUsed = effectiveModel;
@@ -798,89 +772,6 @@ async function callZaiCompletion(
   throw lastError || Object.assign(new Error('All configured Z.ai models failed.'), { status: 502, providerUsed: 'zai', modelUsed: modelsToTry[modelsToTry.length - 1] });
 }
 
-async function callGeminiCompletion(
-  prompt: string,
-  systemPrompt: string | undefined,
-  history: any[] = [],
-  options?: { model?: string; jsonMode?: boolean; maxTokens?: number; images?: { name?: string; mimeType: string; data: string }[] }
-): Promise<{ text: string; providerUsed: 'gemini'; modelUsed: string; tier: 'complex'; totalMs: number; finishReason?: string; truncated?: boolean }> {
-  const apiKey = getGeminiApiKey();
-  const model = options?.model || GEMINI_PRIMARY_MODEL_ID;
-  if (!apiKey) {
-    throw Object.assign(new Error('GEMINI_API_KEY is not configured on the server.'), { status: 500, providerUsed: 'gemini', modelUsed: model });
-  }
-  const start = Date.now();
-  const { GoogleGenAI } = await import('@google/genai');
-  const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
-
-  const contents: any[] = [];
-  for (const h of (history || []).slice(-10)) {
-    if (h?.content) {
-      contents.push({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(h.content) }] });
-    }
-  }
-  const userParts: any[] = [{ text: prompt }];
-  for (const img of options?.images || []) {
-    const raw = String(img.data || '');
-    const m = raw.match(/^data:([^;]+);base64,(.+)$/);
-    userParts.push({ inlineData: { mimeType: m ? m[1] : (img.mimeType || 'image/jpeg'), data: m ? m[2] : raw } });
-  }
-  contents.push({ role: 'user', parts: userParts });
-
-  const resp = await ai.models.generateContent({
-    model,
-    contents,
-    config: {
-      ...(systemPrompt ? { systemInstruction: systemPrompt } : {}),
-      maxOutputTokens: options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 65536) : 16384,
-      ...(options?.jsonMode ? { responseMimeType: 'application/json' } : {})
-    }
-  });
-  const text = (resp.text || '').trim();
-  const finishReason = resp?.candidates?.[0]?.finishReason || 'STOP';
-  if (!text) throw Object.assign(new Error(`Gemini ${model} returned empty content.`), { status: 502, providerUsed: 'gemini', modelUsed: model });
-  return {
-    text,
-    providerUsed: 'gemini',
-    modelUsed: model,
-    tier: 'complex',
-    totalMs: Date.now() - start,
-    finishReason,
-    truncated: String(finishReason).toUpperCase() === 'MAX_TOKENS'
-  };
-}
-
-async function callNvidiaCompletion(
-  prompt: string,
-  systemPrompt: string | undefined,
-  history: any[] = [],
-  options?: { jsonMode?: boolean; maxTokens?: number }
-): Promise<{ text: string; providerUsed: 'nvidia'; modelUsed: string; tier: 'general'; totalMs: number }> {
-  const apiKey = getNvidiaNimApiKey();
-  if (!apiKey) {
-    throw Object.assign(new Error('NVIDIA_NIM_API_KEY is not configured on the server.'), { status: 500, providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID });
-  }
-  const start = Date.now();
-  const resp = await fetch(NVIDIA_CHAT_COMPLETIONS_URL, {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: NVIDIA_MISTRAL_MODEL_ID,
-      messages: buildChatMessages(systemPrompt, history, prompt),
-      temperature: 0.6,
-      max_tokens: options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 16384) : 4096
-    })
-  });
-  if (!resp.ok) {
-    const t = await resp.text().catch(() => '');
-    throw Object.assign(new Error(`NVIDIA NIM HTTP ${resp.status}: ${t || resp.statusText}`), { status: resp.status, providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID });
-  }
-  const data = await resp.json();
-  const text = extractTextFromChoiceMessage(data?.choices?.[0], data);
-  if (!text) throw Object.assign(new Error('NVIDIA NIM returned empty content.'), { status: 502, providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID });
-  return { text: text.trim(), providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID, tier: 'general', totalMs: Date.now() - start };
-}
-
 export async function callRoutedCompletion(
   prompt: string,
   systemPrompt?: string,
@@ -916,24 +807,18 @@ export async function callRoutedCompletion(
   if (hasImages) {
     if (explicitProvider && !isVisionModel(provider, classifiedModel)) {
       throw Object.assign(
-        new Error(`The selected model "${classifiedModel}" (${provider}) is text-only and cannot read images. Select Z.ai GLM-4.6V Flash, Gemini 2.5 Flash, Groq Vision, or Auto.`),
+        new Error(`The selected model "${classifiedModel}" (${provider}) is text-only and cannot read images. Select Z.ai GLM-4.6V Flash, Groq Vision, or Auto.`),
         { status: 400, providerUsed: provider, modelUsed: classifiedModel }
       );
     }
-    if (explicitProvider && provider === 'gemini') return await callGeminiCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
     if (explicitProvider && provider === 'zai') return await callZaiCompletion(prompt, systemPrompt, history, { model: ZAI_VISION_MODEL_ID, ...options });
     if (explicitProvider && provider === 'groq') return await callGroqCompletion(prompt, systemPrompt, history, { initialModel: classifiedModel, ...options });
     if (explicitProvider && provider === 'ministral') return await callMinistralCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
 
-    // Auto vision routing: Z.ai glm-4.6v-flash -> Gemini 2.5 Flash -> Groq Vision
+    // Auto vision routing: Z.ai glm-4.6v-flash -> Groq Vision
     if (getZaiApiKey()) {
       try {
         return await callZaiCompletion(prompt, systemPrompt, history, { model: ZAI_VISION_MODEL_ID, ...options });
-      } catch (_) {}
-    }
-    if (getGeminiApiKey()) {
-      try {
-        return await callGeminiCompletion(prompt, systemPrompt, history, { model: GEMINI_PRIMARY_MODEL_ID, ...options });
       } catch (_) {}
     }
     if (getGroqApiKey()) {
@@ -942,15 +827,9 @@ export async function callRoutedCompletion(
     throw Object.assign(new Error('No vision-capable AI provider key is configured on the server.'), { status: 500 });
   }
 
-  // Z.ai strictly stays inside Z.ai (glm-4.7-flash -> glm-4.5-flash) and never cross-falls back to Groq/Mistral/Gemini
+  // Z.ai strictly stays inside Z.ai (glm-4.7-flash -> glm-4.5-flash) and never cross-falls back to Groq or Ministral
   if (provider === 'zai') {
     return await callZaiCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
-  }
-  if (provider === 'gemini') {
-    return await callGeminiCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
-  }
-  if (provider === 'nvidia') {
-    return await callNvidiaCompletion(prompt, systemPrompt, history, options);
   }
   if (provider === 'ministral') {
     return await callMinistralCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
@@ -962,9 +841,6 @@ export async function callRoutedCompletion(
     if (explicitProvider) throw groqErr;
     if (getZaiApiKey()) {
       return await callZaiCompletion(prompt, systemPrompt, history, options);
-    }
-    if (getGeminiApiKey()) {
-      return await callGeminiCompletion(prompt, systemPrompt, history, options);
     }
     throw groqErr;
   }
@@ -1002,30 +878,10 @@ async function streamRoutedCompletion(
     });
   }
 
-  // For Gemini streaming/multimodal fallback cleanly via non-stream Gemini SDK emitted as SSE events
-  if (provider === 'gemini' || (hasImages && !getZaiApiKey() && getGeminiApiKey())) {
-    try {
-      const gem = await callGeminiCompletion(prompt, systemPrompt, history, { model: provider === 'gemini' ? classifiedModel : GEMINI_PRIMARY_MODEL_ID, ...options });
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
-      res.write(`data: ${JSON.stringify({ type: 'meta', requestId, model: gem.modelUsed, provider: 'gemini', tier })}\n\n`);
-      res.write(`data: ${JSON.stringify({ type: 'token', token: gem.text, firstTokenLatencyMs: gem.totalMs })}\n\n`);
-      let committedUsage: any = undefined;
-      if (options.onUsageCommit) committedUsage = await options.onUsageCommit().catch(() => undefined);
-      res.write(`data: ${JSON.stringify({ type: 'done', text: gem.text, requestId, providerUsed: 'gemini', modelUsed: gem.modelUsed, finishReason: gem.finishReason, truncated: gem.truncated, telemetry: { requestId, providerUsed: 'gemini', modelUsed: gem.modelUsed, complexityTier: tier, firstTokenLatencyMs: gem.totalMs, totalGenerationTimeMs: gem.totalMs, streamed: true }, ...(committedUsage ? { usage: committedUsage } : {}) })}\n\n`);
-      return res.end();
-    } catch (gErr: any) {
-      return sendJson(res, gErr?.status || 502, { success: false, error: gErr?.message || 'Gemini failed', requestId });
-    }
-  }
-
   const targets: { provider: AIProviderName; targetUrl: string; apiKey: string; candidateModels: string[] }[] = [];
   const groqKey = getGroqApiKey();
   const ministralKey = getMinistralApiKey();
   const zaiKey = getZaiApiKey();
-  const nvidiaKey = getNvidiaNimApiKey();
 
   if (provider === 'zai') {
     if (zaiKey) {
@@ -1038,22 +894,21 @@ async function streamRoutedCompletion(
           : (classifiedModel === ZAI_SECONDARY_MODEL_ID ? [ZAI_SECONDARY_MODEL_ID] : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID]),
       });
     }
-  } else if (provider === 'nvidia') {
-    if (nvidiaKey) {
-      targets.push({ provider: 'nvidia', targetUrl: NVIDIA_CHAT_COMPLETIONS_URL, apiKey: nvidiaKey, candidateModels: [NVIDIA_MISTRAL_MODEL_ID] });
-    }
   } else if (provider === 'ministral') {
     if (ministralKey) {
       targets.push({ provider: 'ministral', targetUrl: MINISTRAL_CHAT_COMPLETIONS_URL, apiKey: ministralKey, candidateModels: [classifiedModel] });
     }
   } else {
+    if (hasImages && !isExplicit && zaiKey) {
+      targets.push({ provider: 'zai', targetUrl: ZAI_CHAT_COMPLETIONS_URL, apiKey: zaiKey, candidateModels: [ZAI_VISION_MODEL_ID] });
+    }
     if (groqKey) {
       const pool = hasImages ? GROQ_VISION_MODELS : GROQ_MODELS;
       const primaryModel = isVisionModel('groq', classifiedModel) || !hasImages ? classifiedModel : pool[0];
       targets.push({ provider: 'groq', targetUrl: GROQ_CHAT_COMPLETIONS_URL, apiKey: groqKey, candidateModels: [primaryModel, ...pool.filter((m) => m !== primaryModel)] });
     }
-    if (!isExplicit && zaiKey) {
-      targets.push({ provider: 'zai', targetUrl: ZAI_CHAT_COMPLETIONS_URL, apiKey: zaiKey, candidateModels: hasImages ? [ZAI_VISION_MODEL_ID] : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID] });
+    if (!isExplicit && !hasImages && zaiKey) {
+      targets.push({ provider: 'zai', targetUrl: ZAI_CHAT_COMPLETIONS_URL, apiKey: zaiKey, candidateModels: [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID] });
     }
   }
 
@@ -1210,7 +1065,7 @@ async function streamRoutedCompletion(
     `data: ${JSON.stringify({
       type: 'error',
       status: lastStatus,
-      error: lastErrorText,`${activeProvider} HTTP ${lastStatus}: ${lastErrorText}`,
+      error: `${activeProvider} HTTP ${lastStatus}: ${lastErrorText}`,
       providerUsed: activeProvider,
       modelUsed: activeModel,
       requestId
@@ -1936,108 +1791,190 @@ async function recordServerlessAiUsage(userId: string, role: string, feature: st
   }
 }
 
-export default async function handler(req: any, res: any) {
-  const url = req.url || '';
-  const pathname = url.split('?')[0];
-  const requestId = 'req_' + Math.random().toString(36).substring(2, 10);
+const SERVERLESS_SUPER_ADMIN_EMAILS = [
+  'naitik.kashyap0015@gmail.com',
+  'naitik.kashyap5205@gmail.com',
+  'superadmin@studentos.edu',
+  'superadmin@veylentra.edu',
+];
 
-  // 1. Health check
-  if (pathname === '/api/health' || pathname === '/api/health/') {
-    return sendJson(res, 200, {
-      status: 'ok',
-      time: new Date().toISOString(),
-      provider: 'multi-provider',
-      groqModels: GROQ_MODELS,
-      groqVisionModels: GROQ_VISION_MODELS,
-      ministralModel: MISTRAL_CURRENT_MODEL_ID,
-      nvidiaMistralModel: NVIDIA_MISTRAL_MODEL_ID,
-      geminiModel: GEMINI_PRIMARY_MODEL_ID,
-      zaiModel: ZAI_MODEL_ID,
-      zaiSecondaryModel: ZAI_SECONDARY_MODEL_ID,
-      zaiVisionModel: ZAI_VISION_MODEL_ID,
-      zaiConfigured: Boolean(getZaiApiKey()),
-      geminiConfigured: Boolean(getGeminiApiKey()),
-      nvidiaConfigured: Boolean(getNvidiaNimApiKey()),
-      runtime: 'vercel-serverless'
-    });
+const SERVERLESS_CANONICAL_DEMO_MAP: Record<string, { role: string; name: string; email: string; grade?: string; section?: string }> = {
+  'demo-super': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
+  'demo-super-admin-uid': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
+  'demo-teacher-uid': { role: 'teacher', name: 'Prof. Elara Vance', email: 'teacher@demo.com' },
+  'demo-student-uid': { role: 'student', name: 'Aarav Sharma', email: 'student@demo.com', grade: 'Grade 10', section: 'Astra' },
+  'demo-admin-uid': { role: 'admin', name: 'Principal Arthur Vance', email: 'admin@demo.com' },
+  'demo-parent-uid': { role: 'parent', name: 'Rajesh Kashyap', email: 'parent@demo.com' },
+};
+
+interface ServerlessActor {
+  userId: string;
+  email: string;
+  name: string;
+  role: string;
+  grade: string;
+  section: string;
+  schoolId: string;
+  authenticated: boolean;
+}
+
+/**
+ * Resolves the authenticated school actor from either a verified `vy_sess_` session token
+ * OR a standard Supabase Authorization Bearer JWT (`Authorization` / `x-supabase-auth`).
+ * If a `vy_sess_` token is missing or fails verification, cleanly falls back to any Supabase Bearer token.
+ */
+async function resolveServerlessSchoolActor(
+  req: any,
+  missingError = 'A valid school sign-in session is required for Orion.'
+): Promise<{ ok: true; actor: ServerlessActor } | { ok: false; status: number; error: string }> {
+  const cfg = getServerlessSupabaseConfig();
+  const primaryRaw = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const fallbackRaw = String(req.headers?.['x-supabase-auth'] || '').replace(/^Bearer\s+/i, '').trim();
+  const candidates = Array.from(new Set([primaryRaw, fallbackRaw].filter(Boolean)));
+
+  if (candidates.length === 0) {
+    return { ok: false, status: 401, error: missingError };
   }
 
-  if (pathname === '/api/ai/models' || pathname === '/api/ai/models/') {
-    return sendJson(res, 200, {
-      success: true,
-      providers: [
-        { id: 'zai', label: 'Z.ai GLM-4.7-Flash (Primary Free)', model: ZAI_MODEL_ID, visionModel: ZAI_VISION_MODEL_ID, configured: Boolean(getZaiApiKey()) },
-        { id: 'groq', label: 'Groq Free Tier', model: 'llama-3.1-8b-instant', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) },
-        { id: 'gemini', label: 'Google Gemini 2.5 Flash', model: GEMINI_PRIMARY_MODEL_ID, configured: Boolean(getGeminiApiKey()) },
-        { id: 'nvidia', label: 'NVIDIA NIM Mistral-7B-v0.3', model: NVIDIA_MISTRAL_MODEL_ID, configured: Boolean(getNvidiaNimApiKey()) },
-        { id: 'ministral', label: 'Mistral Official (ministral-8b-2512 · Paid API)', model: MISTRAL_CURRENT_MODEL_ID, configured: Boolean(getMinistralApiKey()), paid: true }
-      ],
-      requestId
-    });
-  }
+  let sawSessionFailure = false;
 
-  if (pathname === '/api/auth/session-token' || pathname === '/api/auth/session-token/') {
-    const body = await parseJsonBody(req);
-    const cfg = getServerlessSupabaseConfig();
-    const { mode = 'password', uid = '', email = '', password = '', passwordHash = '', pin = '' } = body;
-    const cleanUid = String(uid || '').trim();
-    const cleanEmail = String(email || '').toLowerCase().trim();
-    const authHeader = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '').trim();
-    const canonicalMap: Record<string, { role: string; email: string }> = {
-      'demo-super': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
-      'demo-super-admin-uid': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
-      'demo-teacher-uid': { role: 'teacher', email: 'teacher@demo.com' },
-      'demo-student-uid': { role: 'student', email: 'student@demo.com' },
-      'demo-admin-uid': { role: 'admin', email: 'admin@demo.com' },
-      'demo-parent-uid': { role: 'parent', email: 'parent@demo.com' },
+  for (const token of candidates) {
+    if (token.startsWith(VEYLENTRA_SESSION_PREFIX)) {
+      const payload = verifyServerlessSessionToken(token);
+      if (!payload) {
+        sawSessionFailure = true;
+        continue;
+      }
+      const pRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(payload.uid)},uid.eq.${encodeURIComponent(payload.uid)}${payload.email ? `,email.eq.${encodeURIComponent(payload.email)}` : ''})&select=id,uid,name,email,role,grade,section,school_id`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      const can = SERVERLESS_CANONICAL_DEMO_MAP[payload.uid];
+      const email = String(prof?.email || payload.email || can?.email || '').toLowerCase().trim();
+      let role = prof?.role ? String(prof.role).toLowerCase().trim() : (can?.role || '');
+      if (email && SERVERLESS_SUPER_ADMIN_EMAILS.includes(email)) role = 'super_admin';
+      if (!role) return { ok: false, status: 403, error: 'A verified school role profile is required for Orion.' };
+      return {
+        ok: true,
+        actor: {
+          userId: String(prof?.uid || prof?.id || payload.uid),
+          email,
+          name: String(prof?.name || can?.name || (email ? email.split('@')[0] : 'Campus Member')),
+          role,
+          grade: String(prof?.grade || can?.grade || ''),
+          section: String(prof?.section || can?.section || ''),
+          schoolId: String(prof?.school_id || 'default_school'),
+          authenticated: true,
+        },
+      };
+    }
+
+    // Standard Supabase Auth Bearer JWT
+    const uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+      headers: { apikey: cfg.key, Authorization: `Bearer ${token}` },
+    }).catch(() => null);
+    if (!uRes || !uRes.ok) {
+      sawSessionFailure = true;
+      continue;
+    }
+
+    const user: any = await uRes.json().catch(() => null);
+    if (!user?.id) {
+      sawSessionFailure = true;
+      continue;
+    }
+
+    const email = String(user.email || '').toLowerCase().trim();
+    let role = 'student';
+    let grade = String(user.user_metadata?.grade || '');
+    let section = String(user.user_metadata?.section || '');
+    let schoolId = String(user.user_metadata?.school_id || 'default_school');
+    let name = String(user.user_metadata?.name || user.user_metadata?.full_name || email.split('@')[0] || 'Campus Member');
+
+    const filterParts = [`id.eq.${encodeURIComponent(user.id)}`, `uid.eq.${encodeURIComponent(user.id)}`];
+    if (email) filterParts.push(`email.eq.${encodeURIComponent(email)}`);
+
+    let pRes = await fetchServerlessSupabaseWithAnonRetry(
+      `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }
+    ).catch(() => null);
+    if (!pRes?.ok) {
+      pRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+    }
+    const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+    const profile = Array.isArray(rows) ? rows[0] : null;
+
+    if (email && SERVERLESS_SUPER_ADMIN_EMAILS.includes(email)) {
+      role = 'super_admin';
+      if (profile) {
+        name = String(profile.name || name);
+        grade = String(profile.grade || grade);
+        section = String(profile.section || section);
+        schoolId = String(profile.school_id || schoolId);
+      }
+    } else if (profile?.role) {
+      role = String(profile.role).toLowerCase().trim();
+      name = String(profile.name || name);
+      grade = String(profile.grade || grade);
+      section = String(profile.section || section);
+      schoolId = String(profile.school_id || schoolId);
+    } else {
+      // Verified Supabase Auth user without an accessible user_profiles row yet defaults to least-privilege 'student'
+      role = 'student';
+    }
+
+    return {
+      ok: true,
+      actor: {
+        userId: user.id,
+        email,
+        name,
+        role,
+        grade,
+        section,
+        schoolId,
+        authenticated: true,
+      },
     };
-    if (mode === 'password' && cleanEmail) {
-      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?email=eq.${encodeURIComponent(cleanEmail)}&select=id,uid,email,raw_data&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
-      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
-      const prof = Array.isArray(rows) ? rows[0] : null;
-      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
-      const storedHash = String(prof?.raw_data?.password_hash || '').trim();
-      const suppliedHash = passwordHash ? String(passwordHash).trim() : (password ? crypto.createHash('sha256').update(String(password)).digest('hex') : '');
-      if (storedHash && suppliedHash !== storedHash) return sendJson(res, 401, { success: false, error: 'Incorrect credentials.', requestId });
-      const resolvedUid = String(prof.uid || prof.id);
-      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, cleanEmail), uid: resolvedUid, email: cleanEmail, requestId });
-    }
-    if (mode === 'pin' && cleanUid && pin) {
-      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(cleanUid)},uid.eq.${encodeURIComponent(cleanUid)})&select=id,uid,email,pin&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
-      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
-      const prof = Array.isArray(rows) ? rows[0] : null;
-      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
-      if (String(pin).trim() !== String(prof.pin || process.env.ADMIN_PIN || process.env.VITE_ADMIN_PIN || '1234')) {
-        return sendJson(res, 401, { success: false, error: 'Incorrect PIN.', requestId });
-      }
-      const resolvedUid = String(prof.uid || prof.id || cleanUid);
-      const resolvedEmail = String(prof.email || cleanEmail || '');
-      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
-    }
-    if (mode === 'switch_profile' || mode === 'demo') {
-      const can = canonicalMap[cleanUid];
-      let callerOk = false;
-      if (authHeader) {
-        callerOk = authHeader.startsWith(VEYLENTRA_SESSION_PREFIX)
-          ? Boolean(verifyServerlessSessionToken(authHeader))
-          : Boolean((await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` } }).catch(() => null))?.ok);
-      }
-      if (!can && !callerOk) return sendJson(res, 401, { success: false, error: 'Authentication required.', requestId });
-      const resolvedUid = cleanUid || 'demo-super';
-      const resolvedEmail = cleanEmail || can?.email || '';
-      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
-    }
-    return sendJson(res, 400, { success: false, error: 'Invalid session-token request.', requestId });
   }
 
-  // 2. Disabled legacy diagnostic endpoint
-  if (pathname === '/api/debug/nvidia') {
-    return sendJson(res, 410, {
-      success: false,
-      error: 'This diagnostic endpoint has been disabled.',
-      requestId
-    });
+  return {
+    ok: false,
+    status: 401,
+    error: sawSessionFailure ? 'Invalid or expired authentication session. Please sign in again.' : missingError,
+  };
+}
+
+function normalizeServerlessCohortToken(val?: string | null): string {
+  return String(val || '').toLowerCase().replace(/^(grade|class|sec|section)\s+/i, '').trim();
+}
+
+function isServerlessMaterialAuthorized(mat: any, actor: ServerlessActor): boolean {
+  const role = actor.role.toLowerCase().trim();
+  if (role === 'parent' || role === 'guardian') return false;
+  const matSchool = String(mat?.school_id || '').trim();
+  const actorSchool = String(actor.schoolId || '').trim();
+  if (matSchool && actorSchool && matSchool !== 'default_school' && actorSchool !== 'default_school' && matSchool !== actorSchool) {
+    return false;
   }
+  const staffRoles = new Set(['teacher', 'faculty', 'head_teacher', 'coordinator', 'hod', 'admin', 'super_admin']);
+  if (staffRoles.has(role)) return true;
+  if (mat?.uploader_uid && mat.uploader_uid === actor.userId) return true;
+  const vis = String(mat?.visibility || mat?.audience || 'all').toLowerCase().trim();
+  if (vis === 'staff' || vis === 'teachers' || vis === 'faculty_only' || vis === 'private') return false;
+  const matGrade = normalizeServerlessCohortToken(mat?.grade || mat?.class_grade);
+  const actorGrade = normalizeServerlessCohortToken(actor.grade);
+  if (matGrade && matGrade !== 'all' && matGrade !== 'all grades' && actorGrade && matGrade !== actorGrade) return false;
+  const matSec = normalizeServerlessCohortToken(mat?.section || mat?.class_section);
+  const actorSec = normalizeServerlessCohortToken(actor.section);
+  if (matSec && matSec !== 'all' && matSec !== 'all sections' && actorSec && matSec !== actorSec) return false;
+  return true;
+}
 
 function repairTruncatedStrokesJson(raw: string): any {
   try {
@@ -2099,6 +2036,113 @@ function repairTruncatedStrokesJson(raw: string): any {
   }
   return null;
 }
+
+export default async function handler(req: any, res: any) {
+  const url = req.url || '';
+  const pathname = url.split('?')[0];
+  const requestId = 'req_' + Math.random().toString(36).substring(2, 10);
+
+  // 1. Health check
+  if (pathname === '/api/health' || pathname === '/api/health/') {
+    return sendJson(res, 200, {
+      status: 'ok',
+      time: new Date().toISOString(),
+      provider: 'multi-provider',
+      groqModels: GROQ_MODELS,
+      groqVisionModels: GROQ_VISION_MODELS,
+      ministralModel: MISTRAL_CURRENT_MODEL_ID,
+      zaiModel: ZAI_MODEL_ID,
+      zaiSecondaryModel: ZAI_SECONDARY_MODEL_ID,
+      zaiVisionModel: ZAI_VISION_MODEL_ID,
+      zaiConfigured: Boolean(getZaiApiKey()),
+      groqConfigured: Boolean(getGroqApiKey()),
+      ministralConfigured: Boolean(getMinistralApiKey()),
+      runtime: 'vercel-serverless'
+    });
+  }
+
+  if (pathname === '/api/ai/models' || pathname === '/api/ai/models/') {
+    return sendJson(res, 200, {
+      success: true,
+      providers: [
+        { id: 'zai', label: 'Z.ai GLM-4.7-Flash (Primary Free)', model: ZAI_MODEL_ID, visionModel: ZAI_VISION_MODEL_ID, configured: Boolean(getZaiApiKey()) },
+        { id: 'groq', label: 'Groq Free Tier', model: 'llama-3.1-8b-instant', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) },
+        { id: 'ministral', label: 'Mistral Official (ministral-8b-2512 · Paid API)', model: MISTRAL_CURRENT_MODEL_ID, configured: Boolean(getMinistralApiKey()), paid: true }
+      ],
+      requestId
+    });
+  }
+
+  if (pathname === '/api/auth/session-token' || pathname === '/api/auth/session-token/') {
+    const body = await parseJsonBody(req);
+    const cfg = getServerlessSupabaseConfig();
+    const { mode = 'password', uid = '', email = '', password = '', passwordHash = '', pin = '' } = body;
+    const cleanUid = String(uid || '').trim();
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const authHeader = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const canonicalMap: Record<string, { role: string; email: string }> = {
+      'demo-super': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
+      'demo-super-admin-uid': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
+      'demo-teacher-uid': { role: 'teacher', email: 'teacher@demo.com' },
+      'demo-student-uid': { role: 'student', email: 'student@demo.com' },
+      'demo-admin-uid': { role: 'admin', email: 'admin@demo.com' },
+      'demo-parent-uid': { role: 'parent', email: 'parent@demo.com' },
+    };
+    if (mode === 'supabase_jwt' && authHeader) {
+      const uRes = await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` } }).catch(() => null);
+      if (!uRes?.ok) return sendJson(res, 401, { success: false, error: 'Invalid Supabase JWT.', requestId });
+      const user: any = await uRes.json().catch(() => null);
+      if (!user?.id) return sendJson(res, 401, { success: false, error: 'Invalid Supabase user.', requestId });
+      const resolvedEmail = String(user.email || cleanEmail || '').toLowerCase().trim();
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(user.id, resolvedEmail), uid: user.id, email: resolvedEmail, requestId });
+    }
+    if (mode === 'password' && cleanEmail) {
+      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?email=eq.${encodeURIComponent(cleanEmail)}&select=id,uid,email,raw_data&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
+      const storedHash = String(prof?.raw_data?.password_hash || '').trim();
+      const suppliedHash = passwordHash ? String(passwordHash).trim() : (password ? crypto.createHash('sha256').update(String(password)).digest('hex') : '');
+      if (storedHash && suppliedHash !== storedHash) return sendJson(res, 401, { success: false, error: 'Incorrect credentials.', requestId });
+      const resolvedUid = String(prof.uid || prof.id);
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, cleanEmail), uid: resolvedUid, email: cleanEmail, requestId });
+    }
+    if (mode === 'pin' && cleanUid && pin) {
+      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(cleanUid)},uid.eq.${encodeURIComponent(cleanUid)})&select=id,uid,email,pin&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
+      if (String(pin).trim() !== String(prof.pin || process.env.ADMIN_PIN || process.env.VITE_ADMIN_PIN || '1234')) {
+        return sendJson(res, 401, { success: false, error: 'Incorrect PIN.', requestId });
+      }
+      const resolvedUid = String(prof.uid || prof.id || cleanUid);
+      const resolvedEmail = String(prof.email || cleanEmail || '');
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
+    }
+    if (mode === 'switch_profile' || mode === 'demo') {
+      const can = canonicalMap[cleanUid];
+      let callerOk = false;
+      if (authHeader) {
+        callerOk = authHeader.startsWith(VEYLENTRA_SESSION_PREFIX)
+          ? Boolean(verifyServerlessSessionToken(authHeader))
+          : Boolean((await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` } }).catch(() => null))?.ok);
+      }
+      if (!can && !callerOk) return sendJson(res, 401, { success: false, error: 'Authentication required.', requestId });
+      const resolvedUid = cleanUid || 'demo-super';
+      const resolvedEmail = cleanEmail || can?.email || '';
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
+    }
+    return sendJson(res, 400, { success: false, error: 'Invalid session-token request.', requestId });
+  }
+
+  // 2. Disabled legacy diagnostic endpoint
+  if (pathname === '/api/debug/nvidia') {
+    return sendJson(res, 410, {
+      success: false,
+      error: 'This diagnostic endpoint has been disabled.',
+      requestId
+    });
+  }
 
   // 2.5 Magic Draw / Magic Pen endpoint
   if (pathname === '/api/ai/magic-draw' || pathname === '/api/ai/magic-draw/') {
@@ -2266,7 +2310,8 @@ Schema:
   ) {
     const body = await parseJsonBody(req);
     const {
-      prompt = '',
+      prompt: rawPrompt,
+      message: rawMessage,
       history = [],
       persona = 'study_buddy',
       level = 'Secondary',
@@ -2282,6 +2327,7 @@ Schema:
       stream = false,
       images
     } = body;
+    const prompt = String(rawPrompt ?? rawMessage ?? '').trim();
 
     if (!prompt) {
       return sendJson(res, 400, { error: 'Prompt is required', requestId });
@@ -2296,15 +2342,21 @@ Schema:
         : headerUid || rawUserId || 'user_guest';
     const activeRole = String(userRole || headerRole || 'student').toLowerCase().trim();
 
-    let usageBefore;
+    let usageBefore: any = {
+      used: 0,
+      limit: SERVERLESS_ROLE_AI_LIMITS[activeRole] || 30,
+      baseLimit: SERVERLESS_ROLE_AI_LIMITS[activeRole] || 30,
+      bonus: 0,
+      winterBonus: 0,
+      voucherBonus: 0,
+      remaining: SERVERLESS_ROLE_AI_LIMITS[activeRole] || 30,
+      nextAvailableInMinutes: null,
+      role: activeRole,
+    };
     try {
       usageBefore = await getServerlessQuotaStatus(activeUserId, activeRole);
     } catch (qErr: any) {
-      return sendJson(res, 503, {
-        error: 'AI_QUOTA_UNAVAILABLE',
-        message: qErr?.message || 'Unable to verify AI daily quota.',
-        requestId
-      });
+      console.warn('[Vercel AI Quota] Non-fatal quota read notice:', qErr?.message || qErr);
     }
 
     if (usageBefore.used >= usageBefore.limit) {
@@ -2425,6 +2477,7 @@ ${combinedContext}
       return sendJson(res, 200, {
         success: true,
         text: result.text.trim(),
+        reply: result.text.trim(),
         requestId,
         telemetry: {
           requestId,
@@ -2656,86 +2709,12 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
     const body = await parseJsonBody(req);
     const { command = '', actionPlan, confirmed = false, activeTab = 'dashboard', modelOverride, history = [] } = body;
     const cfg = getServerlessSupabaseConfig();
-    const superAdminEmails = [
-      'naitik.kashyap0015@gmail.com',
-      'naitik.kashyap5205@gmail.com',
-      'superadmin@studentos.edu',
-      'superadmin@veylentra.edu',
-    ];
-
-    const authHeader = String(req.headers?.authorization || req.headers?.['x-supabase-auth'] || '').trim();
-    let token = authHeader.replace(/^Bearer\s+/i, '').trim();
-    let actor = { userId: 'guest', email: '', name: 'Guest User', role: 'student', grade: '', section: '', authenticated: false };
-    let tokenOk = false;
-
-    const canonicalDemoMap: Record<string, { role: string; name: string; email: string; grade?: string; section?: string }> = {
-      'demo-super': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
-      'demo-super-admin-uid': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
-      'demo-teacher-uid': { role: 'teacher', name: 'Prof. Elara Vance', email: 'teacher@demo.com' },
-      'demo-student-uid': { role: 'student', name: 'Aarav Sharma', email: 'student@demo.com', grade: 'Grade 10', section: 'Astra' },
-      'demo-admin-uid': { role: 'admin', name: 'Principal Arthur Vance', email: 'admin@demo.com' },
-      'demo-parent-uid': { role: 'parent', name: 'Rajesh Kashyap', email: 'parent@demo.com' },
-    };
-
-    if (token && token.startsWith(VEYLENTRA_SESSION_PREFIX)) {
-      const payload = verifyServerlessSessionToken(token);
-      if (!payload) return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'Invalid or expired school session token.', requestId });
-      const pRes = await fetchServerlessSupabaseWithAnonRetry(
-        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(payload.uid)},uid.eq.${encodeURIComponent(payload.uid)}${payload.email ? `,email.eq.${encodeURIComponent(payload.email)}` : ''})&select=id,uid,name,email,role,grade,section`,
-        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-      ).catch(() => null);
-      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
-      const prof = Array.isArray(rows) ? rows[0] : null;
-      const can = canonicalDemoMap[payload.uid];
-      const email = String(prof?.email || payload.email || can?.email || '').toLowerCase().trim();
-      let role = prof?.role ? String(prof.role).toLowerCase().trim() : (can?.role || '');
-      if (email && superAdminEmails.includes(email)) role = 'super_admin';
-      if (!role) return sendJson(res, 403, { success: false, status: 'forbidden', error: 'A verified school role profile is required for Orion.', requestId });
-      actor = { userId: String(prof?.uid || prof?.id || payload.uid), email, name: String(prof?.name || can?.name || 'Campus Member'), role, grade: String(prof?.grade || can?.grade || ''), section: String(prof?.section || can?.section || ''), authenticated: true };
-      tokenOk = true;
-    } else if (token) {
-      const uRes = await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }).catch(() => null);
-      if (uRes && uRes.ok) {
-        tokenOk = true;
-        const user: any = await uRes.json().catch(() => null);
-        if (!user?.id) {
-          return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'Invalid authentication session.', requestId });
-        }
-        const email = String(user.email || '').toLowerCase().trim();
-        let role = 'student';
-        let grade = '';
-        let section = '';
-        let name = String(user.user_metadata?.name || email.split('@')[0] || 'Campus Member');
-        let pRes = await fetchServerlessSupabaseWithAnonRetry(
-          `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,uid,name,role,grade,section`,
-          { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }
-        ).catch(() => null);
-        if (!pRes?.ok) {
-          pRes = await fetchServerlessSupabaseWithAnonRetry(
-            `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,uid,name,role,grade,section`,
-            { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-          ).catch(() => null);
-        }
-        const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
-        if (superAdminEmails.includes(email)) {
-          role = 'super_admin';
-          if (rows[0]) {
-            name = String(rows[0].name || name);
-            grade = String(rows[0].grade || '');
-            section = String(rows[0].section || '');
-          }
-        } else {
-          if (!pRes?.ok || !Array.isArray(rows) || !rows[0]?.role) return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Your school role could not be verified.', requestId });
-          role = String(rows[0].role).toLowerCase().trim();
-          name = String(rows[0].name || name);
-          grade = String(rows[0].grade || '');
-          section = String(rows[0].section || '');
-        }
-        actor = { userId: user.id, email, name, role, grade, section, authenticated: true };
-      }
+    const actorResult = await resolveServerlessSchoolActor(req, 'A valid school sign-in session is required for Orion.');
+    if ('error' in actorResult) {
+      return sendJson(res, actorResult.status, { success: false, status: actorResult.status === 403 ? 'forbidden' : 'unauthorized', error: actorResult.error, finalResponse: actorResult.error, requestId });
     }
-    if (!tokenOk) return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'A valid school sign-in session is required for Orion.', requestId });
-    if (actor.role === 'parent' || actor.role === 'guardian') return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Orion is not available to Parent/Guardian accounts. Use the Parental Portal.', requestId });
+    const actor = actorResult.actor;
+    if (actor.role === 'parent' || actor.role === 'guardian') return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Orion is not available to Parent/Guardian accounts. Use the Parental Portal.', finalResponse: 'Orion is not available to Parent/Guardian accounts. Use the Parental Portal.', requestId });
 
     const cmdTrimmed = String(command || '').trim();
     if (!cmdTrimmed) {
@@ -2771,7 +2750,7 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
 
     if (plannedSteps.length === 0) {
       const quick = detectAction();
-      if ((quick === 'general_chat' || cmdTrimmed.split(/\s+/).length >= 4) && (getZaiApiKey() || getGroqApiKey() || getGeminiApiKey() || getNvidiaNimApiKey() || getMinistralApiKey())) {
+      if ((quick === 'general_chat' || cmdTrimmed.split(/\s+/).length >= 4) && (getZaiApiKey() || getGroqApiKey() || getMinistralApiKey())) {
         try {
           const planRes = await callRoutedCompletion(
             cmdTrimmed,
@@ -2965,53 +2944,14 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
   if (pathname === '/api/ai/orion-assist' || pathname === '/api/ai/orion-assist/') {
     const body = await parseJsonBody(req);
     const { intent = 'student_study', subject = 'Academic Studies', grade = 'Grade 10', topic = '', contextData = '' } = body;
-    const cfg = getServerlessSupabaseConfig();
-    const authHeader = String(req.headers?.authorization || req.headers?.['x-supabase-auth'] || '').trim();
-    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-    let resolvedRole = 'student';
-    if (token && token.startsWith(VEYLENTRA_SESSION_PREFIX)) {
-      const p = verifyServerlessSessionToken(token);
-      if (!p) return sendJson(res, 401, { success: false, error: 'Invalid or expired session token.', requestId });
-      const profileRes = await fetchServerlessSupabaseWithAnonRetry(
-        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(p.uid)},uid.eq.${encodeURIComponent(p.uid)}${p.email ? `,email.eq.${encodeURIComponent(p.email)}` : ''})&select=id,uid,email,role,grade,section`,
-        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-      ).catch(() => null);
-      const profileRows: any[] = profileRes?.ok ? await profileRes.json().catch(() => []) : [];
-      const profile = Array.isArray(profileRows) ? profileRows[0] : null;
-      const email = String(profile?.email || p.email || '').toLowerCase().trim();
-      const superAdminEmails = ['naitik.kashyap0015@gmail.com', 'naitik.kashyap5205@gmail.com', 'superadmin@studentos.edu', 'superadmin@veylentra.edu'];
-      if (superAdminEmails.includes(email) || p.uid === 'demo-super' || p.uid === 'demo-super-admin-uid') resolvedRole = 'super_admin';
-      else if (p.uid === 'demo-teacher-uid') resolvedRole = 'teacher';
-      else if (p.uid === 'demo-admin-uid') resolvedRole = 'admin';
-      else if (p.uid === 'demo-parent-uid') resolvedRole = 'parent';
-      else if (profile?.role) resolvedRole = String(profile.role).toLowerCase().trim();
-      else return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
-    } else if (token) {
-      const uRes = await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }).catch(() => null);
-      if (!uRes || !uRes.ok) return sendJson(res, 401, { success: false, error: 'Invalid or expired authentication token.', requestId });
-      const user: any = await uRes.json().catch(() => null);
-      if (!user?.id) return sendJson(res, 401, { success: false, error: 'Invalid authentication session.', requestId });
-      const email = String(user.email || '').toLowerCase();
-      const superAdminEmails = ['naitik.kashyap0015@gmail.com', 'naitik.kashyap5205@gmail.com', 'superadmin@studentos.edu', 'superadmin@veylentra.edu'];
-      if (superAdminEmails.includes(email)) {
-        resolvedRole = 'super_admin';
-      } else {
-        const profileRes = await fetchServerlessSupabaseWithAnonRetry(
-          `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,uid,role,grade,section`,
-          { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-        ).catch(() => null);
-        if (!profileRes?.ok) return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
-        const profileRows: any[] = await profileRes.json().catch(() => []);
-        const profile = Array.isArray(profileRows) ? profileRows[0] : null;
-        if (!profile?.role) return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
-        resolvedRole = String(profile.role).toLowerCase().trim();
-      }
-    } else {
-      return sendJson(res, 401, { success: false, error: 'A valid school sign-in session is required.', requestId });
+    const actorResult = await resolveServerlessSchoolActor(req, 'A valid school sign-in session is required.');
+    if ('error' in actorResult) {
+      return sendJson(res, actorResult.status, { success: false, error: actorResult.error, requestId });
     }
+    const resolvedRole = actorResult.actor.role.toLowerCase().trim();
     if (resolvedRole === 'parent' || resolvedRole === 'guardian') return sendJson(res, 403, { success: false, error: 'Orion is not available to Parent/Guardian accounts. Use the Parental Portal.', requestId });
     const facultyIntents = new Set(['draft_assignment', 'draft_lesson_plan', 'draft_quiz', 'draft_announcement', 'draft_feedback', 'summarize_class_insights', 'draft_assessment_outline', 'summarize_submission_progress', 'summarize_cohort_coordination']);
-    const allowedFaculty = new Set(['teacher', 'coordinator', 'hod', 'admin', 'super_admin']);
+    const allowedFaculty = new Set(['teacher', 'faculty', 'head_teacher', 'coordinator', 'hod', 'admin', 'super_admin']);
     if (facultyIntents.has(intent) && !allowedFaculty.has(resolvedRole)) {
       return sendJson(res, 403, { success: false, error: 'Permission denied: faculty authorization is required for this Orion workflow.', requestId });
     }
@@ -3021,6 +2961,221 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
       return sendJson(res, 200, { success: true, text: aiRes.text, providerUsed: aiRes.providerUsed, modelUsed: aiRes.modelUsed, requestId });
     } catch (e: any) {
       return sendJson(res, 502, { success: false, error: e?.message || 'AI is temporarily unavailable.', requestId });
+    }
+  }
+
+  // 5.7 Material Hub Grounded Q&A (/api/materials/ask)
+  if (pathname === '/api/materials/ask' || pathname === '/api/materials/ask/') {
+    const actorResult = await resolveServerlessSchoolActor(req, 'A valid school sign-in session is required for Orion.');
+    if ('error' in actorResult) {
+      return sendJson(res, actorResult.status, { success: false, error: actorResult.error, requestId });
+    }
+    const actor = actorResult.actor;
+    if (actor.role === 'parent' || actor.role === 'guardian') {
+      return sendJson(res, 403, { success: false, error: 'Material Hub AI is not available to Parent/Guardian accounts.', requestId });
+    }
+    const body = await parseJsonBody(req);
+    const { question = '', materialIds = [], extractedMaterials = [], history = [], modelOverride } = body;
+    const cleanQuestion = String(question || '').trim();
+    if (!cleanQuestion) {
+      return sendJson(res, 400, { success: false, error: 'Please enter a question about your selected materials.', requestId });
+    }
+
+    const cfg = getServerlessSupabaseConfig();
+    const matRes = await fetchServerlessSupabaseWithAnonRetry(
+      `${cfg.url}/rest/v1/materials?select=id,title,description,subject,type,file_url,grade,section,school_id,uploader_uid,verified,visibility,audience,created_at&order=created_at.desc&limit=200`,
+      { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+    ).catch(() => null);
+    const allDbMats: any[] = matRes?.ok ? await matRes.json().catch(() => []) : [];
+    const dbById = new Map<string, any>((Array.isArray(allDbMats) ? allDbMats : []).map((m: any) => [String(m.id), m]));
+
+    const reqIds: string[] = Array.isArray(materialIds) ? materialIds.map((x: any) => String(x || '').trim()).filter(Boolean) : [];
+    const clientExtracted: any[] = Array.isArray(extractedMaterials) ? extractedMaterials : [];
+    const allIds = Array.from(new Set([...reqIds, ...clientExtracted.map((m: any) => String(m?.id || '').trim()).filter((id) => id && !id.startsWith('local_'))]));
+
+    for (const id of allIds) {
+      const dbMat = dbById.get(id);
+      if (dbMat && !isServerlessMaterialAuthorized(dbMat, actor)) {
+        return sendJson(res, 403, { success: false, error: `Authorization denied: You do not have cohort/school access to "${dbMat.title || id}".`, requestId });
+      }
+    }
+
+    const pageChunks: Array<{ materialId: string; title: string; subject: string; pageNumber: number; text: string }> = [];
+    for (const item of clientExtracted) {
+      const matId = String(item?.id || `local_${Date.now()}`);
+      const dbMat = dbById.get(matId);
+      const title = String(item?.title || dbMat?.title || 'Study Material');
+      const subject = String(item?.subject || dbMat?.subject || 'General');
+      const pages: any[] = Array.isArray(item?.pages) ? item.pages : [];
+      if (pages.length === 0 && typeof item?.text === 'string' && item.text.trim()) {
+        pages.push({ pageNumber: 1, text: item.text.trim() });
+      }
+      for (const page of pages.slice(0, 40)) {
+        const pageNumber = Number(page?.pageNumber) || 1;
+        let pageText = String(page?.text || '').trim();
+        const imgUrl = typeof page?.imageDataUrl === 'string' ? page.imageDataUrl : '';
+        if (pageText.length < 25 && imgUrl.startsWith('data:image/')) {
+          try {
+            const ocr = await callRoutedCompletion(
+              `Transcribe all text, equations, and diagram annotations from "${title}" (Page ${pageNumber}).`,
+              'You are a precise academic OCR & diagram reader. Extract all readable text, headings, formulas, tables, and diagram labels faithfully.',
+              [],
+              { images: [{ name: `${title} Page ${pageNumber}`, mimeType: 'image/jpeg', data: imgUrl }], modelOverride, maxTokens: 8192, requestId }
+            );
+            pageText = (ocr.text || '').trim();
+          } catch (vErr: any) {
+            if (vErr?.status === 400) return sendJson(res, 400, { success: false, error: vErr.message, requestId });
+          }
+        }
+        if (pageText) pageChunks.push({ materialId: matId, title, subject, pageNumber, text: pageText });
+      }
+    }
+
+    const covered = new Set(pageChunks.map((c) => c.materialId));
+    for (const id of reqIds) {
+      if (covered.has(id)) continue;
+      const dbMat = dbById.get(id);
+      if (!dbMat) continue;
+      const fallbackText = String(dbMat.description || '').trim();
+      if (fallbackText) {
+        pageChunks.push({ materialId: String(dbMat.id), title: String(dbMat.title || 'Material'), subject: String(dbMat.subject || 'General'), pageNumber: 1, text: fallbackText });
+      }
+    }
+
+    if (pageChunks.length === 0) {
+      return sendJson(res, 422, { success: false, error: 'No readable pages or text could be extracted from the selected materials.', requestId });
+    }
+
+    const formattedContext = pageChunks
+      .slice(0, 12)
+      .map((c) => `[MATERIAL id="${c.materialId}" title="${c.title}" subject="${c.subject}" page="${c.pageNumber}"]\n${c.text.slice(0, 3500)}`)
+      .join('\n\n---\n\n');
+
+    try {
+      const completion = await callRoutedCompletion(
+        `Authorized Document Pages:\n${formattedContext}\n\nQuestion:\n${cleanQuestion}`,
+        `You are Veylentra Material Hub Intelligence ("Ask your materials"). Answer strictly using the provided document pages and cite [Title · Page N]. Output valid JSON: {"answer":"Markdown answer","citations":[{"materialId":"string","title":"string","pageNumber":1,"excerpt":"short quote"}],"followUps":["question 1","question 2"]}`,
+        Array.isArray(history) ? history.slice(-6) : [],
+        { jsonMode: true, taskType: 'complex', modelOverride, maxTokens: 8192, requestId }
+      );
+      const raw = (completion.text || '').replace(/^```json\s*/i, '').replace(/```$/g, '').trim();
+      let parsed: any = null;
+      try { parsed = JSON.parse(raw); } catch {
+        const m = raw.match(/\{[\s\S]*\}/);
+        if (m) try { parsed = JSON.parse(m[0]); } catch { parsed = null; }
+      }
+      const answer = typeof parsed?.answer === 'string' && parsed.answer.trim() ? parsed.answer.trim() : raw;
+      const citations = Array.isArray(parsed?.citations) && parsed.citations.length > 0
+        ? parsed.citations
+        : pageChunks.slice(0, 3).map((c) => ({ materialId: c.materialId, title: c.title, pageNumber: c.pageNumber, excerpt: c.text.slice(0, 180) }));
+      const followUps = Array.isArray(parsed?.followUps) ? parsed.followUps.slice(0, 4).map(String) : [];
+      return sendJson(res, 200, { success: true, answer, citations, followUps, pagesAnalyzed: pageChunks.length, providerUsed: completion.providerUsed, modelUsed: completion.modelUsed, requestId });
+    } catch (err: any) {
+      return sendJson(res, err?.status === 400 ? 400 : 502, { success: false, error: err?.message || 'Material intelligence request failed.', requestId });
+    }
+  }
+
+  // 5.8 Material Hub Database Recommendations (/api/materials/recommendations)
+  if (pathname === '/api/materials/recommendations' || pathname === '/api/materials/recommendations/') {
+    const actorResult = await resolveServerlessSchoolActor(req, 'A valid school sign-in session is required for Orion.');
+    if ('error' in actorResult) {
+      return sendJson(res, actorResult.status, { success: false, error: actorResult.error, requestId });
+    }
+    const actor = actorResult.actor;
+    if (actor.role === 'parent' || actor.role === 'guardian') {
+      return sendJson(res, 403, { success: false, error: 'Material recommendations are not available to Parent/Guardian accounts.', requestId });
+    }
+    const body = await parseJsonBody(req);
+    const maxItems = Math.min(Math.max(Number(body.limit) || 8, 1), 20);
+    const focusQuery = String(body.focusQuery || body.topic || body.subject || '').toLowerCase().trim();
+    const cfg = getServerlessSupabaseConfig();
+    const headers = { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` };
+
+    try {
+      const [matRes, hwRes, assessRes, profRes] = await Promise.all([
+        fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/materials?select=id,title,description,subject,type,file_url,grade,section,school_id,uploader_uid,verified,visibility,audience,created_at&order=created_at.desc&limit=200`, { headers }).catch(() => null),
+        fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/homework?select=id,title,subject,class_grade,class_section,due_date,completed_list&order=created_at.desc&limit=50`, { headers }).catch(() => null),
+        fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/gradebook_assessments?select=id,title,subject,grade,section,exam_date,syllabus&order=created_at.desc&limit=50`, { headers }).catch(() => null),
+        fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(actor.userId)},uid.eq.${encodeURIComponent(actor.userId)})&select=id,uid,grade,section,subjects,raw_data&limit=1`, { headers }).catch(() => null),
+      ]);
+      const materialsAll: any[] = matRes?.ok ? await matRes.json().catch(() => []) : [];
+      const hwRows: any[] = hwRes?.ok ? await hwRes.json().catch(() => []) : [];
+      const assessRows: any[] = assessRes?.ok ? await assessRes.json().catch(() => []) : [];
+      const profRows: any[] = profRes?.ok ? await profRes.json().catch(() => []) : [];
+      const userProf = Array.isArray(profRows) ? profRows[0] : null;
+
+      const actorGradeNorm = normalizeServerlessCohortToken(userProf?.grade || actor.grade);
+      const actorSectionNorm = normalizeServerlessCohortToken(userProf?.section || actor.section);
+      const userSubjects: string[] = Array.isArray(userProf?.subjects) ? userProf.subjects.map((s: any) => String(s).toLowerCase()) : [];
+
+      const activeHomework = (Array.isArray(hwRows) ? hwRows : []).filter((hw) => {
+        const hg = normalizeServerlessCohortToken(hw.class_grade);
+        const hs = normalizeServerlessCohortToken(hw.class_section);
+        return (!actorGradeNorm || !hg || hg === 'all' || hg === actorGradeNorm) && (!actorSectionNorm || !hs || hs === 'all' || hs === actorSectionNorm);
+      });
+      const relevantAssessments = (Array.isArray(assessRows) ? assessRows : []).filter((a) => {
+        const ag = normalizeServerlessCohortToken(a.grade);
+        const as = normalizeServerlessCohortToken(a.section);
+        return (!actorGradeNorm || !ag || ag === 'all' || ag === actorGradeNorm) && (!actorSectionNorm || !as || as === 'all' || as === actorSectionNorm);
+      });
+
+      const authorized = (Array.isArray(materialsAll) ? materialsAll : []).filter((m) => isServerlessMaterialAuthorized(m, actor));
+      const focusWords = focusQuery.split(/\W+/).filter((w) => w.length >= 2);
+      const scored = authorized.map((mat) => {
+        let score = 0;
+        const reasons: string[] = [];
+        const matSubj = String(mat.subject || '').toLowerCase();
+        const matTitle = String(mat.title || '').toLowerCase();
+        const matDesc = String(mat.description || '').toLowerCase();
+        const matGrade = normalizeServerlessCohortToken(mat.grade);
+
+        if (focusWords.length > 0 && focusWords.some((w) => matTitle.includes(w) || matSubj.includes(w) || matDesc.includes(w))) {
+          score += 50;
+          reasons.push(`Matches focus "${focusQuery}"`);
+        }
+        if (actorGradeNorm && matGrade === actorGradeNorm) {
+          score += 35;
+          reasons.push(`Aligned with ${userProf?.grade || actor.grade}`);
+        }
+        if (matSubj && userSubjects.some((s) => matSubj.includes(s) || s.includes(matSubj))) {
+          score += 30;
+          reasons.push(`Matches enrolled subject (${mat.subject})`);
+        }
+        if (activeHomework.some((hw) => String(hw.subject || '').toLowerCase() === matSubj)) {
+          score += 40;
+          reasons.push('Supports active homework');
+        }
+        if (mat.verified) score += 12;
+        if (reasons.length === 0) reasons.push(`Curated ${mat.subject || 'Academic'} ${mat.type || 'resource'}`);
+        return {
+          id: String(mat.id),
+          title: String(mat.title || 'Untitled Material'),
+          subject: String(mat.subject || 'General'),
+          type: String(mat.type || 'PDF'),
+          grade: String(mat.grade || 'All Grades'),
+          section: String(mat.section || 'All Sections'),
+          fileUrl: mat.file_url || undefined,
+          verified: Boolean(mat.verified),
+          reason: reasons.slice(0, 2).join(' · '),
+          score,
+        };
+      });
+      scored.sort((a, b) => b.score - a.score);
+
+      return sendJson(res, 200, {
+        success: true,
+        recommendations: scored.slice(0, maxItems),
+        signals: {
+          grade: userProf?.grade || actor.grade || 'All Grades',
+          section: userProf?.section || actor.section || 'All Sections',
+          activeHomeworkCount: activeHomework.length,
+          upcomingAssessmentsCount: relevantAssessments.length,
+          authorizedLibrarySize: authorized.length,
+        },
+        requestId,
+      });
+    } catch (err: any) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Failed to compute material recommendations.', requestId });
     }
   }
 

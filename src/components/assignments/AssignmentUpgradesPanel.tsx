@@ -33,7 +33,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { getClientAuthToken } from '../../lib/authSession';
+import { getClientAuthHeaders } from '../../lib/authSession';
 import { extractStructuredDocumentPages } from '../../lib/documentExtractor';
 import {
   addGroupProjectMember,
@@ -75,14 +75,14 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
 
   const visibleTabs = useMemo<Array<{ id: FeatureTab; label: string; icon: React.ReactNode }>>(() => {
     const base: Array<{ id: FeatureTab; label: string; icon: React.ReactNode }> = [
-      { id: 'groups', label: 'Group Projects', icon: <Users className="w-3.5 h-3.5" /> },
       { id: 'notebook', label: 'Notebook Intelligence', icon: <NotebookPen className="w-3.5 h-3.5" /> },
       { id: 'reports', label: 'Notebook Reports', icon: <BarChart3 className="w-3.5 h-3.5" /> },
-      { id: 'submissions', label: 'Submission Tracker', icon: <ClipboardCheck className="w-3.5 h-3.5" /> },
+      { id: 'submissions', label: 'Submissions Tracker', icon: <ClipboardCheck className="w-3.5 h-3.5" /> },
+      { id: 'groups', label: 'Group Projects', icon: <Users className="w-3.5 h-3.5" /> },
     ];
     if (isStaff) {
       return [
-        { id: 'builder', label: 'Assignment Builder', icon: <FilePlus2 className="w-3.5 h-3.5" /> },
+        { id: 'builder', label: 'AI Assignment Builder', icon: <FilePlus2 className="w-3.5 h-3.5" /> },
         { id: 'quality', label: 'Quality Analyzer', icon: <FileSearch className="w-3.5 h-3.5" /> },
         ...base,
       ];
@@ -244,19 +244,15 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
   }, [trFilterSubject, trFilterGrade]);
 
   useEffect(() => {
-    if (active === 'groups') {
-      void refreshProjects();
-      void loadEligible();
-    } else if (active === 'notebook' && isStaff && eligibleStudents.length === 0) {
-      void loadEligible();
-    } else if (active === 'reports') {
-      void loadReports();
-    } else if (active === 'submissions') {
-      void loadTracker();
-    } else if (active === 'builder' && isStaff) {
+    void refreshProjects();
+    void loadEligible();
+    void loadReports();
+    void loadTracker();
+    if (isStaff) {
       void refreshDrafts();
     }
-  }, [active, isStaff, eligibleStudents.length, refreshProjects, loadEligible, loadReports, loadTracker, refreshDrafts]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStaff]);
 
   // -------------------------------------------------------------------------
   // HANDLERS — 4.1 GROUP PROJECTS
@@ -554,12 +550,12 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
     setBBusy(true);
     setError('');
     try {
-      const token = await getClientAuthToken();
-      if (!token) throw new Error('Verified school session required.');
+      const authHeaders = await getClientAuthHeaders();
+      if (!authHeaders.Authorization) throw new Error('Verified school session required.');
       const sourceContext = bSourcePages.map((p) => `[Page ${p.pageNumber}]\n${p.text}`).join('\n\n');
       const res = await fetch('/api/ai/orion-assist', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           intent: 'draft_assignment',
           subject: bSubject,
@@ -666,6 +662,9 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
               onClick={() => {
                 setActive(tab.id);
                 setError('');
+                if (typeof document !== 'undefined') {
+                  document.getElementById(`assignment-tool-${tab.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
               }}
               className={`px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                 active === tab.id ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-300 hover:bg-slate-800 border border-white/10'
@@ -681,7 +680,11 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
       {/* ===================================================================== */}
       {/* 4.1 GROUP PROJECTS                                                    */}
       {/* ===================================================================== */}
-      {active === 'groups' && (
+      <div id="assignment-tool-groups" className="space-y-4 pt-2 border-t border-white/10">
+        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+          <Users className="w-4 h-4 text-indigo-400" />
+          <span>Group Projects</span>
+        </h4>
         <div className="space-y-5">
           <div className="grid gap-4 lg:grid-cols-12">
             {/* Create Group Project (Staff & Students — scoped by school & visibility) */}
@@ -973,12 +976,16 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
             )}
           </div>
         </div>
-      )}
+      </div>
 
       {/* ===================================================================== */}
       {/* 4.2 NOTEBOOK INTELLIGENCE                                             */}
       {/* ===================================================================== */}
-      {active === 'notebook' && (
+      <div id="assignment-tool-notebook" className="space-y-4 pt-4 border-t border-white/10">
+        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+          <NotebookPen className="w-4 h-4 text-indigo-400" />
+          <span>Notebook Intelligence</span>
+        </h4>
         <div className="grid gap-4 lg:grid-cols-12">
           <div className="lg:col-span-6 space-y-3 rounded-2xl border border-white/10 bg-slate-900/70 p-4">
             <h4 className="text-sm font-semibold text-white">1. Upload Multi-Page Notebook Scans &amp; Vision OCR</h4>
@@ -1193,12 +1200,16 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
             )}
           </div>
         </div>
-      )}
+      </div>
 
       {/* ===================================================================== */}
       {/* 4.3 NOTEBOOK REPORTS (Real Database + Recharts)                       */}
       {/* ===================================================================== */}
-      {active === 'reports' && (
+      <div id="assignment-tool-reports" className="space-y-4 pt-4 border-t border-white/10">
+        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+          <BarChart3 className="w-4 h-4 text-indigo-400" />
+          <span>Notebook Reports</span>
+        </h4>
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -1333,12 +1344,16 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
             </>
           )}
         </div>
-      )}
+      </div>
 
       {/* ===================================================================== */}
-      {/* 4.4 SUBMISSION TRACKER (Real Homework & Submissions DB + Recharts)    */}
+      {/* 4.4 SUBMISSIONS TRACKER (Real Homework & Submissions DB + Recharts)   */}
       {/* ===================================================================== */}
-      {active === 'submissions' && (
+      <div id="assignment-tool-submissions" className="space-y-4 pt-4 border-t border-white/10">
+        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+          <ClipboardCheck className="w-4 h-4 text-indigo-400" />
+          <span>Submissions Tracker</span>
+        </h4>
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -1439,13 +1454,18 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
             </>
           )}
         </div>
-      )}
+      </div>
 
       {/* ===================================================================== */}
       {/* 4.5 QUALITY ANALYZER (Staff Only — PDF/Image OCR + Citations)         */}
       {/* ===================================================================== */}
-      {active === 'quality' && isStaff && (
-        <div className="grid gap-4 lg:grid-cols-12">
+      {isStaff && (
+        <div id="assignment-tool-quality" className="space-y-4 pt-4 border-t border-white/10">
+          <h4 className="text-sm font-bold text-white flex items-center gap-2">
+            <FileSearch className="w-4 h-4 text-indigo-400" />
+            <span>Quality Analyzer</span>
+          </h4>
+          <div className="grid gap-4 lg:grid-cols-12">
           <div className="lg:col-span-6 space-y-3 rounded-2xl border border-white/10 bg-slate-900/70 p-4">
             <h4 className="text-sm font-semibold text-white">1. Upload or Edit Draft Assessment</h4>
             <div className="grid gap-2 sm:grid-cols-3">
@@ -1562,14 +1582,20 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
               </div>
             )}
           </div>
+          </div>
         </div>
       )}
 
       {/* ===================================================================== */}
-      {/* 4.6 ASSIGNMENT BUILDER (Draft -> Explicit Faculty Publish)            */}
+      {/* 4.6 AI ASSIGNMENT BUILDER (Draft -> Explicit Faculty Publish)         */}
       {/* ===================================================================== */}
-      {active === 'builder' && isStaff && (
-        <div className="grid gap-4 lg:grid-cols-12">
+      {isStaff && (
+        <div id="assignment-tool-builder" className="space-y-4 pt-4 border-t border-white/10">
+          <h4 className="text-sm font-bold text-white flex items-center gap-2">
+            <FilePlus2 className="w-4 h-4 text-indigo-400" />
+            <span>AI Assignment Builder</span>
+          </h4>
+          <div className="grid gap-4 lg:grid-cols-12">
           <div className="lg:col-span-7 space-y-3 rounded-2xl border border-white/10 bg-slate-900/70 p-4">
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-semibold text-white">Assignment Draft Studio</h4>
@@ -1784,6 +1810,7 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
                 ))
               )}
             </div>
+          </div>
           </div>
         </div>
       )}

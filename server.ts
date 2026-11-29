@@ -3242,7 +3242,8 @@ app.delete('/api/whiteboard/documents/:id', async (req, res) => {
 app.post(['/api/ai/chat', '/api/ai/chat/stream'], async (req, res) => {
   const requestId = 'req_' + Math.random().toString(36).substring(2, 10);
   const {
-    prompt,
+    prompt: rawPrompt,
+    message: rawMessage,
     history,
     persona,
     level,
@@ -3259,6 +3260,7 @@ app.post(['/api/ai/chat', '/api/ai/chat/stream'], async (req, res) => {
     reasoningMode = false,
     images
   } = req.body || {};
+  const prompt = String(rawPrompt ?? rawMessage ?? '').trim();
 
   const isStreamingRequest = Boolean(stream || req.path.endsWith('/stream'));
 
@@ -3647,6 +3649,7 @@ ${searchRes.formattedContext}`;
       return res.json({ 
         success: true,
         text,
+        reply: text,
         requestId,
         providerUsed: telemetry.providerUsed,
         modelUsed: telemetry.modelUsed,
@@ -5143,7 +5146,7 @@ app.post('/api/ai/orion-assist', async (req, res) => {
     return res.status(401).json({ success: false, error: 'A valid school sign-in session is required.' });
   }
   const actorResult = await resolveVerifiedOrionActor(req, getSupabaseServerConfig());
-  if (!actorResult.ok) {
+  if ('error' in actorResult) {
     return res.status(actorResult.status).json({ success: false, error: actorResult.error });
   }
   const verifiedUser = { id: actorResult.actor.userId, email: actorResult.actor.email, role: actorResult.actor.role };

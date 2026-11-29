@@ -65,6 +65,7 @@ import { getSupabaseMaterials } from '../lib/supabaseResources';
 import { saveSupabaseHomework } from '../lib/supabaseHomework';
 import { savePersonalTask } from '../lib/supabaseTasks';
 import { supabase } from '../lib/supabase';
+import { getClientAuthHeaders } from '../lib/authSession';
 import { computeAttendanceSummary, calculateAttendanceProjection } from '../lib/attendanceCalculator';
 import {
   buildByteReminders,
@@ -663,13 +664,12 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
     setOrionError(null);
     setOrionInlineAnswer(null);
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
+      const authHeaders = await getClientAuthHeaders();
       const resp = await fetch('/api/ai/orion-assist', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+          ...authHeaders
         },
         body: JSON.stringify({
           userId,
