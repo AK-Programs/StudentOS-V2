@@ -595,12 +595,7 @@ export async function executeOrionViaServer(params: {
     // Session lookup optional for PIN/demo accounts
   }
 
-  if (params.userContext?.userId) {
-    headers['x-veylentra-uid'] = String(params.userContext.userId);
-  }
-  if (params.userContext?.userEmail) {
-    headers['x-veylentra-email'] = String(params.userContext.userEmail);
-  }
+  // Identity is established only by the Supabase Bearer token above.
 
   const resp = await fetch('/api/orion/execute', {
     method: 'POST',
