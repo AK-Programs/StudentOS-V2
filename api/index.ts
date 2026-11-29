@@ -802,6 +802,9 @@ export async function callRoutedCompletion(
 }> {
   const { provider, model: classifiedModel, tier } = classifyTaskComplexity(prompt, options);
   const hasImages = Boolean(options?.images && options.images.length > 0);
+  const modelOverride = String(options?.modelOverride || '').trim().toLowerCase();
+  const explicitProvider = Boolean(modelOverride && /(groq|llama|qwen|gpt-oss|ministral|mistral|zai|glm-4\.7)/i.test(modelOverride));
+  if (hasImages && explicitProvider && provider !== 'ministral') throw new Error('The selected provider does not support this image request. Select Ministral explicitly or remove the image.');
 
   if (hasImages) {
     return await callMinistralCompletion(prompt, systemPrompt, history, {
@@ -931,6 +934,20 @@ async function streamRoutedCompletion(
   const { provider, model: classifiedModel, tier } = classifyTaskComplexity(prompt, options);
   const requestId = options.requestId || 'req_' + Math.random().toString(36).substring(2, 10);
   const hasImages = Boolean(options.images && options.images.length > 0);
+  const explicitModel = String(options.modelOverride || '').trim().toLowerCase();
+  const explicitProvider: AIProviderName | null =
+    /(?:\bzai\b|glm-4\.7)/i.test(explicitModel) ? 'zai' :
+    /ministral|mistral/i.test(explicitModel) ? 'ministral' :
+    /groq|llama|qwen|gpt-oss/i.test(explicitModel) ? 'groq' : null;
+  if (explicitProvider && hasImages && explicitProvider !== 'ministral') {
+    return sendJson(res, 400, {
+      success: false,
+      status: 400,
+      error: `The explicitly selected ${explicitProvider} provider does not support image input in this route. Select Ministral for image requests.`,
+      providerUsed: explicitProvider,
+      requestId
+    });
+  }
 
   const targets: { provider: AIProviderName; targetUrl: string; apiKey: string; candidateModels: string[]; missingKeyError: string }[] = [];
   const groqKey = getGroqApiKey();
@@ -1023,6 +1040,13 @@ async function streamRoutedCompletion(
         candidateModels: [ZAI_MODEL_ID],
         missingKeyError: 'ZAI_API_KEY environment variable is not configured on the server.'
       });
+    }
+  }
+
+  // A user-selected provider is authoritative: remove every cross-provider fallback.
+  if (explicitProvider) {
+    for (let index = targets.length - 1; index >= 0; index--) {
+      if (targets[index].provider !== explicitProvider) targets.splice(index, 1);
     }
   }
 
@@ -2626,53 +2650,30 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
         return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'Invalid authentication session.', requestId });
       }
       const email = String(user.email || '').toLowerCase().trim();
-      let role = superAdminEmails.includes(email) ? 'super_admin' : String(user.user_metadata?.role || 'student').toLowerCase().trim();
+      let role = 'student';
+      let grade = '';
+      let section = '';
       let name = String(user.user_metadata?.name || email.split('@')[0] || 'Campus Member');
-      if (!superAdminEmails.includes(email)) {
+      if (superAdminEmails.includes(email)) {
+        role = 'super_admin';
+      } else {
         const pRes = await fetchServerlessSupabaseWithAnonRetry(
           `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,name,role,grade,section`,
           { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
         ).catch(() => null);
-        if (pRes?.ok) {
-          const rows: any = await pRes.json().catch(() => []);
-          if (Array.isArray(rows) && rows[0]?.role) {
-            role = String(rows[0].role).toLowerCase().trim();
-            if (rows[0].name) name = String(rows[0].name);
-          }
-        }
+        if (!pRes?.ok) return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Your school role could not be verified.', requestId });
+        const rows: any[] = await pRes.json().catch(() => []);
+        if (!Array.isArray(rows) || !rows[0]?.role) return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Your school role could not be verified.', requestId });
+        role = String(rows[0].role).toLowerCase().trim();
+        name = String(rows[0].name || name);
+        grade = String(rows[0].grade || '');
+        section = String(rows[0].section || '');
       }
-      actor = { userId: user.id, email, name, role, grade: String(user.user_metadata?.grade || ''), section: String(user.user_metadata?.section || ''), authenticated: true };
-      }
-    }
-    if (!tokenOk) {
-      const uidH = String(req.headers?.['x-veylentra-uid'] || '').trim();
-      const emailH = String(req.headers?.['x-veylentra-email'] || '').toLowerCase().trim();
-      const actorId = uidH || emailH;
-      if (actorId && actorId !== 'guest' && actorId !== 'anonymous' && actorId !== 'user_guest') {
-        if (superAdminEmails.includes(emailH) || superAdminEmails.includes(actorId.toLowerCase()) || actorId === 'superadmin-master-uid') {
-          actor = { userId: actorId, email: emailH, name: 'Super Administrator', role: 'super_admin', grade: '', section: '', authenticated: true };
-        } else {
-          const pRes = await fetchServerlessSupabaseWithAnonRetry(
-            `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(actorId)},uid.eq.${encodeURIComponent(actorId)},email.eq.${encodeURIComponent(emailH || actorId)})&select=id,name,role,grade,section`,
-            { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-          ).catch(() => null);
-          if (pRes?.ok) {
-            const rows: any = await pRes.json().catch(() => []);
-            if (Array.isArray(rows) && rows[0]) {
-              actor = {
-                userId: String(rows[0].id || actorId),
-                email: emailH,
-                name: String(rows[0].name || 'Campus Member'),
-                role: String(rows[0].role || 'student').toLowerCase().trim(),
-                grade: String(rows[0].grade || ''),
-                section: String(rows[0].section || ''),
-                authenticated: true
-              };
-            }
-          }
-        }
+      actor = { userId: user.id, email, name, role, grade, section, authenticated: true };
       }
     }
+    if (!tokenOk) return sendJson(res, 401, { success: false, status: 'unauthorized', error: 'A valid school sign-in session is required for Orion.', requestId });
+    if (actor.role === 'parent' || actor.role === 'guardian') return sendJson(res, 403, { success: false, status: 'forbidden', error: 'Orion is not available to Parent/Guardian accounts. Use the Parental Portal.', requestId });
 
     const cmdTrimmed = String(command || '').trim();
     if (!cmdTrimmed) {
@@ -2735,7 +2736,6 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
     const privileged = new Set(['create_broadcast', 'create_notice', 'notify_users', 'create_event', 'create_competition', 'create_meeting', 'create_homework', 'delete_item', 'mark_attendance', 'get_submissions', 'get_attendance', 'get_child_overview', 'generate_report']);
     const consequential = new Set(['create_broadcast', 'create_notice', 'notify_users', 'create_event', 'create_competition', 'create_meeting', 'create_homework', 'delete_item', 'mark_attendance']);
     const studentAllowed = new Set(['get_homework', 'get_calendar', 'get_notifications', 'web_search', 'general_chat']);
-    const parentAllowed = new Set(['get_child_overview', 'get_notifications', 'get_calendar', 'web_search', 'general_chat']);
     const staffRoles = new Set(['teacher', 'faculty', 'head_teacher', 'coordinator', 'hod', 'admin', 'super_admin']);
     const coordinatorRoles = new Set(['coordinator', 'hod', 'admin', 'super_admin']);
     const stages: any[] = [
@@ -2749,7 +2749,7 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
       }
       const r = actor.role;
       let allowed = true;
-      if (r === 'parent' || r === 'guardian') allowed = parentAllowed.has(st.action);
+      if (r === 'parent' || r === 'guardian') allowed = false;
       else if (!staffRoles.has(r)) allowed = studentAllowed.has(st.action);
       else if (st.action === 'create_broadcast' && !coordinatorRoles.has(r)) allowed = false;
       if (!allowed) {
@@ -2896,8 +2896,19 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
       if (!uRes || !uRes.ok) return sendJson(res, 401, { success: false, error: 'Invalid or expired authentication token.', requestId });
       const user: any = await uRes.json().catch(() => null);
       if (!user?.id) return sendJson(res, 401, { success: false, error: 'Invalid authentication session.', requestId });
-      resolvedRole = String(user.user_metadata?.role || 'student').toLowerCase().trim();
+      const profileRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(String(user.email || '').toLowerCase())})&select=id,uid,role,grade,section`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      if (!profileRes?.ok) return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
+      const profileRows: any[] = await profileRes.json().catch(() => []);
+      const profile = Array.isArray(profileRows) ? profileRows[0] : null;
+      if (!profile?.role) return sendJson(res, 403, { success: false, error: 'Your school role could not be verified.', requestId });
+      resolvedRole = String(profile.role).toLowerCase().trim();
+    } else {
+      return sendJson(res, 401, { success: false, error: 'A valid school sign-in session is required.', requestId });
     }
+    if (resolvedRole === 'parent' || resolvedRole === 'guardian') return sendJson(res, 403, { success: false, error: 'Orion is not available to Parent/Guardian accounts. Use the Parental Portal.', requestId });
     const facultyIntents = new Set(['draft_assignment', 'draft_lesson_plan', 'draft_quiz', 'draft_announcement', 'draft_feedback', 'summarize_class_insights', 'draft_assessment_outline', 'summarize_submission_progress', 'summarize_cohort_coordination']);
     const allowedFaculty = new Set(['teacher', 'coordinator', 'hod', 'admin', 'super_admin']);
     if (facultyIntents.has(intent) && !allowedFaculty.has(resolvedRole)) {
