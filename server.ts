@@ -4886,17 +4886,21 @@ app.post('/api/ai/orion-assist', async (req, res) => {
     contextData = ''
   } = req.body || {};
 
-  // Reject invalid Bearer JWTs immediately instead of falling back to body userRole
+  // Orion requires a real Bearer session and a database-backed school role.
   const authHeader = String(req.headers.authorization || req.headers['x-supabase-auth'] || '').trim();
-  const verifiedUser = await getVerifiedUserFromRequest(req);
-  if (authHeader && !verifiedUser) {
-    return res.status(401).json({
-      success: false,
-      error: 'Invalid or expired authentication token.'
-    });
+  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!bearerToken) {
+    return res.status(401).json({ success: false, error: 'A valid school sign-in session is required.' });
   }
-
-  const resolvedRole = (verifiedUser?.role || 'student').toLowerCase().trim();
+  const actorResult = await resolveVerifiedOrionActor(req, getSupabaseServerConfig());
+  if (!actorResult.ok) {
+    return res.status(actorResult.status).json({ success: false, error: actorResult.error });
+  }
+  const verifiedUser = { id: actorResult.actor.userId, email: actorResult.actor.email, role: actorResult.actor.role };
+  const resolvedRole = actorResult.actor.role.toLowerCase().trim();
+  if (resolvedRole === 'parent' || resolvedRole === 'guardian') {
+    return res.status(403).json({ success: false, error: 'Orion is not available to Parent/Guardian accounts. Use the Parental Portal.' });
+  }
   const facultyOnlyIntents = new Set([
     'draft_assignment',
     'draft_lesson_plan',
@@ -6195,16 +6199,31 @@ app.post('/api/parent/verify-child-link-otp', async (req, res) => {
 
 // 3. Query linked children for a parent
 app.get('/api/parent/linked-children', async (req, res) => {
-  const parentUid = String(req.query.parentUid || '').trim();
-  if (!parentUid) {
-    return res.status(400).json({ success: false, error: 'parentUid is required.' });
-  }
+  const requestedParentUid = String(req.query.parentUid || '').trim();
+  if (!requestedParentUid) return res.status(400).json({ success: false, error: 'parentUid is required.' });
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearer = authHeader.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!bearer) return res.status(401).json({ success: false, error: 'A valid parent sign-in session is required.' });
 
   try {
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseServerConfig();
-    if (!supabaseKey) {
-      return res.status(500).json({ success: false, error: 'Database service is unavailable.' });
+    if (!supabaseKey) return res.status(500).json({ success: false, error: 'Database service is unavailable.' });
+    const authRes = await fetch(`${supabaseUrl}/auth/v1/user`, { headers: { apikey: supabaseKey, Authorization: `Bearer ${bearer}` } });
+    if (!authRes.ok) return res.status(401).json({ success: false, error: 'Invalid or expired sign-in session.' });
+    const authUser: any = await authRes.json();
+    if (!authUser?.id) return res.status(401).json({ success: false, error: 'Invalid sign-in session.' });
+    const profileRes = await fetch(`${supabaseUrl}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(authUser.id)},uid.eq.${encodeURIComponent(authUser.id)},email.eq.${encodeURIComponent(String(authUser.email || '').toLowerCase())})&select=id,uid,role`, { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } });
+    if (!profileRes.ok) return res.status(403).json({ success: false, error: 'Parent profile could not be verified.' });
+    const profileRows: any[] = await profileRes.json().catch(() => []);
+    const parentProfile = Array.isArray(profileRows) ? profileRows[0] : null;
+    if (!parentProfile || !['parent', 'guardian'].includes(String(parentProfile.role || '').toLowerCase())) {
+      return res.status(403).json({ success: false, error: 'Only verified Parent/Guardian accounts can access linked-child records.' });
     }
+    const parentUid = String(parentProfile.uid || parentProfile.id || authUser.id);
+    if (requestedParentUid !== parentUid && requestedParentUid !== String(authUser.id)) {
+      return res.status(403).json({ success: false, error: 'You can only view children linked to your own parent account.' });
+    }
+
 
     let studentUids: string[] = [];
 
