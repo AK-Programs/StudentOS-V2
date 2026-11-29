@@ -254,11 +254,7 @@ export function validateOrionRolePermission(
     isAdmin;
 
   if (normRole === 'parent' || normRole === 'guardian') {
-    if (PARENT_ALLOWED.has(action)) return { allowed: true };
-    return {
-      allowed: false,
-      reason: `Authorization denied: Parent accounts cannot run "${action}". Parent accounts can inspect their verified linked ward overview, notices, calendar, and study tools.`,
-    };
+    return { allowed: false, reason: 'Authorization denied: Orion is not available to Parent/Guardian accounts. Use the Parental Portal for linked-student information.' };
   }
 
   if (!isStaff) {
@@ -316,22 +312,23 @@ export async function resolveVerifiedOrionActor(
       if (email && WHITELISTED_SUPER_ADMIN_EMAILS.includes(email)) {
         role = 'super_admin';
       } else {
-        try {
-          const profRes = await fetch(
-            `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,name,role,grade,section,school_id`,
-            { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-          );
-          if (profRes.ok) {
-            const rows: any = await profRes.json();
-            if (Array.isArray(rows) && rows[0]) {
-              if (rows[0].role) role = String(rows[0].role).toLowerCase().trim();
-              if (rows[0].name) name = String(rows[0].name);
-              if (rows[0].grade) grade = String(rows[0].grade);
-              if (rows[0].section) section = String(rows[0].section);
-              if (rows[0].school_id) schoolId = String(rows[0].school_id);
-            }
-          }
-        } catch (_) {}
+        const profRes = await fetch(
+          `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(user.id)},uid.eq.${encodeURIComponent(user.id)},email.eq.${encodeURIComponent(email)})&select=id,name,role,grade,section,school_id`,
+          { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+        ).catch(() => null);
+        if (!profRes?.ok) {
+          return { ok: false, status: 503, error: 'Unable to verify your school role from the user profile service.' };
+        }
+        const rows: any = await profRes.json().catch(() => []);
+        const profile = Array.isArray(rows) ? rows[0] : null;
+        if (!profile?.role) {
+          return { ok: false, status: 403, error: 'A verified school role profile is required for Orion.' };
+        }
+        role = String(profile.role).toLowerCase().trim();
+        name = String(profile.name || name);
+        grade = String(profile.grade || grade);
+        section = String(profile.section || section);
+        schoolId = String(profile.school_id || schoolId);
       }
 
       return {
@@ -352,65 +349,8 @@ export async function resolveVerifiedOrionActor(
     }
   }
 
-  // Fallback ONLY for DB-verified PIN/demo identities via user_profiles (never trusting role headers)
-  const uidHeader = String(req.headers['x-veylentra-uid'] || '').trim();
-  const emailHeader = String(req.headers['x-veylentra-email'] || '').toLowerCase().trim();
-  const actorId = uidHeader || emailHeader;
-
-  if (actorId && actorId !== 'guest' && actorId !== 'anonymous' && actorId !== 'user_guest') {
-    if (
-      WHITELISTED_SUPER_ADMIN_EMAILS.includes(emailHeader) ||
-      WHITELISTED_SUPER_ADMIN_EMAILS.includes(actorId.toLowerCase()) ||
-      actorId === 'superadmin-master-uid'
-    ) {
-      return {
-        ok: true,
-        actor: {
-          userId: actorId,
-          email: emailHeader || undefined,
-          name: 'Super Administrator',
-          role: 'super_admin',
-          authenticated: true,
-        },
-      };
-    }
-
-    try {
-      const profRes = await fetch(
-        `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(actorId)},uid.eq.${encodeURIComponent(actorId)},email.eq.${encodeURIComponent(emailHeader || actorId)})&select=id,name,role,grade,section,school_id`,
-        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
-      );
-      if (profRes.ok) {
-        const rows: any = await profRes.json();
-        if (Array.isArray(rows) && rows[0]) {
-          return {
-            ok: true,
-            actor: {
-              userId: String(rows[0].id || actorId),
-              email: emailHeader || undefined,
-              name: String(rows[0].name || 'Campus Member'),
-              role: String(rows[0].role || 'student').toLowerCase().trim(),
-              grade: rows[0].grade ? String(rows[0].grade) : undefined,
-              section: rows[0].section ? String(rows[0].section) : undefined,
-              schoolId: rows[0].school_id ? String(rows[0].school_id) : undefined,
-              authenticated: true,
-            },
-          };
-        }
-      }
-    } catch (_) {}
-  }
-
-  return {
-    ok: true,
-    actor: {
-      userId: actorId || 'guest',
-      email: emailHeader || undefined,
-      name: 'Guest User',
-      role: 'student',
-      authenticated: false,
-    },
-  };
+  // Orion execution requires a real Supabase access token; identity headers are not authentication.
+  return { ok: false, status: 401, error: 'A valid school sign-in session is required for Orion.' };
 }
 
 export function normalizeMappedAction(rawAction: string, commandLower: string): OrionServerActionType {
