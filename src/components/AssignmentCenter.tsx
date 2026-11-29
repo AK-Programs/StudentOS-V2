@@ -6,10 +6,15 @@ import { FileCheck, HelpCircle, Loader2, Upload, BookOpen, Calendar, FileText, I
 import { soundService } from '../lib/soundService';
 import { VeylentraIcon } from './ui/VeylentraIcon';
 import { AssignmentUpgradesPanel } from './assignments/AssignmentUpgradesPanel';
+import { UserProfile } from '../types';
 
-export const AssignmentCenter: React.FC = () => {
+type AssignmentCenterProps = { currentUser?: UserProfile | any; effectiveRole?: string; showNotification?: (message: string) => void };
+
+export const AssignmentCenter: React.FC<AssignmentCenterProps> = ({ currentUser, effectiveRole, showNotification }) => {
+  const role = String(effectiveRole || currentUser?.role || 'student').toLowerCase();
+  const isStaff = ['teacher', 'coordinator', 'hod', 'admin', 'super_admin'].includes(role);
   const [activeUploadType, setActiveUploadType] = useState<ResourceCategory>('assignment');
-  const [activeTab, setActiveTab] = useState<'upload' | 'qgen' | 'checker' | 'upgrades'>('upload');
+  const [activeTab, setActiveTab] = useState<'upload' | 'qgen' | 'checker' | 'upgrades'>(isStaff ? 'upload' : 'upgrades');
 
   // AI Question Generator State
   const [qSubject, setQSubject] = useState('Physics');
@@ -25,6 +30,7 @@ export const AssignmentCenter: React.FC = () => {
   const [hwLoading, setHwLoading] = useState(false);
 
   const handleGenerateQuestions = async () => {
+    if (!isStaff) return;
     soundService.playButtonClick();
     setQLoading(true);
     setQResult('');
@@ -50,7 +56,7 @@ export const AssignmentCenter: React.FC = () => {
   };
 
   const handleCheckHomework = async () => {
-    if (!hwSubmission.trim()) return;
+    if (!isStaff || !hwSubmission.trim()) return;
     soundService.playButtonClick();
     setHwLoading(true);
     setHwResult('');
@@ -81,12 +87,13 @@ export const AssignmentCenter: React.FC = () => {
     { id: 'gallery', label: 'Photo Gallery', icon: <ImageIcon className="w-4 h-4" />, desc: 'Campus events & classroom highlights' }
   ];
 
-  const tabsConfig: Array<{ id: 'upload' | 'qgen' | 'checker' | 'upgrades'; label: string; icon: React.ReactNode }> = [
+  const allTabsConfig: Array<{ id: 'upload' | 'qgen' | 'checker' | 'upgrades'; label: string; icon: React.ReactNode }> = [
     { id: 'upload', label: 'Upload Center', icon: <Upload className="w-3.5 h-3.5" /> },
     { id: 'qgen', label: 'Question Generator', icon: <HelpCircle className="w-3.5 h-3.5" /> },
     { id: 'checker', label: 'Homework Checker', icon: <FileCheck className="w-3.5 h-3.5" /> },
     { id: 'upgrades', label: 'Assignment Tools', icon: <BookOpen className="w-3.5 h-3.5" /> }
   ];
+  const tabsConfig = isStaff ? allTabsConfig : allTabsConfig.filter((tab) => tab.id === 'upgrades');
 
   return (
     <motion.div
@@ -102,13 +109,13 @@ export const AssignmentCenter: React.FC = () => {
             <div className="flex items-center gap-2 text-xs text-blue-400 font-semibold">
               <span>Academic Resource Suite</span>
               <span aria-hidden="true">·</span>
-              <span className="text-slate-400">Faculty &amp; Student Tools</span>
+              <span className="text-slate-400">{isStaff ? 'Faculty & Student Tools' : 'Student Collaboration'}</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold font-display text-white tracking-tight">
-              Resource &amp; Assessment Center
+              {isStaff ? 'Resource & Assessment Center' : 'Group Project Center'}
             </h2>
             <p className="text-xs text-slate-400">
-              Publish class resources, generate structured exam papers, and evaluate submissions.
+              {isStaff ? 'Publish class resources, generate structured exam papers, and evaluate submissions.' : 'Join class projects, coordinate milestones and work with your group.'}
             </p>
           </div>
         </div>
@@ -135,7 +142,7 @@ export const AssignmentCenter: React.FC = () => {
         </div>
       </div>
 
-      {activeTab === 'upload' && (
+      {isStaff && activeTab === 'upload' && (
         <div className="space-y-5">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {uploadTypes.map(item => {
@@ -178,7 +185,7 @@ export const AssignmentCenter: React.FC = () => {
         </div>
       )}
 
-      {activeTab === 'qgen' && (
+      {isStaff && activeTab === 'qgen' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <div className="bento-card p-5 rounded-2xl space-y-4">
             <div className="flex items-center gap-2 text-blue-400 font-bold text-sm border-b border-white/10 pb-3">
@@ -265,7 +272,7 @@ export const AssignmentCenter: React.FC = () => {
         </div>
       )}
 
-      {activeTab === 'checker' && (
+      {isStaff && activeTab === 'checker' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="bento-card p-5 rounded-2xl space-y-4">
             <div className="flex items-center gap-2 text-amber-400 font-bold text-sm border-b border-white/10 pb-3">
@@ -329,7 +336,7 @@ export const AssignmentCenter: React.FC = () => {
           </div>
         </div>
       )}
-      {activeTab === 'upgrades' && <AssignmentUpgradesPanel />}
+      {activeTab === 'upgrades' && <AssignmentUpgradesPanel currentUser={currentUser} effectiveRole={role} showNotification={showNotification} />}
     </motion.div>
   );
 };
