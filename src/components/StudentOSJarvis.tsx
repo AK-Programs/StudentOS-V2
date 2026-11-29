@@ -325,12 +325,19 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   useEffect(() => {
     if (!currentUser) return;
     if ((normalizedRole === 'parent' || normalizedRole === 'guardian') && currentUser?.uid) {
-      fetch(`/api/parent/linked-children?parentUid=${encodeURIComponent(currentUser.uid)}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((payload) => {
+      void (async () => {
+        try {
+          const { data: sessionData } = await supabase.auth.getSession();
+          const token = sessionData.session?.access_token;
+          if (!token) return;
+          const response = await fetch(`/api/parent/linked-children?parentUid=${encodeURIComponent(currentUser.uid)}`, {
+            headers: { Authorization: `Bearer ${token}` }
+          });
+          if (!response.ok) return;
+          const payload = await response.json().catch(() => null);
           if (Array.isArray(payload?.children)) setLinkedChildren(payload.children);
-        })
-        .catch(() => {});
+        } catch { /* no unauthenticated/local child-data fallback */ }
+      })();
     }
 
     if (isStaffRole) {
@@ -875,6 +882,10 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   const executeVoiceCommand = async (rawInput: string) => {
     const trimmedInput = rawInput.trim();
     if (!trimmedInput) return;
+    if (['parent', 'guardian'].includes(String(effectiveRole || '').toLowerCase())) {
+      setJarvisFeedback('Orion is not available to Parent/Guardian accounts. Please use the Parental Portal.');
+      return;
+    }
 
     setIsProcessing(true);
     setLastFailedCommand(null);
