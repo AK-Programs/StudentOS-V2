@@ -346,7 +346,10 @@ export async function resolveVerifiedOrionActor(
       const schoolId = String(profile?.school_id || '');
       const resolvedEmail = String(profile?.email || email || canonicalDemo?.email || '').toLowerCase().trim();
 
-      if (resolvedEmail && WHITELISTED_SUPER_ADMIN_EMAILS.includes(resolvedEmail)) {
+      if (
+        (resolvedEmail && WHITELISTED_SUPER_ADMIN_EMAILS.includes(resolvedEmail)) ||
+        WHITELISTED_SUPER_ADMIN_EMAILS.includes(String(payload.uid || '').toLowerCase().trim())
+      ) {
         role = 'super_admin';
       } else if (!role && canonicalDemo) {
         role = canonicalDemo.role;
@@ -424,7 +427,8 @@ export async function resolveVerifiedOrionActor(
         profile = Array.isArray(rows) ? rows[0] : null;
       }
 
-      if (email && WHITELISTED_SUPER_ADMIN_EMAILS.includes(email)) {
+      const metaRole = String(user.user_metadata?.role || user.app_metadata?.role || '').toLowerCase().trim();
+      if ((email && WHITELISTED_SUPER_ADMIN_EMAILS.includes(email)) || metaRole === 'super_admin') {
         role = 'super_admin';
         if (profile) {
           name = String(profile.name || name);
@@ -438,6 +442,8 @@ export async function resolveVerifiedOrionActor(
         grade = String(profile.grade || grade);
         section = String(profile.section || section);
         schoolId = String(profile.school_id || schoolId);
+      } else if (metaRole) {
+        role = metaRole;
       } else {
         // Verified Supabase Auth account without an accessible user_profiles row yet defaults safely to least-privilege 'student'
         role = 'student';

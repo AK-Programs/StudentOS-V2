@@ -4949,20 +4949,23 @@ app.post('/api/ai/pdf-assistant', async (req, res) => {
 
 // Secure API endpoint for AI Presentation Assistant
 app.post('/api/ai/presentation', async (req, res) => {
-  const { title = 'Presentation', slideCount = 5, topic = '' } = req.body || {};
+  const { title = 'Presentation', slideCount = 5, topic = '', content = '', extractedText = '' } = req.body || {};
+  const realFileContent = String(extractedText || content || '').trim();
+  const contextBlock = realFileContent ? `\n\nSource Document Content:\n"""\n${realFileContent.slice(0, 15000)}\n"""` : '';
 
-  const systemInstruction = `You are an AI Presentation & Slide Assistant.
-For the presentation topic "${title}" (${topic}):
+  const systemInstruction = `You are an AI Study & Presentation Companion for school materials.
+Base your output strictly on the actual material content provided. If the material content cannot be read or is empty, state clearly that the file content could not be extracted rather than inventing facts.
+For the material "${title}" (${topic}):
 Generate:
-1. 🎤 **Speaker Notes** for each slide
-2. 📢 **Slide Explanations** & Visual Ideas
-3. 🧠 **3-Question Quick Quiz** for audience engagement
+1. 🎤 **Key Summary & Concepts**
+2. 📢 **Section Explanations**
+3. 🧠 **3-Question Quick Quiz** with answers
 4. 🃏 **5 Active Recall Flashcards**
-5. 📚 **One-Page Revision Summary**
+5. 📚 **High-Yield Revision Notes**
 
 Format beautifully in Markdown.`;
 
-  const userPrompt = `Generate full presentation companion materials for topic: "${title}" (${slideCount} slides).`;
+  const userPrompt = `Analyze the document content and generate complete study companion materials for: "${title}".${contextBlock}`;
 
   try {
     const text = await generateAICompletion(systemInstruction, userPrompt);

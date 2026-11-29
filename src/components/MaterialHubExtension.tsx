@@ -95,7 +95,7 @@ export default function MaterialHubExtension({ currentUser, effectiveRole, mater
   if (role === 'parent' || role === 'guardian') return null;
 
   return (
-    <div className="mt-8 rounded-3xl border border-indigo-500/20 bg-slate-950/50 p-4 sm:p-6">
+    <div className="mb-6 rounded-3xl border border-indigo-500/20 bg-slate-950/50 p-4 sm:p-5">
       <MaterialIntelligencePanel currentUser={currentUser} materials={visibleMaterials} />
     </div>
   );

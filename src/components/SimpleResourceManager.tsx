@@ -14,6 +14,8 @@ import { getSupabaseResources, saveSupabaseResource, deleteSupabaseResource } fr
 import { InAppDocumentViewer } from './InAppDocumentViewer';
 import { getFolders, Folder, createFolder, renameFolder, deleteFolder } from '../lib/supabaseFolders';
 import { SkeletonList } from './ui/Skeleton';
+import { extractStructuredDocumentPages } from '../lib/documentExtractor';
+import { runVisionOcr } from '../lib/assignmentCenterService';
 
 export default function SimpleResourceManager({ 
   type, title, emoji, currentUser, effectiveRole, showNotification, goBack 
@@ -243,14 +245,76 @@ export default function SimpleResourceManager({
 
   const handleGenerateCompanion = async (item: any) => {
     setGeneratingAiId(item.id);
-    showNotification('Generating study summary and practice questions...');
+    showNotification('Extracting and analyzing material content...');
     try {
+      const fileTarget = item.fileData || item.url || item.fileUrl || item.file_url || item.attachment_url;
+      let extractedText = '';
+      let extractionError = '';
+
+      if (fileTarget) {
+        try {
+          let fileObj: File | null = null;
+          if (fileTarget.startsWith('data:')) {
+            const res = await fetch(fileTarget);
+            const blob = await res.blob();
+            fileObj = new File([blob], item.fileName || item.title || 'document', { type: blob.type || 'application/octet-stream' });
+          } else if (fileTarget.startsWith('http://') || fileTarget.startsWith('https://') || fileTarget.startsWith('/')) {
+            const res = await fetch(fileTarget);
+            if (!res.ok) throw new Error(`Could not download file (HTTP ${res.status})`);
+            const blob = await res.blob();
+            fileObj = new File([blob], item.fileName || item.title || 'document', { type: blob.type || 'application/octet-stream' });
+          }
+
+          if (fileObj) {
+            const extracted = await extractStructuredDocumentPages(fileObj);
+            if (extracted.error) {
+              extractionError = extracted.error;
+            } else if (extracted.pages && extracted.pages.length > 0) {
+              const textParts: string[] = [];
+              for (const p of extracted.pages.slice(0, 10)) {
+                let pTxt = String(p?.text || '').trim();
+                if (pTxt.length < 25 && p?.imageDataUrl) {
+                  try {
+                    const ocrRes = await runVisionOcr({
+                      images: [{ name: `${fileObj.name} Page ${p?.pageNumber || 1}`, mimeType: 'image/jpeg', data: p.imageDataUrl }],
+                      prompt: `Transcribe handwritten notes, diagrams, and text accurately from Page ${p?.pageNumber || 1}.`,
+                    });
+                    pTxt = String(ocrRes?.text || '').trim();
+                  } catch (ocrErr) {
+                    console.warn('OCR error for material page:', ocrErr);
+                  }
+                }
+                if (pTxt) {
+                  textParts.push(`[Page ${p.pageNumber}]\n${pTxt}`);
+                }
+              }
+              extractedText = textParts.join('\n\n');
+            }
+          }
+        } catch (fetchErr: any) {
+          console.warn('Failed to read file from fileUrl:', fetchErr);
+          extractionError = `File could not be read from source (${fetchErr?.message || 'Network error'}).`;
+        }
+      }
+
+      if (!extractedText && !item.content && !item.description) {
+        const errorMsg = extractionError || `The file for "${item.title}" could not be read or has no readable text. Content cannot be analyzed.`;
+        setAiCompanionOutput({
+          title: item.title,
+          text: `⚠️ **Unable to Read File Content**\n\n${errorMsg}\n\nPlease check the uploaded file format (PDF, DOCX, image, or text) and ensure it contains readable text or scanned pages.`
+        });
+        showNotification(errorMsg);
+        return;
+      }
+
       const res = await fetch('/api/ai/presentation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: item.title,
-          topic: item.content || item.title
+          topic: item.content || item.description || item.title,
+          extractedText: extractedText || undefined,
+          content: extractedText ? undefined : (item.content || item.description)
         })
       });
       const data = await res.json();
@@ -604,6 +668,20 @@ export default function SimpleResourceManager({
 
               {/* Action Buttons */}
               <div className="flex items-center md:flex-col gap-1.5 justify-end shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-white/5">
+                <button
+                  onClick={() => handleGenerateCompanion(item)}
+                  disabled={generatingAiId === item.id}
+                  className="px-2.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 hover:text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer border border-indigo-500/30 disabled:opacity-50"
+                  title="Ask / Generate AI Study Companion"
+                >
+                  {generatingAiId === item.id ? (
+                    <Loader2 size={12} className="animate-spin text-indigo-400" />
+                  ) : (
+                    <Sparkles size={12} className="text-indigo-400" />
+                  )}
+                  <span>{generatingAiId === item.id ? 'Analyzing...' : 'Ask'}</span>
+                </button>
+
                 <button
                   onClick={() => setMoveItemModal({ itemId: item.id, currentFolderId: item.folder_id })}
                   className="px-2.5 py-1.5 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer border border-white/5"

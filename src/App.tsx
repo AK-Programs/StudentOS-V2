@@ -54,7 +54,8 @@ import {
   formatMathematicalText,
   extractTopicTeachingIntent
 } from './lib/studentosAiEngine';
-import { extractAttachmentContent } from './lib/documentExtractor';
+import { extractAttachmentContent, extractStructuredDocumentPages } from './lib/documentExtractor';
+import { runVisionOcr } from './lib/assignmentCenterService';
 import { AITopicTutorModal } from './components/syllabus/AITopicTutorModal';
 import { GamificationRewardToast, DashboardGamificationCard } from './components/StudentGamificationHub';
 import { 
@@ -5516,15 +5517,80 @@ Write your thoughts using **Markdown** formatting. Click on the reader view tab 
   };
 
   // Trigger AI analysis with raw content context
+  // Trigger AI analysis with raw content context
   const handleTriggerMaterialAi = async (mat: MaterialResource, action: string) => {
     setAiActionLoading(true);
     setAiActionType(action);
     setSelectedMaterialForAi(mat);
     setAiActionResultText('');
     
-    let contentContext = `Subject Category: ${mat.subject}. Description Detail: ${mat.description}. Type classification: ${mat.type}. Uploader role stats: ${mat.uploadedBy}. target grades: ${mat.visibleToGrades?.join('') || 'All Grades'}.`;
+    let contentContext = `Subject: ${mat.subject}. Description: ${mat.description || 'None'}. Type: ${mat.type}. Uploader: ${mat.uploadedBy}.`;
     
     incrementViewsMaterial(mat);
+
+    const fileTarget = mat.url || mat.fileUrl || mat.file_url || mat.attachment_url;
+    let extractedText = '';
+    let extractionError = '';
+
+    if (fileTarget) {
+      try {
+        let fileObj: File | null = null;
+        if (fileTarget.startsWith('data:')) {
+          const res = await fetch(fileTarget);
+          const blob = await res.blob();
+          fileObj = new File([blob], mat.fileName || mat.title || 'document', { type: blob.type || 'application/octet-stream' });
+        } else if (fileTarget.startsWith('http://') || fileTarget.startsWith('https://') || fileTarget.startsWith('/')) {
+          const res = await fetch(fileTarget);
+          if (!res.ok) throw new Error(`Could not download file (HTTP ${res.status})`);
+          const blob = await res.blob();
+          fileObj = new File([blob], mat.fileName || mat.title || 'document', { type: blob.type || 'application/octet-stream' });
+        }
+
+        if (fileObj) {
+          const extracted = await extractStructuredDocumentPages(fileObj);
+          if (extracted.error) {
+            extractionError = extracted.error;
+          } else if (extracted.pages && extracted.pages.length > 0) {
+            const textParts: string[] = [];
+            for (const p of extracted.pages.slice(0, 10)) {
+              let pTxt = String(p?.text || '').trim();
+              if (pTxt.length < 25 && p?.imageDataUrl) {
+                try {
+                  const ocrRes = await runVisionOcr({
+                    images: [{ name: `${fileObj.name} Page ${p?.pageNumber || 1}`, mimeType: 'image/jpeg', data: p.imageDataUrl }],
+                    prompt: `Transcribe handwritten notes, diagrams, and text accurately from Page ${p?.pageNumber || 1}.`,
+                  });
+                  pTxt = String(ocrRes?.text || '').trim();
+                } catch (ocrErr) {
+                  console.warn('OCR error for material page:', ocrErr);
+                }
+              }
+              if (pTxt) {
+                textParts.push(`[Page ${p.pageNumber}]\n${pTxt}`);
+              }
+            }
+            extractedText = textParts.join('\n\n');
+          }
+        }
+      } catch (fErr: any) {
+        console.warn('Could not read file from fileUrl:', fErr);
+        extractionError = `File could not be downloaded or read: ${fErr?.message || 'Network error'}.`;
+      }
+    }
+
+    if (!extractedText && !mat.description && !mat.code) {
+      const errorMsg = extractionError || `The file for "${mat.title}" could not be read or contains no readable text. Cannot analyze file without content.`;
+      setAiActionResultText(`### ⚠️ Unable to Read File Content\n\n${errorMsg}\n\nPlease verify that the file exists and is in a readable format (PDF, DOCX, image, or text).`);
+      setAiActionLoading(false);
+      showNotification(errorMsg);
+      return;
+    }
+
+    if (extractedText) {
+      contentContext += `\n\n[Extracted Document Content]:\n${extractedText.slice(0, 15000)}`;
+    } else if (mat.code) {
+      contentContext += `\n\n[Code Content]:\n${mat.code.slice(0, 5000)}`;
+    }
     
     try {
       let resultText = '';
@@ -12153,6 +12219,9 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
                     </div>
                   </div>
 
+                  {/* Materials Recommendations at top of Material Hub */}
+                  <MaterialHubExtension currentUser={currentUser} effectiveRole={effectiveRole} materials={materials} />
+
                   {/* Main Grid Content Area */}
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                     
@@ -13709,8 +13778,6 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
                       </div>
                     </>
                   )}
-
-                  <MaterialHubExtension currentUser={currentUser} effectiveRole={effectiveRole} materials={materials} />
                 </div>
               )}
 

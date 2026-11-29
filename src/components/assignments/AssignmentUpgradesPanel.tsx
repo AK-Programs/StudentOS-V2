@@ -367,18 +367,27 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
         if (extracted.error) {
           throw new Error(extracted.error);
         }
-        for (const p of extracted.pages) {
+        for (const p of extracted.pages || []) {
           pageCounter += 1;
-          let text = p.text.trim();
-          if (text.length < 25 && p.imageDataUrl) {
-            const ocrRes = await runVisionOcr({
-              images: [{ name: `${file.name} Page ${p.pageNumber}`, mimeType: 'image/jpeg', data: p.imageDataUrl }],
-              prompt: `Transcribe handwritten and printed notes, equations, and diagram labels faithfully from ${file.name} (Page ${pageCounter}).`,
-            });
-            text = ocrRes.text.trim();
-            setNbMeta({ providerUsed: ocrRes.providerUsed, modelUsed: ocrRes.modelUsed });
+          let text = String(p?.text || '').trim();
+          if (text.length < 25 && p?.imageDataUrl) {
+            try {
+              const ocrRes = await runVisionOcr({
+                images: [{ name: `${file.name} Page ${p?.pageNumber || pageCounter}`, mimeType: 'image/jpeg', data: p.imageDataUrl }],
+                prompt: `Transcribe handwritten and printed notes, equations, and diagram labels faithfully from ${file.name} (Page ${pageCounter}).`,
+              });
+              text = String(ocrRes?.text || '').trim();
+              if (ocrRes?.providerUsed) {
+                setNbMeta({ providerUsed: ocrRes.providerUsed, modelUsed: ocrRes.modelUsed });
+              }
+            } catch (ocrErr) {
+              console.warn('OCR error on notebook page:', ocrErr);
+            }
           }
-          nextPages.push({ pageNumber: pageCounter, text, imageDataUrl: p.imageDataUrl });
+          if (!text && !p?.imageDataUrl) {
+            continue;
+          }
+          nextPages.push({ pageNumber: pageCounter, text, imageDataUrl: p?.imageDataUrl });
         }
       }
       setNbPages(nextPages);
@@ -426,7 +435,7 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
     setNbSaveBusy(true);
     setError('');
     try {
-      const ocrCombined = nbPages.map((p) => `[Page ${p.pageNumber}]\n${p.text}`).join('\n\n');
+      const ocrCombined = nbPages.map((p) => `[Page ${p.pageNumber}]\n${String(p?.text || '')}`).join('\n\n');
       await saveNotebookRecord({
         studentId: isStaff ? nbStudentId : currentUid,
         studentName: isStaff ? nbStudentName || currentUser?.name || 'Student' : currentUser?.name || 'Student',
@@ -434,7 +443,7 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
         grade: nbGrade,
         section: nbSection,
         topic: nbTopic || 'Notebook Check',
-        pages: nbPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
+        pages: nbPages.map((p) => ({ pageNumber: p.pageNumber, text: String(p?.text || '') })),
         ocrText: ocrCombined,
         aiAnalysis: nbAnalysis,
         completionPct: nbCompletionPct,
@@ -462,20 +471,27 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
       for (const file of Array.from(files).slice(0, 4)) {
         const extracted = await extractStructuredDocumentPages(file);
         if (extracted.error) throw new Error(extracted.error);
-        for (const p of extracted.pages) {
-          let txt = p.text.trim();
-          if (txt.length < 25 && p.imageDataUrl) {
-            const ocr = await runVisionOcr({
-              images: [{ name: `${file.name} Page ${p.pageNumber}`, mimeType: 'image/jpeg', data: p.imageDataUrl }],
-              prompt: `Transcribe assignment questions, mark allocations, and instructions accurately from Page ${p.pageNumber}.`,
-            });
-            txt = ocr.text.trim();
+        for (const p of extracted.pages || []) {
+          let txt = String(p?.text || '').trim();
+          if (txt.length < 25 && p?.imageDataUrl) {
+            try {
+              const ocr = await runVisionOcr({
+                images: [{ name: `${file.name} Page ${p?.pageNumber || 1}`, mimeType: 'image/jpeg', data: p.imageDataUrl }],
+                prompt: `Transcribe assignment questions, mark allocations, and instructions accurately from Page ${p?.pageNumber || 1}.`,
+              });
+              txt = String(ocr?.text || '').trim();
+            } catch (ocrErr) {
+              console.warn('OCR error on quality file page:', ocrErr);
+            }
           }
-          collected.push({ pageNumber: p.pageNumber, text: txt });
+          if (!txt && !p?.imageDataUrl) {
+            continue;
+          }
+          collected.push({ pageNumber: p?.pageNumber || collected.length + 1, text: txt });
         }
       }
       setQaPages(collected);
-      setQaFreeText(collected.map((p) => `[Page ${p.pageNumber}]\n${p.text}`).join('\n\n'));
+      setQaFreeText(collected.map((p) => `[Page ${p.pageNumber}]\n${String(p?.text || '')}`).join('\n\n'));
     } catch (err: any) {
       setError(err?.message || 'Could not extract assignment file.');
     } finally {
@@ -519,20 +535,27 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
       for (const file of Array.from(files).slice(0, 4)) {
         const extracted = await extractStructuredDocumentPages(file);
         if (extracted.error) throw new Error(extracted.error);
-        for (const p of extracted.pages) {
-          let txt = p.text.trim();
-          if (txt.length < 25 && p.imageDataUrl) {
-            const ocr = await runVisionOcr({
-              images: [{ name: `${file.name} Page ${p.pageNumber}`, mimeType: 'image/jpeg', data: p.imageDataUrl }],
-            });
-            txt = ocr.text.trim();
+        for (const p of extracted.pages || []) {
+          let txt = String(p?.text || '').trim();
+          if (txt.length < 25 && p?.imageDataUrl) {
+            try {
+              const ocr = await runVisionOcr({
+                images: [{ name: `${file.name} Page ${p?.pageNumber || 1}`, mimeType: 'image/jpeg', data: p.imageDataUrl }],
+              });
+              txt = String(ocr?.text || '').trim();
+            } catch (ocrErr) {
+              console.warn('OCR error on builder file page:', ocrErr);
+            }
           }
-          pages.push({ pageNumber: p.pageNumber, text: txt });
+          if (!txt && !p?.imageDataUrl) {
+            continue;
+          }
+          pages.push({ pageNumber: p?.pageNumber || pages.length + 1, text: txt });
         }
       }
       setBSourcePages(pages);
       if (!bInstructions.trim()) {
-        setBInstructions(pages.map((p) => `[Page ${p.pageNumber}]\n${p.text}`).join('\n\n').slice(0, 4000));
+        setBInstructions(pages.map((p) => `[Page ${p.pageNumber}]\n${String(p?.text || '')}`).join('\n\n').slice(0, 4000));
       }
     } catch (err: any) {
       setError(err?.message || 'Failed extracting source document.');
@@ -552,7 +575,7 @@ export function AssignmentUpgradesPanel({ currentUser, effectiveRole, showNotifi
     try {
       const authHeaders = await getClientAuthHeaders();
       if (!authHeaders.Authorization) throw new Error('Verified school session required.');
-      const sourceContext = bSourcePages.map((p) => `[Page ${p.pageNumber}]\n${p.text}`).join('\n\n');
+      const sourceContext = bSourcePages.map((p) => `[Page ${p.pageNumber}]\n${String(p?.text || '')}`).join('\n\n');
       const res = await fetch('/api/ai/orion-assist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders },

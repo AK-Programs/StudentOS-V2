@@ -1854,7 +1854,12 @@ async function resolveServerlessSchoolActor(
       const can = SERVERLESS_CANONICAL_DEMO_MAP[payload.uid];
       const email = String(prof?.email || payload.email || can?.email || '').toLowerCase().trim();
       let role = prof?.role ? String(prof.role).toLowerCase().trim() : (can?.role || '');
-      if (email && SERVERLESS_SUPER_ADMIN_EMAILS.includes(email)) role = 'super_admin';
+      if (
+        (email && SERVERLESS_SUPER_ADMIN_EMAILS.includes(email)) ||
+        SERVERLESS_SUPER_ADMIN_EMAILS.includes(String(payload.uid || '').toLowerCase().trim())
+      ) {
+        role = 'super_admin';
+      }
       if (!role) return { ok: false, status: 403, error: 'A verified school role profile is required for Orion.' };
       return {
         ok: true,
@@ -1887,6 +1892,7 @@ async function resolveServerlessSchoolActor(
     }
 
     const email = String(user.email || '').toLowerCase().trim();
+    const metaRole = String(user.user_metadata?.role || user.app_metadata?.role || '').toLowerCase().trim();
     let role = 'student';
     let grade = String(user.user_metadata?.grade || '');
     let section = String(user.user_metadata?.section || '');
@@ -1909,7 +1915,7 @@ async function resolveServerlessSchoolActor(
     const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
     const profile = Array.isArray(rows) ? rows[0] : null;
 
-    if (email && SERVERLESS_SUPER_ADMIN_EMAILS.includes(email)) {
+    if ((email && SERVERLESS_SUPER_ADMIN_EMAILS.includes(email)) || metaRole === 'super_admin') {
       role = 'super_admin';
       if (profile) {
         name = String(profile.name || name);
@@ -1923,6 +1929,8 @@ async function resolveServerlessSchoolActor(
       grade = String(profile.grade || grade);
       section = String(profile.section || section);
       schoolId = String(profile.school_id || schoolId);
+    } else if (metaRole) {
+      role = metaRole;
     } else {
       // Verified Supabase Auth user without an accessible user_profiles row yet defaults to least-privilege 'student'
       role = 'student';
@@ -2627,6 +2635,85 @@ Return the complete note. Do not stop early. Do not summarize unless asked. Keep
         modelUsed: err?.modelUsed || ZAI_MODEL_ID,
         requestId
       });
+    }
+  }
+
+  // 4.9 AI Presentation & Material Study Companion endpoint
+  if (pathname === '/api/ai/presentation' || pathname === '/api/ai/presentation/') {
+    const body = await parseJsonBody(req);
+    const { title = 'Presentation', slideCount = 5, topic = '', content = '', extractedText = '', modelOverride } = body;
+    const realFileContent = String(extractedText || content || '').trim();
+    const contextBlock = realFileContent ? `\n\nSource Document Content:\n"""\n${realFileContent.slice(0, 15000)}\n"""` : '';
+
+    const systemInstruction = `You are an AI Study & Presentation Companion for school materials.
+Base your output strictly on the actual material content provided. If the material content cannot be read or is empty, state clearly that the file content could not be extracted rather than inventing facts.
+For the material "${title}" (${topic}):
+Generate:
+1. 🎤 **Key Summary & Concepts**
+2. 📢 **Section Explanations**
+3. 🧠 **3-Question Quick Quiz** with answers
+4. 🃏 **5 Active Recall Flashcards**
+5. 📚 **High-Yield Revision Notes**
+
+Format beautifully in Markdown.`;
+
+    const userPrompt = `Analyze the document content and generate complete study companion materials for: "${title}".${contextBlock}`;
+
+    try {
+      const result = await callRoutedCompletion(userPrompt, systemInstruction, [], {
+        taskType: 'complex',
+        modelOverride,
+        maxTokens: 8192,
+        requestId,
+        endpointName: 'Presentation'
+      });
+      return sendJson(res, 200, { success: true, text: result.text, providerUsed: result.providerUsed, modelUsed: result.modelUsed, requestId });
+    } catch (err: any) {
+      return sendJson(res, 502, { success: false, error: err?.message || 'AI is temporarily unavailable.', requestId });
+    }
+  }
+
+  // 4.9.1 AI Material Hub Action endpoint
+  if (pathname === '/api/ai/material-action' || pathname === '/api/ai/material-action/') {
+    const body = await parseJsonBody(req);
+    const { title, description, content, action, userQuestion, modelOverride } = body;
+    if (!title) {
+      return sendJson(res, 400, { error: 'Material Title is required', requestId });
+    }
+    let systemInstruction = 'You are an elite academic consultant and expert teacher.';
+    let userPrompt = `Material Title: "${title}"\nDescription: "${description || 'None'}"\nRaw Content / Context: "${content || 'None'}"\n\n`;
+
+    if (action === 'summarize') {
+      systemInstruction = 'You are a professional educational summarizer. Generate a beautiful, concise executive summary of this material. Highlight central objectives, key terms in bold, and bulleted takeaways.';
+      userPrompt += `Action: Generate an elegant study summary of this material.`;
+    } else if (action === 'quiz') {
+      systemInstruction = 'You are a test-design expert. Generate 3 high-yield Multiple Choice Questions based on this material with choices A, B, C, D and detailed answers at the end.';
+      userPrompt += `Action: Create a 3-question evaluation quiz complete with explanation scaffolds.`;
+    } else if (action === 'explain') {
+      systemInstruction = 'You are a brilliant intuitive teacher. Break down this topic to its absolute basics using intuitive analogies.';
+      userPrompt += `Action: Explain this chapter clearly and deeply with examples.`;
+    } else if (action === 'revision') {
+      systemInstruction = 'You are a study efficiency expert. Create modular, highly compact revision notes organized by key formulas, definitions, and active recall triggers.';
+      userPrompt += `Action: Build a high-yield revision sheet.`;
+    } else if (action === 'questions') {
+      systemInstruction = 'You are an examiner. Generate 3 highly important theoretical or analytical questions likely to appear in midterm/final school syllabus tests with model solutions.';
+      userPrompt += `Action: Identify critical exam questions.`;
+    } else if (action === 'ask') {
+      systemInstruction = 'You are a dedicated AI Subject Professor. Answer the student\'s specific question directly, using the provided material content as your immediate educational context. If the material does not contain the answer, say so honestly.';
+      userPrompt += `Student Question: "${userQuestion || 'Explain this material'}"`;
+    }
+
+    try {
+      const result = await callRoutedCompletion(userPrompt, systemInstruction, [], {
+        taskType: 'complex',
+        modelOverride,
+        maxTokens: 8192,
+        requestId,
+        endpointName: 'MaterialAction'
+      });
+      return sendJson(res, 200, { success: true, text: result.text, providerUsed: result.providerUsed, modelUsed: result.modelUsed, requestId });
+    } catch (apiErr: any) {
+      return sendJson(res, 502, { success: false, error: apiErr?.message || 'AI is temporarily unavailable.', requestId });
     }
   }
 
