@@ -70,6 +70,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
   showNotification
 }) => {
   const userId = currentUser?.uid || currentUser?.email || 'guest';
+  const isParentAccount = ['parent', 'guardian'].includes(String(effectiveRole || currentUser?.role || '').toLowerCase());
 
   const [mode, setMode] = useState<'select' | 'byte' | 'orion'>(initialMode);
   const [isListening, setIsListening] = useState(false);
@@ -93,7 +94,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
   const recognitionRef = useRef<any>(null);
 
   useEffect(() => {
-    setMode(initialMode);
+    setMode(isParentAccount ? 'byte' : initialMode);
     setByteQueryInput('');
     setByteLocalSummary(null);
     setOrionInput('');
@@ -101,7 +102,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
     setOrionResponse(null);
     setOrionProviderMeta(null);
     setPermissionDenied(false);
-  }, [initialMode, isOpen]);
+  }, [initialMode, isOpen, isParentAccount]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -230,6 +231,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
   };
 
   const handleSendOrionPrompt = async () => {
+    if (isParentAccount) { setOrionError('Orion is not available to Parent/Guardian accounts. Use the Parental Portal.'); return; }
     const promptToSend = orionInput.trim();
     if (!promptToSend) return;
 
@@ -422,7 +424,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
                   </div>
                 </button>
 
-                <button
+                {!isParentAccount && <button
                   type="button"
                   onClick={() => {
                     soundService.playButtonClick();
@@ -448,8 +450,9 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
                     <span>Ask Orion AI</span>
                     <ArrowRight className="w-3.5 h-3.5 ml-1" />
                   </div>
-                </button>
+                </button>}
               </div>
+              {isParentAccount && <p className="text-[11px] text-slate-400">Byte is available for reminders. Parent information remains in the Parental Portal; Orion access is disabled for this role.</p>}
 
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 Voice input is optional and starts only when you click Listen. You can edit any transcript or type directly.
