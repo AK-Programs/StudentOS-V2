@@ -198,22 +198,8 @@ export function validateActionPermission(
     isCoordinator ||
     isAdmin;
 
-  const parentAllowedActions: OrionActionType[] = [
-    'get_child_overview',
-    'show_pending_assignments',
-    'show_timetable',
-    'show_announcements',
-    'navigate_tab',
-    'general_chat',
-    'add_study_planner',
-    'create_study_plan',
-    'create_note',
-    'add_task',
-    'complete_task',
-    'delete_task',
-    'web_search',
-    'search_internet'
-  ];
+  // Parent/Guardian accounts do not have Orion access.
+  const parentAllowedActions: OrionActionType[] = [];
 
   // Student permissions whitelist (Orion staff/admin operations are restricted)
   const studentAllowedActions: OrionActionType[] = [
@@ -243,13 +229,7 @@ export function validateActionPermission(
   ];
 
   if (normRole === 'parent' || normRole === 'guardian') {
-    if (parentAllowedActions.includes(action)) {
-      return { allowed: true };
-    }
-    return {
-      allowed: false,
-      reason: `🔒 Authorization Denied: Parent accounts can inspect their verified linked child overview, timetable, and notices, or search study topics. Action "${action}" requires school Staff or Administrator credentials.`
-    };
+    return { allowed: false, reason: '🔒 Orion is unavailable to Parent/Guardian accounts. Use the Parental Portal for linked-student information.' };
   }
 
   if (!isStaff) {
