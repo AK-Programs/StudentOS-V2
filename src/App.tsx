@@ -80,6 +80,7 @@ import StudentAttendanceView from './components/StudentAttendanceView';
 import StudentAiAnalytics from './components/StudentAiAnalytics';
 import HouseChampionship from './components/HouseChampionship';
 import SimpleResourceManager from './components/SimpleResourceManager';
+import MaterialHubExtension from './components/MaterialHubExtension';
 import { BlogsPortal } from './components/BlogsPortal';
 import { APP_VERSION } from './config/version';
 import { AssignmentCenter } from './components/AssignmentCenter';
@@ -11492,9 +11493,9 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                     ))}
                   </div>
 
-                  {['teacher', 'coordinator', 'admin', 'super_admin'].includes(effectiveRole || '') && (
+                  {['student', 'teacher', 'coordinator', 'hod', 'admin', 'super_admin'].includes(String(effectiveRole || '').toLowerCase()) && (
                     <div className="pt-2">
-                      <AssignmentCenter />
+                      <AssignmentCenter currentUser={currentUser} effectiveRole={effectiveRole} showNotification={showNotification} />
                     </div>
                   )}
                 </motion.div>
@@ -13669,6 +13670,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
                     </>
                   )}
 
+                  <MaterialHubExtension currentUser={currentUser} effectiveRole={effectiveRole} materials={materials} />
                 </div>
               )}
 
@@ -14332,7 +14334,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
             )}
 
             {/* Orion (Jarvis) Drawer Overlay */}
-            {isJarvisActive && (
+            {isJarvisActive && !['parent', 'guardian'].includes(String(effectiveRole || currentUser?.role || '').toLowerCase()) && (
               <>
                 {/* Backdrop */}
                 <div 
