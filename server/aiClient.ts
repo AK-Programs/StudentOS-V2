@@ -460,6 +460,13 @@ export async function generateAICompletionWithTelemetry(
   });
 
   const hasImages = (Array.isArray(images) && images.length > 0) || /Image Data: data:image\//i.test(prompt || '');
+  const overrideText = String(modelOverride || '').trim().toLowerCase();
+  const explicitProvider = Boolean(overrideText && /(groq|llama|qwen|gpt-oss|ministral|mistral|zai|glm-4\.7)/i.test(overrideText));
+  if (hasImages && explicitProvider && routing.provider !== 'ministral') {
+    const error: any = new Error('The selected provider does not support this image request. Select Ministral explicitly or remove the image.');
+    error.status = 400; error.providerUsed = routing.provider; error.modelUsed = routing.model;
+    throw error;
+  }
   const provider: AIProviderName = hasImages ? 'ministral' : routing.provider;
   const model = provider === 'ministral' ? 'ministral-8b-2410' : routing.model;
   let retries = 0;
@@ -551,7 +558,9 @@ export async function generateAICompletionWithTelemetry(
     const candidates: Array<{ p: AIProviderName; m: string }> = [
       { p: primaryProvider, m: primaryModel }
     ];
-    if (primaryProvider === 'zai') {
+    if (explicitProvider) {
+      // A selected provider/model must never silently fall back to another provider.
+    } else if (primaryProvider === 'zai') {
       if (getMinistralApiKey()) {
         candidates.push({ p: 'ministral', m: 'ministral-8b-2410' });
       }
@@ -721,6 +730,13 @@ export async function streamAICompletion(
   });
 
   const hasImages = (Array.isArray(images) && images.length > 0) || /Image Data: data:image\//i.test(prompt || '');
+  const overrideText = String(modelOverride || '').trim().toLowerCase();
+  const explicitProvider = Boolean(overrideText && /(groq|llama|qwen|gpt-oss|ministral|mistral|zai|glm-4\.7)/i.test(overrideText));
+  if (hasImages && explicitProvider && routing.provider !== 'ministral') {
+    const error: any = new Error('The selected provider does not support this image request. Select Ministral explicitly or remove the image.');
+    error.status = 400; error.providerUsed = routing.provider; error.modelUsed = routing.model;
+    throw error;
+  }
   const activeProvider: AIProviderName = hasImages ? 'ministral' : routing.provider;
   let activeModel = activeProvider === 'ministral' ? 'ministral-8b-2410' : routing.model;
   let retries = 0;
@@ -869,7 +885,9 @@ export async function streamAICompletion(
   let finalProvider: AIProviderName = activeProvider;
 
   const streamPlan: Array<{ p: AIProviderName; m: string }> = [];
-  if (activeProvider === 'zai' && !hasImages) {
+  if (explicitProvider) {
+    streamPlan.push({ p: routing.provider, m: routing.model });
+  } else if (activeProvider === 'zai' && !hasImages) {
     streamPlan.push({ p: 'zai', m: ZAI_MODEL_ID });
     if (getMinistralApiKey()) streamPlan.push({ p: 'ministral', m: 'ministral-8b-2410' });
     if (getGroqApiKey()) {
