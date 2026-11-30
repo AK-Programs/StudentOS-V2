@@ -112,21 +112,50 @@ export function MaterialIntelligencePanel({ currentUser, materials = [] }: Props
       });
       const payload = await resp.json().catch(() => ({}));
       if (!resp.ok || !payload.success) {
-        throw new Error(payload.error || `Failed to load recommendations (${resp.status}).`);
+        throw new Error(payload.error || payload.message || `Failed to load recommendations (${resp.status}).`);
       }
-      setRecommendations(Array.isArray(payload.recommendations) ? payload.recommendations : []);
+      const serverRecs: DBRecommendation[] = Array.isArray(payload.recommendations) ? payload.recommendations : [];
+      if (serverRecs.length > 0) {
+        setRecommendations(serverRecs);
+      } else {
+        const focusLower = focusValue.toLowerCase();
+        const openableFallback: DBRecommendation[] = materials
+          .filter((m) => String(m?.type || '').toLowerCase() !== 'broadcast')
+          .filter((m) => {
+            if (!focusLower) return true;
+            const hay = `${m.title || ''} ${m.subject || ''} ${m.description || ''} ${m.category || ''}`.toLowerCase();
+            return hay.includes(focusLower);
+          })
+          .slice(0, 8)
+          .map((m, idx) => ({
+            id: String(m.id || `mat-${idx}`),
+            title: String(m.title || m.fileName || 'Curriculum Resource'),
+            subject: String(m.subject || m.category || 'General'),
+            type: String(m.type || 'document'),
+            grade: String(m.classGrade || currentUser?.grade || 'All Grades'),
+            section: String(m.classSection || currentUser?.section || 'All Sections'),
+            fileUrl: m.fileUrl,
+            verified: Boolean(m.verified),
+            reason: focusValue
+              ? `Matches your "${focusValue}" focus in Material Hub`
+              : 'Available in your authorized Material Hub library',
+            score: 50 - idx,
+          }));
+        setRecommendations(openableFallback);
+      }
       setSignals(payload.signals || null);
     } catch (err: any) {
+      setRecommendations([]);
       setRecError(err?.message || 'Unable to load material recommendations.');
     } finally {
       setLoadingRecs(false);
     }
-  }, [recFocusQuery]);
+  }, [recFocusQuery, materials, currentUser?.grade, currentUser?.section]);
 
   useEffect(() => {
     void fetchRecommendations('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [currentUser?.uid, currentUser?.email]);
 
   const openRecommendedMaterial = (rec: DBRecommendation) => {
     const matchedLocal = materials.find((m) => m.id === rec.id);
@@ -183,10 +212,10 @@ export function MaterialIntelligencePanel({ currentUser, materials = [] }: Props
         </form>
 
         {recError && (
-          <p role="alert" className="text-xs text-rose-300 flex items-center gap-1.5">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <div role="alert" className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-200 flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
             <span>{recError}</span>
-          </p>
+          </div>
         )}
 
         {loadingRecs && recommendations.length === 0 ? (
@@ -194,11 +223,11 @@ export function MaterialIntelligencePanel({ currentUser, materials = [] }: Props
             <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
             <span>Scoring curriculum materials against your homework &amp; assessments...</span>
           </div>
-        ) : recommendations.length === 0 ? (
+        ) : recommendations.length === 0 && !recError ? (
           <p className="rounded-xl border border-dashed border-white/10 p-4 text-center text-xs text-slate-400">
             No authorized curriculum materials match your cohort yet.
           </p>
-        ) : (
+        ) : recommendations.length > 0 ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {recommendations.map((rec) => (
               <article
@@ -232,7 +261,7 @@ export function MaterialIntelligencePanel({ currentUser, materials = [] }: Props
               </article>
             ))}
           </div>
-        )}
+        ) : null}
 
         {previewUrl && (
           <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">

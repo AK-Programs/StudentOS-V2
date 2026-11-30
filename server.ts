@@ -12,15 +12,13 @@ import {
   generateAICompletionWithTelemetry,
   streamAICompletion,
   classifyTaskComplexity,
+  runGlmOcrLayoutParsing,
   getGroqApiKey,
-  getMinistralApiKey,
   getZaiApiKey,
-  getGeminiApiKey,
-  getNvidiaNimApiKey,
   ZAI_MODEL_ID,
   ZAI_SECONDARY_MODEL_ID,
   ZAI_VISION_MODEL_ID,
-  MISTRAL_CURRENT_MODEL_ID,
+  ZAI_OCR_MODEL_ID,
   AI_PROVIDER_CATALOG,
 } from './server/aiClient';
 import { resolveVerifiedOrionActor, executeOrionServerRequest, CANONICAL_DEMO_ROLES } from './server/orionService';
@@ -117,6 +115,11 @@ export function getSupabaseServerConfig(): { url: string; key: string } {
     }
   }
 
+  // Always prefer the verified working anon key for the primary Veylentra Supabase project
+  if (!url || url.includes('zwpoutanhsujezglbson')) {
+    return { url, key: WORKING_ANON_KEY };
+  }
+
   const candidateAnonKeys = [
     process.env.SUPABASE_ANON_KEY,
     process.env.VITE_SUPABASE_ANON_KEY,
@@ -190,7 +193,7 @@ export async function getVerifiedUserFromRequest(req: express.Request): Promise<
     if (payload.email) filterParts.push(`email.eq.${encodeURIComponent(payload.email)}`);
     let dbProfile: any = null;
     try {
-      const profRes = await fetch(
+      const profRes = await supabaseFetchWithAnonRetry(
         `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,email,role`,
         { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
       ).catch(() => null);
@@ -2467,14 +2470,12 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     time: new Date(),
     provider: 'multi-provider',
-    ministralModel: MISTRAL_CURRENT_MODEL_ID,
     zaiModel: ZAI_MODEL_ID,
     zaiSecondaryModel: ZAI_SECONDARY_MODEL_ID,
     zaiVisionModel: ZAI_VISION_MODEL_ID,
+    zaiOcrModel: ZAI_OCR_MODEL_ID,
     zaiConfigured: Boolean(getZaiApiKey()),
     groqConfigured: Boolean(getGroqApiKey()),
-    geminiConfigured: Boolean(getGeminiApiKey()),
-    nvidiaNimConfigured: Boolean(getNvidiaNimApiKey()),
   });
 });
 
@@ -2482,9 +2483,6 @@ app.get('/api/ai/models', (_req, res) => {
   const configured = {
     zai: Boolean(getZaiApiKey()),
     groq: Boolean(getGroqApiKey()),
-    gemini: Boolean(getGeminiApiKey()),
-    nvidia: Boolean(getNvidiaNimApiKey()),
-    ministral: Boolean(getMinistralApiKey()),
   };
   return res.json({
     success: true,
@@ -2504,8 +2502,7 @@ app.get('/api/ai/models', (_req, res) => {
 let globalWss: WebSocketServer | null = null;
 
 async function checkAndPublishScheduledUpdates(): Promise<{ publishedCount: number; errors: any[] }> {
-  const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://zwpoutanhsujezglbson.supabase.co';
-  const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp3cG91dGFuaHN1amV6Z2xic29uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2OTA2MDEsImV4cCI6MjA5NzI2NjYwMX0.Y48u9duD3WohxzDD6czXevPaG1mFRFS0rdRuu4840pQ';
+  const { url: supabaseUrl, key: supabaseKey } = getSupabaseServerConfig();
 
   let publishedCount = 0;
   const errors: any[] = [];
@@ -2513,7 +2510,7 @@ async function checkAndPublishScheduledUpdates(): Promise<{ publishedCount: numb
   const nowMs = Date.now();
 
   try {
-    const res = await fetch(`${supabaseUrl}/rest/v1/system_updates?status=eq.scheduled&select=*`, {
+    const res = await supabaseFetchWithAnonRetry(`${supabaseUrl}/rest/v1/system_updates?status=eq.scheduled&select=*`, {
       headers: {
         'apikey': supabaseKey,
         'Authorization': `Bearer ${supabaseKey}`
@@ -2528,7 +2525,7 @@ async function checkAndPublishScheduledUpdates(): Promise<{ publishedCount: numb
             console.log(`[WhatsNew Engine] Time threshold reached for "${row.version} - ${row.title}". Publishing now...`);
 
             // Update to published in database
-            const updateRes = await fetch(`${supabaseUrl}/rest/v1/system_updates?id=eq.${encodeURIComponent(row.id)}`, {
+            const updateRes = await supabaseFetchWithAnonRetry(`${supabaseUrl}/rest/v1/system_updates?id=eq.${encodeURIComponent(row.id)}`, {
               method: 'PATCH',
               headers: {
                 'apikey': supabaseKey,
@@ -2575,7 +2572,7 @@ async function checkAndPublishScheduledUpdates(): Promise<{ publishedCount: numb
               } catch (_) {}
 
               // 3. Write audit log
-              await fetch(`${supabaseUrl}/rest/v1/system_update_audit_logs`, {
+              await supabaseFetchWithAnonRetry(`${supabaseUrl}/rest/v1/system_update_audit_logs`, {
                 method: 'POST',
                 headers: {
                   'apikey': supabaseKey,
@@ -2812,29 +2809,28 @@ app.post('/api/config/apk', async (req, res) => {
   });
 });
 
-// Disabled NVIDIA diagnostic route per approved AI provider lock (Ministral, Groq, Z.ai)
+// Disabled NVIDIA diagnostic route per approved AI provider lock (Groq + Z.ai)
 app.all(['/api/debug/nvidia', '/api/debug/nvidia/'], (_req, res) => {
   return res.status(410).json({
     success: false,
-    error: 'This diagnostic endpoint has been disabled. Veylentra AI routes strictly through Ministral, Groq, and Z.ai.'
+    error: 'This diagnostic endpoint has been disabled. Veylentra AI routes strictly through Groq and Z.ai.'
   });
 });
 
-// Minimal Server Diagnostic Route for AI Routing (Ministral + Groq + Z.ai)
+// Minimal Server Diagnostic Route for AI Routing (Groq + Z.ai)
 app.all('/api/ai/minimal-test', async (req, res) => {
   const groqKey = getGroqApiKey();
-  const ministralKey = getMinistralApiKey();
   const zaiKey = getZaiApiKey();
-  const keyPresent = Boolean(groqKey || ministralKey || zaiKey);
+  const keyPresent = Boolean(groqKey || zaiKey);
   const requestId = 'test_' + Math.random().toString(36).substring(2, 10);
 
-  console.log(`[AI DEBUG] Request ID: ${requestId} | Route: /api/ai/minimal-test | Providers configured: groq=${Boolean(groqKey)}, ministral=${Boolean(ministralKey)}, zai=${Boolean(zaiKey)}`);
+  console.log(`[AI DEBUG] Request ID: ${requestId} | Route: /api/ai/minimal-test | Providers configured: groq=${Boolean(groqKey)}, zai=${Boolean(zaiKey)}`);
 
   if (!keyPresent) {
     return res.status(500).json({
       success: false,
       requestId,
-      error: 'Neither GROQ_API_KEY, MINISTRAL_API_KEY, nor ZAI_API_KEY is configured on the server.',
+      error: 'Neither GROQ_API_KEY nor ZAI_API_KEY is configured on the server.',
       keyPresent: false
     });
   }
@@ -2843,8 +2839,8 @@ app.all('/api/ai/minimal-test', async (req, res) => {
     const { text, telemetry } = await generateAICompletionWithTelemetry({
       prompt: 'Reply with exactly: AI TEST OK',
       endpointName: 'MinimalAITest',
-      taskType: groqKey ? 'fast' : (ministralKey ? 'general' : undefined),
-      modelOverride: !groqKey && !ministralKey && zaiKey ? 'zai' : undefined,
+      taskType: groqKey ? 'fast' : 'general',
+      modelOverride: !groqKey && zaiKey ? 'zai/glm-4.5-flash' : undefined,
       maxTokens: 200,
       requestId
     });
@@ -2868,14 +2864,11 @@ app.all('/api/ai/minimal-test', async (req, res) => {
   }
 });
 
-// Server-side diagnostic test route for Ministral / Groq / Z.ai AI connection
+// Server-side diagnostic test route for Groq / Z.ai AI connection
 app.get('/api/ai/diagnostic', async (req, res) => {
   const groqKey = getGroqApiKey();
-  const ministralKey = getMinistralApiKey();
   const zaiKey = getZaiApiKey();
-  const geminiKey = getGeminiApiKey();
-  const nvidiaKey = getNvidiaNimApiKey();
-  const keyPresent = Boolean(groqKey || ministralKey || zaiKey || geminiKey || nvidiaKey);
+  const keyPresent = Boolean(groqKey || zaiKey);
   const requestId = 'diag_' + Math.random().toString(36).substring(2, 10);
 
   try {
@@ -2890,10 +2883,7 @@ app.get('/api/ai/diagnostic', async (req, res) => {
       requestId,
       keyPresent,
       groqConfigured: Boolean(groqKey),
-      ministralConfigured: Boolean(ministralKey),
       zaiConfigured: Boolean(zaiKey),
-      geminiConfigured: Boolean(geminiKey),
-      nvidiaNimConfigured: Boolean(nvidiaKey),
       providerUsed: telemetry.providerUsed,
       modelUsed: telemetry.modelUsed,
       fallbackTriggered: telemetry.fallbackTriggered,
@@ -2906,10 +2896,7 @@ app.get('/api/ai/diagnostic', async (req, res) => {
       requestId,
       keyPresent,
       groqConfigured: Boolean(groqKey),
-      ministralConfigured: Boolean(ministralKey),
       zaiConfigured: Boolean(zaiKey),
-      geminiConfigured: Boolean(geminiKey),
-      nvidiaNimConfigured: Boolean(nvidiaKey),
       error: err.message || 'Diagnostic request failed'
     });
   }
@@ -3258,20 +3245,20 @@ app.post(['/api/ai/chat', '/api/ai/chat/stream'], async (req, res) => {
     taskType,
     webSearchMode = 'auto',
     reasoningMode = false,
-    images
+    images,
+    attachments
   } = req.body || {};
   const prompt = String(rawPrompt ?? rawMessage ?? '').trim();
 
   const isStreamingRequest = Boolean(stream || req.path.endsWith('/stream'));
 
   const groqKeyPresent = Boolean(getGroqApiKey());
-  const ministralKeyPresent = Boolean(getMinistralApiKey());
   const zaiKeyPresent = Boolean(getZaiApiKey());
 
   console.log(`[AI DEBUG] Request ID: ${requestId} | Stream: ${isStreamingRequest}`);
   console.log(`[AI DEBUG] Route: ${req.path}`);
   console.log(`[AI DEBUG] Authenticated user: ${Boolean(userId && userId !== 'user_guest' && userId !== 'guest')}`);
-  console.log(`[AI DEBUG] Providers configured: groq=${groqKeyPresent}, ministral=${ministralKeyPresent}, zai=${zaiKeyPresent}`);
+  console.log(`[AI DEBUG] Providers configured: groq=${groqKeyPresent}, zai=${zaiKeyPresent}`);
 
   if (!prompt) {
     return res.status(400).json({ error: 'Prompt is required' });
@@ -3343,7 +3330,7 @@ app.post(['/api/ai/chat', '/api/ai/chat/stream'], async (req, res) => {
     coordinator: `USER ROLE (ACADEMIC COORDINATOR): Prioritize cross-section attendance compliance, syllabus pacing, academic circular drafting, department coordination, and actionable oversight insights.`,
     hod: `USER ROLE (HEAD OF DEPARTMENT / COORDINATOR): Prioritize department curriculum pacing, assessment calibration, teacher alignment, and section-wide attendance/submission compliance.`,
     admin: `USER ROLE (SCHOOL ADMINISTRATOR): Prioritize concise institutional operations briefings, attendance totals, scheduling alignment, official notices, and policy clarity.`,
-    super_admin: `USER ROLE (SUPER ADMINISTRATOR): Provide institutional operations oversight plus architecture, RBAC boundary, and AI routing diagnostics awareness (Ministral & Groq + Z.ai GLM-4.7 Flash providers, ephemeral Orion execution) without inventing hidden runtime logs.`,
+    super_admin: `USER ROLE (SUPER ADMINISTRATOR): Provide institutional operations oversight plus architecture, RBAC boundary, and AI routing diagnostics awareness (Groq + Z.ai GLM-4.5 Flash / GLM-4.7 Flash / GLM-OCR providers, ephemeral Orion execution) without inventing hidden runtime logs.`,
     parent: `USER ROLE (PARENT / GUARDIAN): Communicate warmly and clearly. Only discuss data belonging to OTP-linked children present in <studentos_authorized_context>. If no child is linked, clearly direct the parent to open Parental Portal to link their child via OTP email verification.`
   };
   if (persona !== 'orion') {
@@ -3402,13 +3389,82 @@ ${combinedContext}
     systemInstruction += `\n\nDATA INTEGRITY RULE: Do NOT fabricate StudentOS school records (such as fake homework deadlines, fake attendance numbers, or fake student lists). Distinguish clearly between AI-generated study content and school database records.`;
   }
 
+  // File attachment & image reading via Z.ai GLM-OCR -> glm-4.5-flash (normal) / glm-4.7-flash (detailed)
+  const rawAttachments: any[] = Array.isArray(attachments) ? attachments : [];
+  const rawImages: any[] = Array.isArray(images) ? images : [];
+  let effectivePrompt = prompt;
+  let effectiveTaskType = taskType;
+  let effectiveImages = images;
+  const overrideLower = String(modelOverride || '').toLowerCase();
+  const explicitVisionOverride =
+    overrideLower.includes('4.6v') ||
+    overrideLower.includes('qwen3.8') ||
+    overrideLower.includes('llama-4-scout') ||
+    overrideLower.includes('scout');
+
+  if ((rawAttachments.length > 0 || rawImages.length > 0) && !explicitVisionOverride) {
+    const ocrSections: string[] = [];
+    const ocrFailures: string[] = [];
+    const ocrInputs: Array<{ name: string; mimeType: string; dataUrl: string }> = [];
+
+    rawAttachments.forEach((att: any, idx: number) => {
+      const name = String(att?.name || `Attachment ${idx + 1}`);
+      const preText = String(att?.text || '').trim();
+      if (preText.length >= 25) {
+        ocrSections.push(`[File: ${name}]\n${preText.slice(0, 20000)}`);
+      }
+      const d = String(att?.dataUrl || att?.data || '').trim();
+      if (d && preText.length < 25) {
+        ocrInputs.push({ name, mimeType: String(att?.mimeType || 'application/octet-stream'), dataUrl: d });
+      }
+    });
+
+    if (ocrInputs.length === 0 && rawImages.length > 0) {
+      rawImages.forEach((img: any, idx: number) => {
+        const d = String(typeof img === 'string' ? img : (img?.data || img?.dataUrl || '')).trim();
+        if (d) {
+          ocrInputs.push({ name: String(img?.name || `Attached Image ${idx + 1}`), mimeType: String(img?.mimeType || 'image/jpeg'), dataUrl: d });
+        }
+      });
+    }
+
+    for (const item of ocrInputs.slice(0, 6)) {
+      const ocrRes = await runGlmOcrLayoutParsing(item.dataUrl, { name: item.name, mimeType: item.mimeType });
+      if (ocrRes.ok && String(ocrRes.text || '').trim()) {
+        ocrSections.push(`[File: ${item.name} — OCR via ${ocrRes.modelUsed || 'glm-ocr'}]\n${String(ocrRes.text).trim().slice(0, 20000)}`);
+      } else {
+        ocrFailures.push(`${item.name}: ${ocrRes.error || 'Could not extract readable text'}`);
+      }
+    }
+
+    if (ocrSections.length > 0) {
+      const wantsDetailedFileExplanation =
+        /\b(detail|detailed|in[\s-]*depth|deep\s*dive|comprehensive|thorough|elaborate|explain\s+everything|step[\s-]*by[\s-]*step|full\s+explanation|breakdown)\b/i.test(prompt);
+      if (!modelOverride || String(modelOverride).toLowerCase() === 'auto') {
+        effectiveTaskType = wantsDetailedFileExplanation ? 'complex' : 'general';
+      }
+      effectiveImages = undefined; // Text extracted by GLM-OCR; let glm-4.5-flash / glm-4.7-flash (or explicit Super Admin model) write the answer
+      systemInstruction += `\n\nATTACHED FILE OCR CONTENT RULE:
+The text below was extracted directly from the user's attached file(s) using GLM-OCR.
+Answer strictly from these extracted contents. Never invent or guess unextracted text or missing pages.
+<attached_file_ocr>
+${ocrSections.join('\n\n---\n\n')}
+</attached_file_ocr>`;
+    } else if (ocrFailures.length > 0) {
+      effectiveImages = undefined;
+      systemInstruction += `\n\nUNREADABLE ATTACHMENT NOTICE:
+The attached file(s) could not be read (${ocrFailures.join('; ')}).
+Tell the user honestly that the attached file could not be read and ask them to upload a clearer image or readable PDF. Do NOT invent file contents.`;
+    }
+  }
+
   const sanitizedHist = sanitizeHistory(history || []);
   const isJsonRequested =
-    prompt.includes('raw JSON format') ||
-    prompt.includes('MUST be raw JSON format') ||
-    prompt.includes('operational actions');
+    effectivePrompt.includes('raw JSON format') ||
+    effectivePrompt.includes('MUST be raw JSON format') ||
+    effectivePrompt.includes('operational actions');
 
-  const searchIntent = detectWebSearchIntent(prompt, persona, webSearchMode);
+  const searchIntent = detectWebSearchIntent(effectivePrompt, persona, webSearchMode);
   let webSearchUsed = false;
   let webSources: WebSearchSource[] = [];
   let webVideos: any[] = [];
@@ -3487,19 +3543,19 @@ Do NOT fabricate current news, circulars, or live statistics. After stating that
       await streamAICompletion(
         {
           systemInstruction,
-          prompt,
+          prompt: effectivePrompt,
           history: sanitizedHist,
           temperature: 0.65,
           modelOverride,
           endpointName: persona === 'orion' ? 'OrionStream' : 'AIBuddyStream',
-          taskType,
+          taskType: effectiveTaskType,
           requestId,
           userRole: activeRole,
           mode,
           persona,
           contextLength: combinedContext.length,
           reasoningMode: Boolean(reasoningMode),
-          images
+          images: effectiveImages
         },
         {
           onMeta: (meta) => {
@@ -3614,20 +3670,20 @@ ${searchRes.formattedContext}`;
 
       const { text, telemetry } = await generateAICompletionWithTelemetry({
         systemInstruction,
-        prompt,
+        prompt: effectivePrompt,
         history: sanitizedHist,
         temperature: 0.65,
         jsonMode: isJsonRequested,
         modelOverride,
         endpointName: persona === 'orion' ? 'OrionChat' : 'AIChat',
-        taskType,
+        taskType: effectiveTaskType,
         requestId,
         userRole: activeRole,
         mode,
         persona,
         contextLength: combinedContext.length,
         reasoningMode: Boolean(reasoningMode),
-        images
+        images: effectiveImages
       });
       
       // Record rolling 24h usage log persistently
@@ -4098,7 +4154,7 @@ Schema:
         });
         rawText = aiResponse;
     } catch (err) {
-        console.error('[Magic Draw AI] Initial attempt failed, retrying with Ministral tool model:', err);
+        console.error('[Magic Draw AI] Initial attempt failed, retrying with Z.ai tool model:', err);
         try {
             const retryResponse = await generateAICompletion({
                 systemInstruction: systemInstruction,
@@ -4107,7 +4163,7 @@ Schema:
                 temperature: 0.2,
                 maxTokens: 12000,
                 taskType: 'tool',
-                modelOverride: 'ministral'
+                modelOverride: 'zai/glm-4.5-flash'
         });
             rawText = retryResponse;
         } catch (retryErr) {
@@ -4193,7 +4249,7 @@ app.post('/api/ai/handwriting-formula', async (req, res) => {
     if (!recognizedText) {
       return res.status(422).json({
         success: false,
-        error: 'Unable to transcribe the handwritten formula. Ensure a vision model (Gemini 2.5 Flash, Z.ai GLM-4.6V Flash, or Groq Vision) is configured and retry.'
+        error: 'Unable to transcribe the handwritten formula. Ensure Z.ai GLM-4.6V Flash or Groq Vision is configured and retry.'
       });
     }
 
@@ -4216,27 +4272,29 @@ app.post('/api/ai/handwriting-formula', async (req, res) => {
   }
 });
 
-// Multi-Page Vision OCR Endpoint (Notebooks, Question Papers, Scanned PDFs & Diagrams)
+// Multi-Page Vision OCR Endpoint (Uses GLM-OCR layout parsing first, then allowed vision models)
 app.post('/api/ai/vision-ocr', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
-    const { pages = [], images = [], subject = 'Academic', instructions = '', modelOverride } = req.body || {};
+    const { pages = [], images = [], fileUrl = '', subject = 'Academic', modelOverride } = req.body || {};
     const pageInputs: Array<{ pageNumber: number; dataUrl: string; mimeType?: string; name?: string }> = [];
 
     if (Array.isArray(pages) && pages.length > 0) {
       pages.forEach((p: any, idx: number) => {
-        const d = p?.dataUrl || p?.image || p?.data || '';
+        const d = p?.imageDataUrl || p?.dataUrl || p?.image || p?.data || '';
         if (d) pageInputs.push({ pageNumber: Number(p?.pageNumber || idx + 1), dataUrl: String(d), mimeType: p?.mimeType, name: p?.name });
       });
     } else if (Array.isArray(images) && images.length > 0) {
       images.forEach((img: any, idx: number) => {
-        const d = typeof img === 'string' ? img : img?.dataUrl || img?.data || '';
+        const d = typeof img === 'string' ? img : img?.imageDataUrl || img?.dataUrl || img?.data || '';
         if (d) pageInputs.push({ pageNumber: idx + 1, dataUrl: String(d), mimeType: img?.mimeType, name: img?.name });
       });
+    } else if (typeof fileUrl === 'string' && fileUrl.trim()) {
+      pageInputs.push({ pageNumber: 1, dataUrl: fileUrl.trim(), name: `${subject} Document` });
     }
 
     if (pageInputs.length === 0) {
-      return res.status(400).json({ success: false, error: 'At least one page image is required for Vision OCR.' });
+      return res.status(400).json({ success: false, error: 'At least one page image or fileUrl is required for OCR.' });
     }
 
     const extractedPages: Array<{ pageNumber: number; text: string; unreadable?: boolean; warning?: string }> = [];
@@ -4245,28 +4303,26 @@ app.post('/api/ai/vision-ocr', async (req, res) => {
 
     for (const page of pageInputs.slice(0, 12)) {
       try {
-        const dataUrl = page.dataUrl.startsWith('data:') ? page.dataUrl : `data:${page.mimeType || 'image/jpeg'};base64,${page.dataUrl}`;
-        const mimeMatch = dataUrl.match(/^data:([^;]+);base64,/);
-        const ocrOut = await generateAICompletionWithTelemetry({
-          systemInstruction: `You are a precision academic OCR and diagram transcription engine for ${subject}.
-Transcribe all printed and handwritten text, headings, numbered questions, tables (Markdown), and formulas (LaTeX $...$ / $$...$$).
-Mark genuinely illegible words as [Uncertain: ...?]. If the image is blank, unreadable, or corrupted, reply starting strictly with [UNREADABLE_PAGE] followed by the reason.`,
-          prompt: `Transcribe page ${page.pageNumber} accurately. ${instructions ? `Focus: ${instructions}` : ''}`,
-          images: [{ name: page.name || `Page ${page.pageNumber}`, mimeType: mimeMatch?.[1] || page.mimeType || 'image/jpeg', data: dataUrl }],
+        const ocrOut = await runGlmOcrLayoutParsing(page.dataUrl, {
+          name: page.name || `Page ${page.pageNumber}`,
+          mimeType: page.mimeType || 'image/jpeg',
           modelOverride: typeof modelOverride === 'string' && modelOverride ? modelOverride : undefined,
-          maxTokens: 8192,
-          temperature: 0.2,
-          endpointName: 'VisionPageOCR',
         });
-        lastProvider = ocrOut.telemetry.providerUsed;
-        lastModel = ocrOut.telemetry.modelUsed;
-        const cleanText = String(ocrOut.text || '').trim();
-        const isUnreadable = cleanText.startsWith('[UNREADABLE_PAGE]') || cleanText.length < 3;
-        extractedPages.push({
-          pageNumber: page.pageNumber,
-          text: isUnreadable ? '' : cleanText,
-          ...(isUnreadable ? { unreadable: true, warning: cleanText.replace('[UNREADABLE_PAGE]', '').trim() || 'Page content could not be read reliably.' } : {}),
-        });
+        if (ocrOut.ok && String(ocrOut.text || '').trim()) {
+          lastProvider = ocrOut.providerUsed || 'zai';
+          lastModel = ocrOut.modelUsed || ZAI_OCR_MODEL_ID;
+          extractedPages.push({
+            pageNumber: page.pageNumber,
+            text: String(ocrOut.text).trim(),
+          });
+        } else {
+          extractedPages.push({
+            pageNumber: page.pageNumber,
+            text: '',
+            unreadable: true,
+            warning: ocrOut.error || 'Page content could not be read reliably.',
+          });
+        }
       } catch (pageErr: any) {
         if (pageErr?.status === 400) {
           return res.status(400).json({ success: false, error: pageErr.message });
@@ -4280,7 +4336,7 @@ Mark genuinely illegible words as [Uncertain: ...?]. If the image is blank, unre
       }
     }
 
-    const readableCount = extractedPages.filter((p) => p.text.trim().length > 0).length;
+    const readableCount = extractedPages.filter((p) => String(p.text || '').trim().length > 0).length;
     if (readableCount === 0) {
       return res.status(422).json({
         success: false,
@@ -4289,13 +4345,16 @@ Mark genuinely illegible words as [Uncertain: ...?]. If the image is blank, unre
       });
     }
 
+    const combinedText = extractedPages
+      .filter((p) => String(p.text || '').trim())
+      .map((p) => (extractedPages.length > 1 ? `[Page ${p.pageNumber}]\n${p.text}` : p.text))
+      .join('\n\n');
+
     return res.json({
       success: true,
+      text: combinedText,
+      combinedText,
       pages: extractedPages,
-      combinedText: extractedPages
-        .filter((p) => p.text.trim())
-        .map((p) => `[Page ${p.pageNumber}]\n${p.text}`)
-        .join('\n\n'),
       readableCount,
       totalPages: extractedPages.length,
       providerUsed: lastProvider,
@@ -4997,9 +5056,14 @@ app.post('/api/auth/session-token', async (req, res) => {
 
   try {
     if (mode === 'supabase_jwt' && authHeader) {
-      const uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+      let uRes = await fetch(`${cfg.url}/auth/v1/user`, {
         headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` },
       }).catch(() => null);
+      if (uRes?.status === 401 && cfg.key !== WORKING_ANON_KEY) {
+        uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+          headers: { apikey: WORKING_ANON_KEY, Authorization: `Bearer ${authHeader}` },
+        }).catch(() => null);
+      }
       if (!uRes?.ok) return res.status(401).json({ success: false, error: 'Invalid Supabase JWT.' });
       const user: any = await uRes.json().catch(() => null);
       if (!user?.id) return res.status(401).json({ success: false, error: 'Invalid Supabase user.' });
@@ -5009,7 +5073,7 @@ app.post('/api/auth/session-token', async (req, res) => {
 
     if (mode === 'password') {
       if (!cleanEmail) return res.status(400).json({ success: false, error: 'Email is required.' });
-      const pRes = await fetch(
+      const pRes = await supabaseFetchWithAnonRetry(
         `${cfg.url}/rest/v1/user_profiles?email=eq.${encodeURIComponent(cleanEmail)}&select=id,uid,name,email,role,raw_data&limit=1`,
         { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
       ).catch(() => null);
@@ -5034,7 +5098,7 @@ app.post('/api/auth/session-token', async (req, res) => {
 
     if (mode === 'pin') {
       if (!cleanUid || !pin) return res.status(400).json({ success: false, error: 'UID and PIN are required.' });
-      const pRes = await fetch(
+      const pRes = await supabaseFetchWithAnonRetry(
         `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(cleanUid)},uid.eq.${encodeURIComponent(cleanUid)})&select=id,uid,email,role,pin&limit=1`,
         { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
       ).catch(() => null);
@@ -5059,9 +5123,14 @@ app.post('/api/auth/session-token', async (req, res) => {
         if (authHeader.startsWith(VEYLENTRA_SESSION_PREFIX)) {
           callerAuthenticated = Boolean(verifyServerSessionToken(authHeader));
         } else {
-          const uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+          let uRes = await fetch(`${cfg.url}/auth/v1/user`, {
             headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` },
           }).catch(() => null);
+          if (uRes?.status === 401 && cfg.key !== WORKING_ANON_KEY) {
+            uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+              headers: { apikey: WORKING_ANON_KEY, Authorization: `Bearer ${authHeader}` },
+            }).catch(() => null);
+          }
           callerAuthenticated = Boolean(uRes?.ok);
         }
       }

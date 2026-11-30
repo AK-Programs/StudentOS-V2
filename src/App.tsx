@@ -6343,6 +6343,11 @@ Date: ${new Date().toLocaleDateString()}
             showNotification(`✓ File linked perfectly: "${file.name}"`);
           }
 
+          const shouldReadRawDataUrl =
+            file.size <= 12 * 1024 * 1024 &&
+            (file.type === 'application/pdf' || file.type.startsWith('image/') || /\.(pdf|png|jpe?g|webp|gif|bmp)$/i.test(file.name));
+          const rawFileDataUrl = shouldReadRawDataUrl ? await readFileAsDataURL(file).catch(() => '') : '';
+
           const itemsToAttach = (extracted.imageChunks && extracted.imageChunks.length > 0)
             ? extracted.imageChunks.map(chk => ({
                 name: chk.name,
@@ -6350,6 +6355,7 @@ Date: ${new Date().toLocaleDateString()}
                 type: 'image/png',
                 content: chk.dataUrl,
                 base64Data: chk.cleanBase64,
+                rawFileDataUrl: rawFileDataUrl || chk.dataUrl,
                 mimeType: 'image/png',
                 isImage: true,
                 wasRenderedFromScannedPdf: true
@@ -6360,6 +6366,7 @@ Date: ${new Date().toLocaleDateString()}
                 type: extracted.type,
                 content: extracted.content,
                 base64Data: extracted.base64Data,
+                rawFileDataUrl: rawFileDataUrl || (extracted.isImage && typeof extracted.content === 'string' && extracted.content.startsWith('data:') ? extracted.content : ''),
                 mimeType: extracted.mimeType,
                 isImage: extracted.isImage,
                 wasRenderedFromScannedPdf: extracted.wasRenderedFromScannedPdf
@@ -6802,6 +6809,25 @@ CRITICAL WEB GROUNDING DIRECTIVE:
         }
       }
 
+      const attachmentPayload = currentAttachedFiles.map((file: any) => {
+        const isImg = Boolean(file.isImage || (file.type && file.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name || ''));
+        const mimeType = String(file.mimeType || file.type || (isImg ? 'image/jpeg' : 'application/octet-stream'));
+        const dataUrl = String(
+          file.rawFileDataUrl ||
+          (isImg && typeof file.content === 'string' && file.content.startsWith('data:') ? file.content : '') ||
+          (file.base64Data ? `data:${mimeType};base64,${file.base64Data}` : '')
+        ).trim();
+        const text = !isImg && typeof file.content === 'string' && !file.content.startsWith('data:')
+          ? String(file.content).trim()
+          : '';
+        return {
+          name: String(file.name || 'Attachment'),
+          mimeType,
+          ...(dataUrl ? { dataUrl } : {}),
+          ...(text ? { text } : {})
+        };
+      }).filter((att) => Boolean(att.dataUrl || att.text));
+
       const streamResult = await streamAIChatClient(
         {
           prompt: promptWithContext + webSearchContext,
@@ -6817,7 +6843,8 @@ CRITICAL WEB GROUNDING DIRECTIVE:
           intentType: intentCategory,
           modelOverride: aiModelOverride || undefined,
           webSearchMode: isWebSearchRequested ? aiWebSearchMode : 'off',
-          images: imagePayload.length > 0 ? imagePayload : undefined
+          images: imagePayload.length > 0 ? imagePayload : undefined,
+          attachments: attachmentPayload.length > 0 ? attachmentPayload : undefined
         },
         {
           signal: abortCtrl.signal,
@@ -7593,7 +7620,7 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                   idx: 1,
                   title: 'Orion AI Core',
                   sub: 'Neural Tutor Engine',
-                  metric: 'NVIDIA NIM',
+                  metric: 'GROQ + Z.AI',
                   threshold: 45,
                   icon: '🧠'
                 },

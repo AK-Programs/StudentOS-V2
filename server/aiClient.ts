@@ -2,48 +2,39 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Veylentra Multi-Provider AI Routing Engine
- * - Z.ai (https://api.z.ai/api/paas/v4/chat/completions with ZAI_API_KEY):
- *   -> Primary: glm-4.7-flash | Secondary (Z.ai-internal only): glm-4.5-flash | Vision: glm-4.6v-flash
- *   -> Bounded exponential-backoff retries; NEVER cross-falls back to Groq or Mistral.
- * - Groq (https://api.groq.com/openai/v1/chat/completions with GROQ_API_KEY):
- *   -> Active models: llama-3.1-8b-instant, llama-3.3-70b-versatile, openai/gpt-oss-120b, qwen/qwen3.8-27b
+ * Veylentra AI Routing Engine (Groq + Z.ai Only)
+ * - Z.ai (https://api.z.ai/api/paas/v4):
+ *   -> Normal / Fast / Tool / Orion: glm-4.5-flash (max_tokens: 8192, cap: 98304)
+ *   -> Detailed / Long / Complex: glm-4.7-flash (max_tokens: 16384, cap: 131072)
+ *   -> File / PDF / Image Layout OCR: glm-ocr via /api/paas/v4/layout_parsing
+ *   -> Multimodal Vision fallback: glm-4.6v-flash
+ * - Groq (https://api.groq.com/openai/v1/chat/completions):
+ *   -> Short / Instant chat: llama-3.1-8b-instant, llama-3.3-70b-versatile, openai/gpt-oss-120b, qwen/qwen3.8-27b
  *   -> Vision models: qwen/qwen3.8-27b, meta-llama/llama-4-scout-17b-16e-instruct
- *   -> Always sends max_completion_tokens (never deprecated max_tokens).
- * - Google Gemini Developer API (@google/genai with GEMINI_API_KEY):
- *   -> Models: gemini-2.5-flash, gemini-2.5-flash-lite (65,536 max output + native PDF/image vision)
- * - NVIDIA NIM (https://integrate.api.nvidia.com/v1/chat/completions with NVIDIA_NIM_API_KEY):
- *   -> Free non-commercial prototyping for mistralai/mistral-7b-instruct-v0.3
- * - Official Mistral API (https://api.mistral.ai/v1/chat/completions with MINISTRAL_API_KEY):
- *   -> Replacement ID: ministral-8b-2512 (paid billing required; never misrepresented as free)
- * - NO OpenRouter anywhere. API keys strictly server-side.
+ * - Explicit Super Admin model overrides execute strictly on the exact chosen provider & model.
  */
 
 import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
 
 dotenv.config();
 
-export type AIProviderName = 'groq' | 'ministral' | 'zai' | 'gemini' | 'nvidia';
+export type AIProviderName = 'groq' | 'zai';
 export type TaskComplexityTier = 'short' | 'fast' | 'general' | 'complex' | 'tool';
 
 export const ZAI_API_BASE_URL = 'https://api.z.ai/api/paas/v4';
 export const ZAI_CHAT_COMPLETIONS_URL = 'https://api.z.ai/api/paas/v4/chat/completions';
+export const ZAI_LAYOUT_PARSING_URL = 'https://api.z.ai/api/paas/v4/layout_parsing';
 export const ZAI_MODEL_ID = 'glm-4.7-flash';
 export const ZAI_SECONDARY_MODEL_ID = 'glm-4.5-flash';
 export const ZAI_VISION_MODEL_ID = 'glm-4.6v-flash';
-
-export const MISTRAL_CURRENT_MODEL_ID = 'ministral-8b-2512';
-export const NVIDIA_MISTRAL_MODEL_ID = 'mistralai/mistral-7b-instruct-v0.3';
-export const GEMINI_PRIMARY_MODEL_ID = 'gemini-2.5-flash';
-export const GEMINI_LITE_MODEL_ID = 'gemini-2.5-flash-lite';
+export const ZAI_OCR_MODEL_ID = 'glm-ocr';
 
 export interface ProviderModelMetadata {
   id: string;
   provider: AIProviderName;
   modelId: string;
   label: string;
-  freeTierStatus: 'verified_free' | 'free_prototyping' | 'paid_api';
+  freeTierStatus: 'verified_free';
   supportsVision: boolean;
   supportsStreaming: boolean;
   contextWindow: number;
@@ -53,70 +44,58 @@ export interface ProviderModelMetadata {
 
 export const AI_PROVIDER_CATALOG: ProviderModelMetadata[] = [
   {
-    id: 'zai/glm-4.7-flash',
-    provider: 'zai',
-    modelId: ZAI_MODEL_ID,
-    label: 'Z.ai GLM-4.7 Flash (Free, 131K output)',
-    freeTierStatus: 'verified_free',
-    supportsVision: false,
-    supportsStreaming: true,
-    contextWindow: 200000,
-    maxOutputTokens: 131072,
-    notes: 'Primary Z.ai text/reasoning model; falls back strictly within Z.ai to glm-4.5-flash.',
-  },
-  {
     id: 'zai/glm-4.5-flash',
     provider: 'zai',
     modelId: ZAI_SECONDARY_MODEL_ID,
-    label: 'Z.ai GLM-4.5 Flash (Free Secondary)',
+    label: 'Z.ai GLM-4.5 Flash (Fast Normal Answers)',
     freeTierStatus: 'verified_free',
     supportsVision: false,
     supportsStreaming: true,
     contextWindow: 128000,
     maxOutputTokens: 98304,
-    notes: 'Secondary Z.ai fallback when GLM-4.7-Flash hits transient overload or rate limits.',
+    notes: 'Default fast Z.ai model for normal answers, tool calls, Orion, and Assignment Center.',
+  },
+  {
+    id: 'zai/glm-4.7-flash',
+    provider: 'zai',
+    modelId: ZAI_MODEL_ID,
+    label: 'Z.ai GLM-4.7 Flash (Detailed / Complex, 131K output)',
+    freeTierStatus: 'verified_free',
+    supportsVision: false,
+    supportsStreaming: true,
+    contextWindow: 200000,
+    maxOutputTokens: 131072,
+    notes: 'Used for detailed explanations, deep reasoning, and long structured outputs.',
   },
   {
     id: 'zai/glm-4.6v-flash',
     provider: 'zai',
     modelId: ZAI_VISION_MODEL_ID,
-    label: 'Z.ai GLM-4.6V Flash (Free Vision OCR)',
+    label: 'Z.ai GLM-4.6V Flash (Vision OCR)',
     freeTierStatus: 'verified_free',
     supportsVision: true,
     supportsStreaming: true,
     contextWindow: 128000,
     maxOutputTokens: 16384,
-    notes: 'Free native multimodal model on Z.ai for notebooks, diagrams, and scanned documents.',
+    notes: 'Native Z.ai vision model for diagrams and scanned pages alongside GLM-OCR.',
   },
   {
-    id: 'groq/qwen/qwen3.8-27b',
+    id: 'groq/llama-3.1-8b-instant',
     provider: 'groq',
-    modelId: 'qwen/qwen3.8-27b',
-    label: 'Groq Qwen 3.8 27B (Free Vision + Reasoning)',
+    modelId: 'llama-3.1-8b-instant',
+    label: 'Groq Llama 3.1 8B Instant (Short Fast Chat)',
     freeTierStatus: 'verified_free',
-    supportsVision: true,
-    supportsStreaming: true,
-    contextWindow: 131072,
-    maxOutputTokens: 16384,
-    notes: 'Supports OCR, VQA, reasoning, tool calling, and streaming using max_completion_tokens.',
-  },
-  {
-    id: 'groq/meta-llama/llama-4-scout-17b-16e-instruct',
-    provider: 'groq',
-    modelId: 'meta-llama/llama-4-scout-17b-16e-instruct',
-    label: 'Groq Llama 4 Scout 17B (Free Vision)',
-    freeTierStatus: 'verified_free',
-    supportsVision: true,
+    supportsVision: false,
     supportsStreaming: true,
     contextWindow: 131072,
     maxOutputTokens: 8192,
-    notes: 'Fast native vision model on Groq free tier.',
+    notes: 'Ultra-low-latency Groq chat model for short replies.',
   },
   {
     id: 'groq/llama-3.3-70b-versatile',
     provider: 'groq',
     modelId: 'llama-3.3-70b-versatile',
-    label: 'Groq Llama 3.3 70B Versatile (Free Text)',
+    label: 'Groq Llama 3.3 70B Versatile (Text)',
     freeTierStatus: 'verified_free',
     supportsVision: false,
     supportsStreaming: true,
@@ -125,64 +104,40 @@ export const AI_PROVIDER_CATALOG: ProviderModelMetadata[] = [
     notes: 'High-capability text & tool model on Groq free tier.',
   },
   {
+    id: 'groq/qwen/qwen3.8-27b',
+    provider: 'groq',
+    modelId: 'qwen/qwen3.8-27b',
+    label: 'Groq Qwen 3.8 27B (Vision + Reasoning)',
+    freeTierStatus: 'verified_free',
+    supportsVision: true,
+    supportsStreaming: true,
+    contextWindow: 131072,
+    maxOutputTokens: 16384,
+    notes: 'Supports OCR, VQA, reasoning, tool calling, and streaming.',
+  },
+  {
+    id: 'groq/meta-llama/llama-4-scout-17b-16e-instruct',
+    provider: 'groq',
+    modelId: 'meta-llama/llama-4-scout-17b-16e-instruct',
+    label: 'Groq Llama 4 Scout 17B (Vision)',
+    freeTierStatus: 'verified_free',
+    supportsVision: true,
+    supportsStreaming: true,
+    contextWindow: 131072,
+    maxOutputTokens: 8192,
+    notes: 'Fast native vision model on Groq free tier.',
+  },
+  {
     id: 'groq/openai/gpt-oss-120b',
     provider: 'groq',
     modelId: 'openai/gpt-oss-120b',
-    label: 'Groq GPT-OSS 120B (Free Reasoning)',
+    label: 'Groq GPT-OSS 120B (Reasoning)',
     freeTierStatus: 'verified_free',
     supportsVision: false,
     supportsStreaming: true,
     contextWindow: 131072,
     maxOutputTokens: 65536,
     notes: 'Large open-weight reasoning model on Groq.',
-  },
-  {
-    id: 'groq/llama-3.1-8b-instant',
-    provider: 'groq',
-    modelId: 'llama-3.1-8b-instant',
-    label: 'Groq Llama 3.1 8B Instant (Free Fast)',
-    freeTierStatus: 'verified_free',
-    supportsVision: false,
-    supportsStreaming: true,
-    contextWindow: 131072,
-    maxOutputTokens: 8192,
-    notes: 'Ultra-low-latency Groq chat model.',
-  },
-  {
-    id: 'gemini/gemini-2.5-flash',
-    provider: 'gemini',
-    modelId: GEMINI_PRIMARY_MODEL_ID,
-    label: 'Google Gemini 2.5 Flash (Free Tier + Vision/PDF)',
-    freeTierStatus: 'verified_free',
-    supportsVision: true,
-    supportsStreaming: true,
-    contextWindow: 1048576,
-    maxOutputTokens: 65536,
-    notes: '1M context, 65K output, strong OCR, diagram reading, reasoning, and tool calling.',
-  },
-  {
-    id: 'nvidia/mistralai/mistral-7b-instruct-v0.3',
-    provider: 'nvidia',
-    modelId: NVIDIA_MISTRAL_MODEL_ID,
-    label: 'NVIDIA NIM Mistral 7B v0.3 (Free Dev Prototyping)',
-    freeTierStatus: 'free_prototyping',
-    supportsVision: false,
-    supportsStreaming: true,
-    contextWindow: 32768,
-    maxOutputTokens: 4096,
-    notes: 'Free non-commercial developer prototyping; undocumented dynamic rate limits.',
-  },
-  {
-    id: 'ministral/ministral-8b-2512',
-    provider: 'ministral',
-    modelId: MISTRAL_CURRENT_MODEL_ID,
-    label: 'Mistral Official ministral-8b-2512 (Paid Billing Required)',
-    freeTierStatus: 'paid_api',
-    supportsVision: true,
-    supportsStreaming: true,
-    contextWindow: 262144,
-    maxOutputTokens: 32768,
-    notes: 'Replacement for deprecated ministral-8b-2410; live Mistral API requires active paid billing.',
   },
 ];
 
@@ -195,6 +150,7 @@ export interface ModelRoutingContext {
   persona?: string;
   contextLength?: number;
   historyLength?: number;
+  reasoningMode?: boolean;
 }
 
 export interface AIPerformanceTelemetry {
@@ -232,12 +188,6 @@ export interface AICompletionOptions {
   images?: { name?: string; mimeType: string; data: string }[];
 }
 
-export function getMinistralApiKey(): string {
-  return (process.env.MINISTRAL_API_KEY || process.env.MISTRAL_API_KEY || '')
-    .trim()
-    .replace(/^["']|["']$/g, '');
-}
-
 export function getGroqApiKey(): string {
   return (process.env.GROQ_API_KEY || '').trim().replace(/^["']|["']$/g, '');
 }
@@ -247,20 +197,11 @@ export function getZaiApiKey(): string {
   return (process.env.ZAI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
 }
 
-export function getGeminiApiKey(): string {
-  return (process.env.GEMINI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-}
-
-export function getNvidiaNimApiKey(): string {
-  return (process.env.NVIDIA_NIM_API_KEY || '').trim().replace(/^["']|["']$/g, '');
-}
-
-// Active Groq models (deprecated IDs removed)
 export const groqModels = [
   'llama-3.1-8b-instant',
+  'llama-3.3-70b-versatile',
   'openai/gpt-oss-120b',
   'qwen/qwen3.8-27b',
-  'llama-3.3-70b-versatile',
 ];
 
 export const groqVisionModels = [
@@ -285,13 +226,9 @@ const GROQ_MAX_OUTPUT_MAP: Record<string, number> = {
 
 export function isVisionCapableModel(provider: AIProviderName, model: string): boolean {
   const m = String(model || '').toLowerCase().trim();
-  if (provider === 'gemini') return m.includes('gemini-2.5-flash');
-  if (provider === 'zai') return m.includes('glm-4.6v') || /glm-4\.\d+v/.test(m);
+  if (provider === 'zai') return m.includes('glm-4.6v') || m === ZAI_OCR_MODEL_ID || /glm-4\.\d+v/.test(m);
   if (provider === 'groq') {
     return m === 'qwen/qwen3.8-27b' || m === 'meta-llama/llama-4-scout-17b-16e-instruct';
-  }
-  if (provider === 'ministral') {
-    return m.includes('2512') || m.includes('pixtral');
   }
   return false;
 }
@@ -307,18 +244,22 @@ function resolveGroqModel(modelOverride?: string, hasImages = false): { model: s
     if (lower.includes('llama')) return { model: hasImages ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'llama-3.1-8b-instant', explicitModelSelected: true };
   }
   return {
-    model: hasImages ? 'qwen/qwen3.8-27b' : getNextGroqModel(),
+    model: hasImages ? 'qwen/qwen3.8-27b' : 'llama-3.1-8b-instant',
     explicitModelSelected: false,
   };
 }
 
-function resolveZaiModel(modelOverride?: string, hasImages = false): { model: string; explicitModelSelected: boolean } {
+function resolveZaiModel(
+  modelOverride?: string,
+  hasImages = false,
+  preferComplex = false
+): { model: string; explicitModelSelected: boolean } {
   const lower = String(modelOverride || '').trim().toLowerCase();
   if (lower.includes('glm-4.6v')) return { model: ZAI_VISION_MODEL_ID, explicitModelSelected: true };
   if (lower.includes('glm-4.5-flash')) return { model: ZAI_SECONDARY_MODEL_ID, explicitModelSelected: true };
   if (lower.includes('glm-4.7-flash')) return { model: ZAI_MODEL_ID, explicitModelSelected: true };
   return {
-    model: hasImages ? ZAI_VISION_MODEL_ID : ZAI_MODEL_ID,
+    model: hasImages ? ZAI_VISION_MODEL_ID : preferComplex ? ZAI_MODEL_ID : ZAI_SECONDARY_MODEL_ID,
     explicitModelSelected: false,
   };
 }
@@ -326,18 +267,26 @@ function resolveZaiModel(modelOverride?: string, hasImages = false): { model: st
 function parseExplicitProviderOverride(modelOverride?: string): AIProviderName | null {
   const o = String(modelOverride || '').trim().toLowerCase();
   if (!o || o === 'auto') return null;
-  if (o.startsWith('nvidia/') || o.includes('mistral-7b-instruct') || o.includes('nvidia')) return 'nvidia';
-  if (o.startsWith('gemini') || o.includes('gemini-')) return 'gemini';
   if (o === 'zai' || o.startsWith('zai/') || o.includes('glm-4.7') || o.includes('glm-4.5') || o.includes('glm-4.6v')) return 'zai';
-  if (o.includes('groq') || o.includes('llama') || o.includes('qwen') || o.includes('gpt-oss')) return 'groq';
-  if (o.includes('ministral') || o.includes('mistral')) return 'ministral';
+  if (o === 'groq' || o.startsWith('groq/') || o.includes('llama') || o.includes('qwen') || o.includes('gpt-oss')) return 'groq';
   return null;
 }
 
+function hasExplicitModelName(modelOverride?: string): boolean {
+  const o = String(modelOverride || '').trim().toLowerCase();
+  if (!o || o === 'auto' || o === 'zai' || o === 'groq') return false;
+  return (
+    o.includes('glm-4') ||
+    o.includes('llama-') ||
+    o.includes('qwen') ||
+    o.includes('gpt-oss')
+  );
+}
+
 function isShortPrompt(prompt: string): boolean {
-  const clean = (prompt || '').trim();
+  const clean = String(prompt || '').trim();
   const words = clean.split(/\s+/).filter(Boolean);
-  if (words.length <= 20 && clean.length < 200) {
+  if (words.length <= 12 && clean.length < 100) {
     const lower = clean.toLowerCase();
     const longAndComplexPatterns = [
       /\b(revision\s*guide|study\s*guide|complete\s*guide|comprehensive\s*guide|exam\s*prep|masterclass)\b/i,
@@ -354,10 +303,10 @@ function isShortPrompt(prompt: string): boolean {
 }
 
 export function isLongOrComplexPrompt(prompt: string, ctx?: ModelRoutingContext): boolean {
-  const clean = (prompt || '').trim();
+  const clean = String(prompt || '').trim();
   const lower = clean.toLowerCase();
-  const taskType = (ctx?.taskType || '').toLowerCase();
-  const mode = (ctx?.mode || '').toLowerCase();
+  const taskType = String(ctx?.taskType || '').toLowerCase();
+  const mode = String(ctx?.mode || '').toLowerCase();
 
   if (
     parseExplicitProviderOverride(ctx?.modelOverride) !== null ||
@@ -365,11 +314,13 @@ export function isLongOrComplexPrompt(prompt: string, ctx?: ModelRoutingContext)
     taskType === 'general' ||
     taskType === 'fast' ||
     taskType === 'tool' ||
+    taskType === 'orion_command' ||
     taskType === 'zai'
   ) {
     return false;
   }
 
+  if (ctx?.reasoningMode) return true;
   if (isShortPrompt(clean)) return false;
   if (taskType === 'complex') return !isShortPrompt(clean);
   if (clean.length > 2500) return true;
@@ -387,81 +338,75 @@ export function isLongOrComplexPrompt(prompt: string, ctx?: ModelRoutingContext)
   return longAndComplexPatterns.some((regex) => regex.test(lower));
 }
 
-function chooseDefaultGeneralFreeProvider(): { provider: AIProviderName; model: string } {
-  // Never silently pick paid Mistral by default. Prefer free Z.ai (GLM-4.7-Flash), Gemini, or Groq 70B.
-  if (getZaiApiKey()) return { provider: 'zai', model: ZAI_MODEL_ID };
-  if (getGeminiApiKey()) return { provider: 'gemini', model: GEMINI_PRIMARY_MODEL_ID };
-  if (getGroqApiKey()) return { provider: 'groq', model: 'llama-3.3-70b-versatile' };
-  return { provider: 'zai', model: ZAI_MODEL_ID };
+function chooseZaiOrGroqDefault(preferComplex: boolean): { provider: AIProviderName; model: string } {
+  if (getZaiApiKey()) {
+    return { provider: 'zai', model: preferComplex ? ZAI_MODEL_ID : ZAI_SECONDARY_MODEL_ID };
+  }
+  if (getGroqApiKey()) {
+    return { provider: 'groq', model: 'llama-3.3-70b-versatile' };
+  }
+  return { provider: 'zai', model: preferComplex ? ZAI_MODEL_ID : ZAI_SECONDARY_MODEL_ID };
 }
 
 export function classifyTaskComplexity(
   prompt: string,
   ctx?: ModelRoutingContext
 ): { provider: AIProviderName; model: string; tier: TaskComplexityTier } {
-  const cleanPrompt = (prompt || '').trim();
+  const cleanPrompt = String(prompt || '').trim();
   const lower = cleanPrompt.toLowerCase();
-  const taskType = (ctx?.taskType || '').toLowerCase();
-  const mode = (ctx?.mode || '').toLowerCase();
-  const endpoint = (ctx?.endpointName || '').toLowerCase();
+  const taskType = String(ctx?.taskType || '').toLowerCase();
+  const mode = String(ctx?.mode || '').toLowerCase();
+  const endpoint = String(ctx?.endpointName || '').toLowerCase();
 
-  // 1. Explicit provider/model overrides (authoritative)
+  // 1. Authoritative Super Admin / caller provider & model override (strictly honored)
   const explicit = parseExplicitProviderOverride(ctx?.modelOverride);
   if (explicit === 'groq') {
-    return { provider: 'groq', model: resolveGroqModel(ctx?.modelOverride).model, tier: 'short' };
+    const resolved = resolveGroqModel(ctx?.modelOverride);
+    return {
+      provider: 'groq',
+      model: resolved.model,
+      tier: taskType === 'complex' ? 'complex' : 'short',
+    };
   }
   if (explicit === 'zai') {
+    const resolved = resolveZaiModel(ctx?.modelOverride, false, taskType === 'complex' || Boolean(ctx?.reasoningMode));
     return {
       provider: 'zai',
-      model: resolveZaiModel(ctx?.modelOverride).model,
-      tier: taskType === 'complex' ? 'complex' : 'general',
+      model: resolved.model,
+      tier: resolved.model === ZAI_MODEL_ID ? 'complex' : 'general',
     };
-  }
-  if (explicit === 'gemini') {
-    const mLower = String(ctx?.modelOverride || '').toLowerCase();
-    return {
-      provider: 'gemini',
-      model: mLower.includes('lite') ? GEMINI_LITE_MODEL_ID : GEMINI_PRIMARY_MODEL_ID,
-      tier: taskType === 'complex' ? 'complex' : 'general',
-    };
-  }
-  if (explicit === 'nvidia') {
-    return { provider: 'nvidia', model: NVIDIA_MISTRAL_MODEL_ID, tier: 'general' };
-  }
-  if (explicit === 'ministral') {
-    const oLower = String(ctx?.modelOverride || '').toLowerCase();
-    const model = oLower.includes('14b')
-      ? 'ministral-14b-2512'
-      : oLower.includes('3b')
-      ? 'ministral-3b-2512'
-      : MISTRAL_CURRENT_MODEL_ID;
-    return { provider: 'ministral', model, tier: 'general' };
   }
 
-  // 2. TaskType routing (never silently picks paid Mistral)
-  if (taskType === 'zai') return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'general' };
-  if (taskType === 'complex' && !isShortPrompt(cleanPrompt)) {
-    const def = chooseDefaultGeneralFreeProvider();
+  // 2. TaskType routing (fast glm-4.5-flash for normal/tool/orion, glm-4.7-flash ONLY for complex/detailed)
+  if (taskType === 'zai') {
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' };
+  }
+  if ((taskType === 'complex' && !isShortPrompt(cleanPrompt)) || ctx?.reasoningMode) {
+    const def = chooseZaiOrGroqDefault(true);
     return { ...def, tier: 'complex' };
   }
-  if (taskType === 'short') return { provider: 'groq', model: resolveGroqModel(ctx?.modelOverride).model, tier: 'short' };
-  if (taskType === 'fast') return { provider: 'groq', model: resolveGroqModel(ctx?.modelOverride).model, tier: 'fast' };
+  if (taskType === 'short' || taskType === 'fast') {
+    if (getGroqApiKey()) {
+      return { provider: 'groq', model: resolveGroqModel(ctx?.modelOverride).model, tier: taskType as TaskComplexityTier };
+    }
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'fast' };
+  }
   if (taskType === 'general') {
-    const def = chooseDefaultGeneralFreeProvider();
+    const def = chooseZaiOrGroqDefault(false);
     return { ...def, tier: 'general' };
   }
   if (taskType === 'tool' || taskType === 'orion_command') {
-    const def = chooseDefaultGeneralFreeProvider();
+    const def = chooseZaiOrGroqDefault(false);
     return { ...def, tier: 'tool' };
   }
 
-  // 3. Long / complex reasoning -> Z.ai GLM-4.7-Flash (131K output) / Gemini / Groq 70B
+  // 3. Detailed / long / complex explanations -> Z.ai GLM-4.7-Flash
   if (isLongOrComplexPrompt(cleanPrompt, ctx)) {
-    const def = chooseDefaultGeneralFreeProvider();
+    const def = chooseZaiOrGroqDefault(true);
     return { ...def, tier: 'complex' };
   }
 
-  // 4. Structured / JSON / Diagram / Flashcard tasks
+  // 4. Structured / JSON / Diagram / Flashcard tasks -> fast Z.ai GLM-4.5-Flash
   if (
     endpoint.includes('json') ||
     endpoint.includes('diagram') ||
@@ -471,24 +416,25 @@ export function classifyTaskComplexity(
     lower.includes('raw json format') ||
     lower.includes('structured output')
   ) {
-    const def = chooseDefaultGeneralFreeProvider();
+    const def = chooseZaiOrGroqDefault(false);
     return { ...def, tier: 'tool' };
   }
 
-  if (mode === 'short') return { provider: 'groq', model: getNextGroqModel(), tier: 'short' };
-  if (mode === 'general') {
-    const def = chooseDefaultGeneralFreeProvider();
-    return { ...def, tier: 'general' };
+  if (mode === 'short') {
+    if (getGroqApiKey()) return { provider: 'groq', model: 'llama-3.1-8b-instant', tier: 'short' };
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'short' };
   }
 
-  // 5. Default quick chat
-  if (!getGroqApiKey() && getZaiApiKey()) {
-    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'fast' };
+  // 5. Short reply -> Groq; Normal answer -> Z.ai GLM-4.5-Flash
+  if (isShortPrompt(cleanPrompt) && mode !== 'general') {
+    if (getGroqApiKey()) {
+      return { provider: 'groq', model: getNextGroqModel(), tier: 'short' };
+    }
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'fast' };
   }
-  if (!getGroqApiKey() && getGeminiApiKey()) {
-    return { provider: 'gemini', model: GEMINI_PRIMARY_MODEL_ID, tier: 'fast' };
-  }
-  return { provider: 'groq', model: getNextGroqModel(), tier: 'fast' };
+
+  const def = chooseZaiOrGroqDefault(false);
+  return { ...def, tier: 'general' };
 }
 
 export function extractTextFromChoice(choice: any, rootData?: any): string {
@@ -527,7 +473,6 @@ export function extractStreamingToken(choice: any): string {
       .join('');
     if (joined.length > 0) return joined;
   }
-  // Never emit internal reasoning_content traces to users
   if (typeof delta.output_text === 'string' && delta.output_text.length > 0) return delta.output_text;
   if (typeof choice.output_text === 'string' && choice.output_text.length > 0) return choice.output_text;
   if (typeof choice.text === 'string' && choice.text.length > 0) return choice.text;
@@ -584,38 +529,9 @@ function buildMessagesArray(
   return messages;
 }
 
-function extractNormalizedImages(prompt: string, images?: { name?: string; mimeType: string; data: string }[]) {
-  const out: { mimeType: string; cleanBase64: string }[] = [];
-  if (Array.isArray(images)) {
-    for (const img of images) {
-      if (!img?.data) continue;
-      const m = String(img.data).match(/^data:([^;]+);base64,(.+)$/s);
-      if (m) {
-        out.push({ mimeType: m[1] || img.mimeType || 'image/jpeg', cleanBase64: m[2].replace(/\s+/g, '') });
-      } else {
-        out.push({ mimeType: img.mimeType || 'image/jpeg', cleanBase64: String(img.data).replace(/\s+/g, '') });
-      }
-    }
-  }
-  const inlineMatch = String(prompt || '').match(/Image Data: data:(image\/[a-zA-Z+.-]+);base64,([A-Za-z0-9+/=\s\r\n]+)/);
-  if (inlineMatch && out.length === 0) {
-    out.push({ mimeType: inlineMatch[1], cleanBase64: inlineMatch[2].replace(/\s+/g, '') });
-  }
-  return out;
-}
-
 function getProviderEndpointAndKey(provider: AIProviderName): { apiUrl: string; apiKey: string; envName: string } {
-  if (provider === 'ministral') {
-    return { apiUrl: 'https://api.mistral.ai/v1/chat/completions', apiKey: getMinistralApiKey(), envName: 'MINISTRAL_API_KEY' };
-  }
   if (provider === 'zai') {
     return { apiUrl: ZAI_CHAT_COMPLETIONS_URL, apiKey: getZaiApiKey(), envName: 'ZAI_API_KEY' };
-  }
-  if (provider === 'nvidia') {
-    return { apiUrl: 'https://integrate.api.nvidia.com/v1/chat/completions', apiKey: getNvidiaNimApiKey(), envName: 'NVIDIA_NIM_API_KEY' };
-  }
-  if (provider === 'gemini') {
-    return { apiUrl: 'https://generativelanguage.googleapis.com', apiKey: getGeminiApiKey(), envName: 'GEMINI_API_KEY' };
   }
   return { apiUrl: 'https://api.groq.com/openai/v1/chat/completions', apiKey: getGroqApiKey(), envName: 'GROQ_API_KEY' };
 }
@@ -625,17 +541,9 @@ function getMaxOutputForProviderModel(provider: AIProviderName, model: string, r
     const cap = GROQ_MAX_OUTPUT_MAP[model] || 8192;
     return Math.min(Math.max(requestedBudget, 300), cap);
   }
-  if (provider === 'zai') {
-    const cap = model.includes('4.6v') ? 16384 : model.includes('4.5') ? 98304 : 131072;
-    return Math.min(Math.max(requestedBudget, 300), cap);
-  }
-  if (provider === 'gemini') {
-    return Math.min(Math.max(requestedBudget, 300), 65536);
-  }
-  if (provider === 'nvidia') {
-    return Math.min(Math.max(requestedBudget, 300), 4096);
-  }
-  return Math.min(Math.max(requestedBudget, 300), 32768);
+  const cap = model.includes('4.6v') ? 16384 : model.includes('4.5') ? 98304 : 131072;
+  // Z.ai output token budget stays > 5000 by default for normal/detailed answers
+  return Math.min(Math.max(requestedBudget, 300), cap);
 }
 
 function isTransientZaiFailure(err: any): boolean {
@@ -659,14 +567,7 @@ function isTransientZaiFailure(err: any): boolean {
 }
 
 function enhanceProviderError(provider: AIProviderName, model: string, status: number, rawBody: string, statusText: string): any {
-  let friendly = `${provider} HTTP ${status}: ${rawBody || statusText}`;
-  if (
-    provider === 'ministral' &&
-    (status === 401 || status === 402 || status === 403 || /subscription|billing|plan|tier|payment/i.test(rawBody))
-  ) {
-    friendly = `Mistral API (${model}) requires an active paid billing/subscription plan (${status}). Select Z.ai (GLM-4.7 Flash), Groq, Gemini 2.5 Flash, or NVIDIA NIM (Mistral 7B v0.3 prototyping) for verified free-tier inference.`;
-  }
-  const err: any = new Error(friendly);
+  const err: any = new Error(`${provider} (${model}) HTTP ${status}: ${rawBody || statusText}`);
   err.status = status;
   err.providerUsed = provider;
   err.modelUsed = model;
@@ -675,20 +576,216 @@ function enhanceProviderError(provider: AIProviderName, model: string, status: n
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function extractTextFromGlmOcrPayload(data: any): string {
+  if (!data) return '';
+  if (typeof data === 'string') return data.trim();
+
+  if (typeof data.md_results === 'string' && data.md_results.trim()) {
+    return data.md_results.trim();
+  }
+  if (typeof data.markdown === 'string' && data.markdown.trim()) {
+    return data.markdown.trim();
+  }
+  if (typeof data.text === 'string' && data.text.trim()) {
+    return data.text.trim();
+  }
+  if (typeof data.content === 'string' && data.content.trim()) {
+    return data.content.trim();
+  }
+
+  if (Array.isArray(data.layout_details)) {
+    const pagesText = data.layout_details
+      .map((page: any, idx: number) => {
+        if (typeof page === 'string') return page.trim();
+        if (Array.isArray(page)) {
+          const blocks = page
+            .map((blk: any) => String(blk?.content || blk?.text || blk?.md || '').trim())
+            .filter(Boolean)
+            .join('\n');
+          return blocks ? `[Page ${idx + 1}]\n${blocks}` : '';
+        }
+        const single = String(page?.md_results || page?.content || page?.text || '').trim();
+        return single ? `[Page ${Number(page?.page_num || idx + 1)}]\n${single}` : '';
+      })
+      .filter(Boolean)
+      .join('\n\n');
+    if (pagesText.trim()) return pagesText.trim();
+  }
+
+  if (Array.isArray(data.pages)) {
+    const joined = data.pages
+      .map((p: any, idx: number) => {
+        const txt = String(p?.md_results || p?.markdown || p?.content || p?.text || '').trim();
+        return txt ? `[Page ${Number(p?.pageNumber || p?.page || idx + 1)}]\n${txt}` : '';
+      })
+      .filter(Boolean)
+      .join('\n\n');
+    if (joined.trim()) return joined.trim();
+  }
+
+  if (data.data && data.data !== data) {
+    const nested = extractTextFromGlmOcrPayload(data.data);
+    if (nested) return nested;
+  }
+
+  const choiceText = extractTextFromChoice(data?.choices?.[0], data);
+  return String(choiceText || '').trim();
+}
+
+/**
+ * OCR images or PDFs using Z.ai GLM-OCR (/api/paas/v4/layout_parsing, model: "glm-ocr").
+ * Falls back on image inputs to allowed vision models (glm-4.6v-flash / qwen/qwen3.8-27b) only if layout_parsing cannot process the image.
+ * Never fabricates text if the file is unreadable.
+ */
+export async function runGlmOcrLayoutParsing(
+  fileInput: string,
+  options?: { name?: string; mimeType?: string; modelOverride?: string }
+): Promise<{ ok: boolean; text: string; providerUsed?: AIProviderName; modelUsed?: string; error?: string }> {
+  const cleanFile = String(fileInput || '').trim();
+  if (!cleanFile) {
+    return { ok: false, text: '', error: 'No file content or URL was provided for OCR.' };
+  }
+
+  const label = String(options?.name || 'Document').trim();
+  const explicit = parseExplicitProviderOverride(options?.modelOverride);
+  const explicitModel = hasExplicitModelName(options?.modelOverride);
+  const isImageInput =
+    cleanFile.startsWith('data:image/') ||
+    String(options?.mimeType || '').startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp)(\?|$)/i.test(cleanFile);
+
+  // If caller explicitly forced a vision model (e.g., Super Admin picked groq/qwen3.8-27b or zai/glm-4.6v-flash)
+  if (explicit && explicitModel && options?.modelOverride && !String(options.modelOverride).toLowerCase().includes('glm-ocr')) {
+    if (!isImageInput) {
+      return {
+        ok: false,
+        text: '',
+        error: `Explicit model "${options.modelOverride}" only reads images directly. Use Auto or GLM-OCR for PDF layout OCR.`,
+      };
+    }
+    try {
+      const visionOut = await generateAICompletionWithTelemetry({
+        systemInstruction:
+          'You are an exact academic OCR engine. Transcribe all visible text, formulas (LaTeX), tables, and labels without inventing missing content. If unreadable, reply [UNREADABLE].',
+        prompt: `Transcribe all text, equations, and diagram annotations from "${label}".`,
+        images: [{ name: label, mimeType: options?.mimeType || 'image/jpeg', data: cleanFile }],
+        modelOverride: options.modelOverride,
+        maxTokens: 8192,
+        temperature: 0.15,
+        endpointName: 'ExplicitVisionOCR',
+      });
+      const txt = String(visionOut.text || '').trim();
+      if (!txt || txt.startsWith('[UNREADABLE]')) {
+        return { ok: false, text: '', error: `The file "${label}" could not be read clearly.` };
+      }
+      return {
+        ok: true,
+        text: txt,
+        providerUsed: visionOut.telemetry.providerUsed,
+        modelUsed: visionOut.telemetry.modelUsed,
+      };
+    } catch (err: any) {
+      return { ok: false, text: '', error: err?.message || `Vision OCR failed for "${label}".` };
+    }
+  }
+
+  const zaiKey = getZaiApiKey();
+  let lastOcrError = '';
+
+  if (zaiKey) {
+    const filePayload =
+      cleanFile.startsWith('data:') || /^https?:\/\//i.test(cleanFile)
+        ? cleanFile
+        : `data:${options?.mimeType || 'image/jpeg'};base64,${cleanFile}`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    try {
+      const resp = await fetch(ZAI_LAYOUT_PARSING_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${zaiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          model: ZAI_OCR_MODEL_ID,
+          file: filePayload,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        const extracted = extractTextFromGlmOcrPayload(data);
+        if (extracted) {
+          return {
+            ok: true,
+            text: extracted,
+            providerUsed: 'zai',
+            modelUsed: ZAI_OCR_MODEL_ID,
+          };
+        }
+        lastOcrError = `GLM-OCR returned no readable text for "${label}".`;
+      } else {
+        const errBody = await resp.text().catch(() => '');
+        lastOcrError = `GLM-OCR HTTP ${resp.status}: ${errBody || resp.statusText}`;
+      }
+    } catch (err: any) {
+      clearTimeout(timer);
+      lastOcrError = err?.name === 'AbortError' ? `GLM-OCR timed out for "${label}".` : err?.message || 'GLM-OCR network error';
+    }
+  } else {
+    lastOcrError = 'ZAI_API_KEY is not configured for GLM-OCR.';
+  }
+
+  // Fallback ONLY for image inputs using allowed vision models (glm-4.6v-flash -> qwen/qwen3.8-27b)
+  if (isImageInput) {
+    const imageFallbackTargets: Array<{ provider: AIProviderName; override: string }> = [];
+    if (getZaiApiKey()) imageFallbackTargets.push({ provider: 'zai', override: `zai/${ZAI_VISION_MODEL_ID}` });
+    if (getGroqApiKey()) imageFallbackTargets.push({ provider: 'groq', override: 'groq/qwen/qwen3.8-27b' });
+
+    for (const target of imageFallbackTargets) {
+      try {
+        const vOut = await generateAICompletionWithTelemetry({
+          systemInstruction:
+            'You are a precision academic OCR engine. Extract all printed/handwritten text, equations (LaTeX), tables, and diagram labels faithfully without inventing missing content. If blank or illegible, reply strictly [UNREADABLE].',
+          prompt: `Transcribe all readable content from "${label}".`,
+          images: [{ name: label, mimeType: options?.mimeType || 'image/jpeg', data: cleanFile }],
+          modelOverride: target.override,
+          maxTokens: 8192,
+          temperature: 0.15,
+          endpointName: 'VisionOCRFallback',
+        });
+        const clean = String(vOut.text || '').trim();
+        if (clean && !clean.startsWith('[UNREADABLE]')) {
+          return {
+            ok: true,
+            text: clean,
+            providerUsed: vOut.telemetry.providerUsed,
+            modelUsed: vOut.telemetry.modelUsed,
+          };
+        }
+      } catch (vErr: any) {
+        lastOcrError = vErr?.message || lastOcrError;
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    text: '',
+    error: lastOcrError || `The file "${label}" could not be read.`,
+  };
+}
+
 function resolveDefaultVisionTarget(
   explicitProvider: AIProviderName | null,
   modelOverride: string | undefined,
   routing: { provider: AIProviderName; model: string }
 ): { provider: AIProviderName; model: string } {
-  const overrideLower = String(modelOverride || '').toLowerCase();
-
   if (explicitProvider) {
-    if (explicitProvider === 'nvidia') {
-      throw Object.assign(
-        new Error(`Text-only model ${NVIDIA_MISTRAL_MODEL_ID} on NVIDIA NIM does not support image input. Choose Z.ai GLM-4.6V Flash, Gemini 2.5 Flash, Groq Qwen 3.8 27B, or Llama 4 Scout.`),
-        { status: 400, providerUsed: 'nvidia', modelUsed: NVIDIA_MISTRAL_MODEL_ID }
-      );
-    }
     if (explicitProvider === 'zai') {
       const z = resolveZaiModel(modelOverride, true);
       if (z.explicitModelSelected && !isVisionCapableModel('zai', z.model)) {
@@ -709,19 +806,13 @@ function resolveDefaultVisionTarget(
       }
       return { provider: 'groq', model: g.model };
     }
-    if (explicitProvider === 'gemini') {
-      return { provider: 'gemini', model: overrideLower.includes('lite') ? GEMINI_LITE_MODEL_ID : GEMINI_PRIMARY_MODEL_ID };
-    }
     return { provider: explicitProvider, model: routing.model };
   }
 
-  // Auto vision selection across verified configured vision providers
-  if (getGeminiApiKey()) return { provider: 'gemini', model: GEMINI_PRIMARY_MODEL_ID };
   if (getZaiApiKey()) return { provider: 'zai', model: ZAI_VISION_MODEL_ID };
   if (getGroqApiKey()) return { provider: 'groq', model: 'qwen/qwen3.8-27b' };
-  if (getMinistralApiKey()) return { provider: 'ministral', model: MISTRAL_CURRENT_MODEL_ID };
   throw Object.assign(
-    new Error('No vision-capable AI provider is configured on the server (GEMINI_API_KEY, ZAI_API_KEY, or GROQ_API_KEY).'),
+    new Error('No vision-capable AI provider is configured on the server (ZAI_API_KEY or GROQ_API_KEY).'),
     { status: 500 }
   );
 }
@@ -751,12 +842,14 @@ export async function generateAICompletionWithTelemetry(
     mode,
     persona,
     contextLength,
+    reasoningMode,
     images,
   } = options;
 
   const requestStart = Date.now();
   const hasImages = (Array.isArray(images) && images.length > 0) || /Image Data: data:image\//i.test(prompt || '');
   const explicitProvider = parseExplicitProviderOverride(modelOverride);
+  const strictExplicitModel = hasExplicitModelName(modelOverride);
 
   const routing = classifyTaskComplexity(prompt, {
     endpointName,
@@ -766,6 +859,7 @@ export async function generateAICompletionWithTelemetry(
     mode,
     persona,
     contextLength,
+    reasoningMode,
   });
 
   let primaryProvider: AIProviderName = routing.provider;
@@ -780,12 +874,13 @@ export async function generateAICompletionWithTelemetry(
   let retries = 0;
   const isAcademicTask = taskType === 'complex' || routing.tier === 'complex';
   const messages = buildMessagesArray(systemInstruction, prompt, history, images);
-  const normalizedImages = hasImages ? extractNormalizedImages(prompt, images) : [];
   const effectiveMaxTokens = maxTokens
     ? Math.max(maxTokens, 300)
-    : routing.tier === 'short' || routing.tier === 'fast'
-    ? 8192
-    : 32768;
+    : routing.provider === 'groq' && (routing.tier === 'short' || routing.tier === 'fast')
+    ? 1536
+    : routing.model === ZAI_MODEL_ID || routing.tier === 'complex'
+    ? 16384
+    : 8192;
 
   async function callSingleModel(
     p: AIProviderName,
@@ -804,51 +899,6 @@ export async function generateAICompletionWithTelemetry(
     }
 
     const clampedBudget = getMaxOutputForProviderModel(p, m, budget);
-
-    if (p === 'gemini') {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const contents: any[] = [];
-      for (const h of history.slice(-10)) {
-        if (h?.content) {
-          contents.push({
-            role: h.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: String(h.content) }],
-          });
-        }
-      }
-      const userParts: any[] = [{ text: String(prompt || '') }];
-      for (const img of normalizedImages) {
-        userParts.push({ inlineData: { mimeType: img.mimeType, data: img.cleanBase64 } });
-      }
-      contents.push({ role: 'user', parts: userParts });
-
-      try {
-        const resp = await ai.models.generateContent({
-          model: m,
-          contents,
-          config: {
-            systemInstruction,
-            temperature,
-            maxOutputTokens: clampedBudget,
-            ...(allowJsonFormat ? { responseMimeType: 'application/json' } : {}),
-          },
-        });
-        const text = String(resp.text || '').trim();
-        const finishReason = String(resp.candidates?.[0]?.finishReason || 'stop').toLowerCase();
-        return { text, finishReason: finishReason === 'max_tokens' ? 'length' : finishReason, provider: 'gemini', model: m };
-      } catch (gErr: any) {
-        const status = Number(gErr?.status || 502);
-        throw Object.assign(new Error(`gemini (${m}) error: ${gErr?.message || 'Generation failed'}`), {
-          status,
-          providerUsed: 'gemini',
-          modelUsed: m,
-        });
-      }
-    }
-
     const controller = new AbortController();
     const timeoutMs = p === 'zai' ? 45000 : 35000;
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -895,7 +945,7 @@ export async function generateAICompletionWithTelemetry(
       if (fetchErr?.providerUsed) throw fetchErr;
       const isTimeout = fetchErr?.name === 'AbortError' || String(fetchErr?.message || '').toLowerCase().includes('abort');
       const err: any = new Error(
-        isTimeout ? `${p} request timed out after ${Math.round(timeoutMs / 1000)} seconds.` : fetchErr?.message || `${p} request failed`
+        isTimeout ? `${p} (${m}) request timed out after ${Math.round(timeoutMs / 1000)} seconds.` : fetchErr?.message || `${p} request failed`
       );
       err.status = isTimeout ? 504 : 502;
       err.providerUsed = p;
@@ -909,11 +959,13 @@ export async function generateAICompletionWithTelemetry(
     currentMessages: any[],
     budget: number
   ): Promise<{ text: string; finishReason: string; provider: AIProviderName; model: string; fallbackFromModel?: string }> {
-    const zaiModels = hasImages
-      ? [targetModel]
-      : targetModel === ZAI_SECONDARY_MODEL_ID
-      ? [ZAI_SECONDARY_MODEL_ID]
-      : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID];
+    // STRICT OVERRIDE: Never silently switch away from the Super Admin's explicit model choice
+    const zaiModels =
+      hasImages || strictExplicitModel
+        ? [targetModel]
+        : targetModel === ZAI_SECONDARY_MODEL_ID
+        ? [ZAI_SECONDARY_MODEL_ID]
+        : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID];
 
     let lastZaiErr: any = null;
     const isTest = process.env.NODE_ENV === 'test';
@@ -921,7 +973,7 @@ export async function generateAICompletionWithTelemetry(
 
     for (let mIdx = 0; mIdx < zaiModels.length; mIdx++) {
       const m = zaiModels[mIdx];
-      const maxAttempts = mIdx === 0 && zaiModels.length > 1 ? 2 : 2;
+      const maxAttempts = 2;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (mIdx > 0 || attempt > 1) retries++;
         try {
@@ -952,7 +1004,7 @@ export async function generateAICompletionWithTelemetry(
       }
     }
 
-    const combinedMsg = `Z.ai failed across both ${zaiModels.join(' and ')}: ${lastZaiErr?.message || 'Service unavailable'}`;
+    const combinedMsg = `Z.ai failed on ${zaiModels.join(' / ')}: ${lastZaiErr?.message || 'Service unavailable'}`;
     const err: any = new Error(combinedMsg);
     err.status = lastZaiErr?.status || 503;
     err.providerUsed = 'zai';
@@ -966,23 +1018,18 @@ export async function generateAICompletionWithTelemetry(
     currentMessages: any[],
     budget: number
   ): Promise<{ text: string; finishReason: string; provider: AIProviderName; model: string; fallbackFromModel?: string }> {
-    // STRICT RULE: Z.ai never falls back to Groq, Mistral, or Gemini. Only internal glm-4.7-flash -> glm-4.5-flash.
     if (p === 'zai') {
       return await executeWithZaiPolicy(m, currentMessages, budget);
     }
 
     const candidates: Array<{ p: AIProviderName; m: string }> = [{ p, m }];
-    if (!explicitProvider) {
-      if (p === 'groq') {
-        const pool = hasImages ? groqVisionModels : groqModels;
-        for (const alt of pool) {
-          if (alt !== m) candidates.push({ p: 'groq', m: alt });
-        }
-        if (getGeminiApiKey()) candidates.push({ p: 'gemini', m: GEMINI_PRIMARY_MODEL_ID });
-        if (getZaiApiKey()) candidates.push({ p: 'zai', m: hasImages ? ZAI_VISION_MODEL_ID : ZAI_MODEL_ID });
-      } else if (p === 'gemini') {
-        if (getZaiApiKey()) candidates.push({ p: 'zai', m: hasImages ? ZAI_VISION_MODEL_ID : ZAI_MODEL_ID });
-        if (getGroqApiKey()) candidates.push({ p: 'groq', m: hasImages ? 'qwen/qwen3.8-27b' : 'llama-3.3-70b-versatile' });
+    if (!strictExplicitModel) {
+      const pool = hasImages ? groqVisionModels : groqModels;
+      for (const alt of pool) {
+        if (alt !== m) candidates.push({ p: 'groq', m: alt });
+      }
+      if (!explicitProvider && getZaiApiKey()) {
+        candidates.push({ p: 'zai', m: hasImages ? ZAI_VISION_MODEL_ID : ZAI_SECONDARY_MODEL_ID });
       }
     }
 
@@ -1115,12 +1162,14 @@ export async function streamAICompletion(
     mode,
     persona,
     contextLength,
+    reasoningMode,
     images,
   } = options;
 
   const requestStart = Date.now();
   const hasImages = (Array.isArray(images) && images.length > 0) || /Image Data: data:image\//i.test(prompt || '');
   const explicitProvider = parseExplicitProviderOverride(modelOverride);
+  const strictExplicitModel = hasExplicitModelName(modelOverride);
   const routing = classifyTaskComplexity(prompt, {
     endpointName,
     taskType,
@@ -1129,6 +1178,7 @@ export async function streamAICompletion(
     mode,
     persona,
     contextLength,
+    reasoningMode,
   });
 
   let primaryProvider: AIProviderName = routing.provider;
@@ -1141,12 +1191,13 @@ export async function streamAICompletion(
 
   let retries = 0;
   const messages = buildMessagesArray(systemInstruction, prompt, history, images);
-  const normalizedImages = hasImages ? extractNormalizedImages(prompt, images) : [];
   const effectiveMaxTokens = maxTokens
     ? Math.max(maxTokens, 300)
-    : routing.tier === 'short' || routing.tier === 'fast'
-    ? 8192
-    : 32768;
+    : routing.provider === 'groq' && (routing.tier === 'short' || routing.tier === 'fast')
+    ? 1536
+    : routing.model === ZAI_MODEL_ID || routing.tier === 'complex'
+    ? 16384
+    : 8192;
 
   async function tryStreamOnce(
     p: AIProviderName,
@@ -1162,43 +1213,6 @@ export async function streamAICompletion(
     }
 
     const budget = getMaxOutputForProviderModel(p, m, effectiveMaxTokens);
-
-    if (p === 'gemini') {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const contents: any[] = [];
-      for (const h of history.slice(-10)) {
-        if (h?.content) contents.push({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(h.content) }] });
-      }
-      const userParts: any[] = [{ text: String(prompt || '') }];
-      for (const img of normalizedImages) userParts.push({ inlineData: { mimeType: img.mimeType, data: img.cleanBase64 } });
-      contents.push({ role: 'user', parts: userParts });
-
-      callbacks.onMeta?.({ requestId, provider: p, model: m, tier: routing.tier });
-      const streamResp = await ai.models.generateContentStream({
-        model: m,
-        contents,
-        config: { systemInstruction, temperature, maxOutputTokens: budget },
-      });
-      let fullText = '';
-      let firstTokenLatencyMs: number | null = null;
-      let finishReason = 'stop';
-      for await (const chunk of streamResp) {
-        if (abortSignal?.aborted) break;
-        const tok = String(chunk.text || '');
-        if (tok) {
-          if (firstTokenLatencyMs === null) firstTokenLatencyMs = Date.now() - requestStart;
-          fullText += tok;
-          callbacks.onToken(tok, firstTokenLatencyMs);
-        }
-        const fr = chunk.candidates?.[0]?.finishReason;
-        if (fr) finishReason = String(fr).toLowerCase() === 'max_tokens' ? 'length' : String(fr).toLowerCase();
-      }
-      return { fullText, firstTokenLatencyMs, finishReason, tokensEmitted: fullText.length > 0 };
-    }
-
     const requestController = new AbortController();
     const timeoutId = setTimeout(() => requestController.abort(), p === 'zai' ? 45000 : 35000);
     const onExternalAbort = () => requestController.abort();
@@ -1303,7 +1317,6 @@ export async function streamAICompletion(
       }
     } catch (streamErr: any) {
       if (fullText.length > 0) {
-        // Never retry after tokens were already emitted to client
         return { fullText, firstTokenLatencyMs, finishReason: 'error_partial', tokensEmitted: true };
       }
       throw Object.assign(new Error(streamErr?.message || `${p} stream interrupted`), {
@@ -1319,26 +1332,23 @@ export async function streamAICompletion(
 
   const streamPlan: Array<{ p: AIProviderName; m: string }> = [];
   if (primaryProvider === 'zai') {
-    if (hasImages) {
+    if (hasImages || strictExplicitModel) {
       streamPlan.push({ p: 'zai', m: primaryModel });
     } else if (primaryModel === ZAI_SECONDARY_MODEL_ID) {
       streamPlan.push({ p: 'zai', m: ZAI_SECONDARY_MODEL_ID });
     } else {
       streamPlan.push({ p: 'zai', m: ZAI_MODEL_ID }, { p: 'zai', m: ZAI_SECONDARY_MODEL_ID });
     }
-  } else if (explicitProvider) {
+  } else if (strictExplicitModel) {
     streamPlan.push({ p: primaryProvider, m: primaryModel });
-  } else if (primaryProvider === 'gemini') {
-    streamPlan.push({ p: 'gemini', m: primaryModel });
-    if (getZaiApiKey()) streamPlan.push({ p: 'zai', m: hasImages ? ZAI_VISION_MODEL_ID : ZAI_MODEL_ID });
-    if (getGroqApiKey()) streamPlan.push({ p: 'groq', m: hasImages ? 'qwen/qwen3.8-27b' : 'llama-3.3-70b-versatile' });
   } else {
     const pool = hasImages ? groqVisionModels : groqModels;
     for (const gm of [primaryModel, ...pool.filter((m) => m !== primaryModel)]) {
       streamPlan.push({ p: 'groq', m: gm });
     }
-    if (getGeminiApiKey()) streamPlan.push({ p: 'gemini', m: GEMINI_PRIMARY_MODEL_ID });
-    if (getZaiApiKey()) streamPlan.push({ p: 'zai', m: hasImages ? ZAI_VISION_MODEL_ID : ZAI_MODEL_ID });
+    if (!explicitProvider && getZaiApiKey()) {
+      streamPlan.push({ p: 'zai', m: hasImages ? ZAI_VISION_MODEL_ID : ZAI_SECONDARY_MODEL_ID });
+    }
   }
 
   let streamResult: { fullText: string; firstTokenLatencyMs: number | null; finishReason: string } | null = null;
@@ -1372,7 +1382,7 @@ export async function streamAICompletion(
       }
     } catch (err: any) {
       lastStreamErr = err;
-      if (candidate.p === 'zai' && !isTransientZaiFailure(err)) {
+      if (candidate.p === 'zai' && (!isTransientZaiFailure(err) || strictExplicitModel)) {
         throw err;
       }
       console.warn(`[AI_STREAM_ROUTER] ${candidate.p} (${candidate.m}) fallback notice:`, err?.message || err);

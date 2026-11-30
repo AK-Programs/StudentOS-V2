@@ -5,6 +5,18 @@ import {
   isVisionCapableModel,
 } from './aiClient';
 import { resolveVerifiedOrionActor, SupabaseCfg, VerifiedOrionActor } from './orionService';
+import { supabaseFetchWithAnonRetry } from './supabaseKeyManager';
+
+async function readSupabaseErr(resp: Response, fallback: string): Promise<string> {
+  const txt = await resp.text().catch(() => '');
+  if (!txt) return fallback;
+  try {
+    const parsed = JSON.parse(txt);
+    if (parsed?.message) return String(parsed.message);
+    if (parsed?.error) return String(parsed.error);
+  } catch {}
+  return txt;
+}
 
 const STAFF_ROLES = new Set([
   'teacher',
@@ -74,7 +86,7 @@ export function canActorViewGroupProject(project: any, actor: VerifiedOrionActor
 async function fetchUserProfilesMap(cfg: SupabaseCfg, uids?: string[]): Promise<Map<string, any>> {
   const map = new Map<string, any>();
   const url = `${cfg.url}/rest/v1/user_profiles?select=id,uid,name,email,role,grade,section,school_id&limit=500`;
-  const resp = await fetch(url, {
+  const resp = await supabaseFetchWithAnonRetry(url, {
     headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
   }).catch(() => null);
   if (!resp || !resp.ok) return map;
@@ -190,14 +202,14 @@ export function registerAssignmentRoutes(
 
     try {
       const [projRes, profilesMap] = await Promise.all([
-        fetch(`${cfg.url}/rest/v1/assignment_group_projects?select=*&order=created_at.desc&limit=150`, {
+        supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects?select=*&order=created_at.desc&limit=150`, {
           headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
         }),
         fetchUserProfilesMap(cfg),
       ]);
       if (!projRes.ok) {
-        const txt = await projRes.text().catch(() => '');
-        return res.status(projRes.status).json({ success: false, error: txt || 'Failed to load group projects.' });
+        const txt = await readSupabaseErr(projRes, 'Failed to load group projects.');
+        return res.status(projRes.status).json({ success: false, error: txt });
       }
       const rows: any[] = await projRes.json().catch(() => []);
       const visible = (Array.isArray(rows) ? rows : [])
@@ -270,7 +282,7 @@ export function registerAssignmentRoutes(
         status: 'open',
       };
 
-      const ins = await fetch(`${cfg.url}/rest/v1/assignment_group_projects`, {
+      const ins = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects`, {
         method: 'POST',
         headers: {
           apikey: cfg.key,
@@ -281,8 +293,8 @@ export function registerAssignmentRoutes(
         body: JSON.stringify(payload),
       });
       if (!ins.ok) {
-        const errText = await ins.text().catch(() => '');
-        return res.status(ins.status).json({ success: false, error: errText || 'Failed to create group project.' });
+        const errText = await readSupabaseErr(ins, 'Failed to create group project.');
+        return res.status(ins.status).json({ success: false, error: errText });
       }
       const rows: any[] = await ins.json().catch(() => []);
       const created = Array.isArray(rows) && rows[0] ? rows[0] : payload;
@@ -306,11 +318,14 @@ export function registerAssignmentRoutes(
     if (!code) return res.status(400).json({ success: false, error: 'Invite code is required.' });
 
     try {
-      const lookup = await fetch(
+      const lookup = await supabaseFetchWithAnonRetry(
         `${cfg.url}/rest/v1/assignment_group_projects?invite_code=eq.${encodeURIComponent(code)}&select=*&limit=1`,
         { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
       );
-      if (!lookup.ok) return res.status(502).json({ success: false, error: 'Failed to verify invite code.' });
+      if (!lookup.ok) {
+        const errText = await readSupabaseErr(lookup, 'Failed to verify invite code.');
+        return res.status(lookup.status).json({ success: false, error: errText });
+      }
       const rows: any[] = await lookup.json().catch(() => []);
       const proj = Array.isArray(rows) ? rows[0] : null;
       if (!proj) return res.status(404).json({ success: false, error: 'Invalid project invite code.' });
@@ -325,7 +340,7 @@ export function registerAssignmentRoutes(
       }
 
       const nextMembers = Array.from(new Set([...existingMembers, actor.userId]));
-      const upd = await fetch(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(proj.id)}`, {
+      const upd = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(proj.id)}`, {
         method: 'PATCH',
         headers: {
           apikey: cfg.key,
@@ -335,7 +350,10 @@ export function registerAssignmentRoutes(
         },
         body: JSON.stringify({ member_uids: nextMembers, updated_at: new Date().toISOString() }),
       });
-      if (!upd.ok) return res.status(upd.status).json({ success: false, error: 'Could not update project membership.' });
+      if (!upd.ok) {
+        const errText = await readSupabaseErr(upd, 'Could not update project membership.');
+        return res.status(upd.status).json({ success: false, error: errText });
+      }
       const updRows: any[] = await upd.json().catch(() => []);
       const updated = Array.isArray(updRows) && updRows[0] ? updRows[0] : { ...proj, member_uids: nextMembers };
       const profilesMap = await fetchUserProfilesMap(cfg, nextMembers);
@@ -357,10 +375,14 @@ export function registerAssignmentRoutes(
     }
 
     try {
-      const lookup = await fetch(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}&select=*&limit=1`, {
+      const lookup = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}&select=*&limit=1`, {
         headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
       });
-      const rows: any[] = lookup.ok ? await lookup.json().catch(() => []) : [];
+      if (!lookup.ok) {
+        const errText = await readSupabaseErr(lookup, 'Failed to look up group project.');
+        return res.status(lookup.status).json({ success: false, error: errText });
+      }
+      const rows: any[] = await lookup.json().catch(() => []);
       const proj = Array.isArray(rows) ? rows[0] : null;
       if (!proj) return res.status(404).json({ success: false, error: 'Group project not found.' });
 
@@ -386,7 +408,7 @@ export function registerAssignmentRoutes(
       }
       const nextMembers = [...currentMembers, targetMemberUid];
 
-      const upd = await fetch(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}`, {
+      const upd = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}`, {
         method: 'PATCH',
         headers: {
           apikey: cfg.key,
@@ -396,7 +418,10 @@ export function registerAssignmentRoutes(
         },
         body: JSON.stringify({ member_uids: nextMembers, updated_at: new Date().toISOString() }),
       });
-      if (!upd.ok) return res.status(upd.status).json({ success: false, error: 'Failed to add member to group project.' });
+      if (!upd.ok) {
+        const errText = await readSupabaseErr(upd, 'Failed to add member to group project.');
+        return res.status(upd.status).json({ success: false, error: errText });
+      }
       const updRows: any[] = await upd.json().catch(() => []);
       const updated = Array.isArray(updRows) && updRows[0] ? updRows[0] : { ...proj, member_uids: nextMembers };
       return res.json({ success: true, project: hydrateGroupProjectMembers(updated, profilesMap) });
@@ -414,10 +439,14 @@ export function registerAssignmentRoutes(
     const targetMemberUid = String(req.params.memberUid || '').trim();
 
     try {
-      const lookup = await fetch(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}&select=*&limit=1`, {
+      const lookup = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}&select=*&limit=1`, {
         headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
       });
-      const rows: any[] = lookup.ok ? await lookup.json().catch(() => []) : [];
+      if (!lookup.ok) {
+        const errText = await readSupabaseErr(lookup, 'Failed to look up group project.');
+        return res.status(lookup.status).json({ success: false, error: errText });
+      }
+      const rows: any[] = await lookup.json().catch(() => []);
       const proj = Array.isArray(rows) ? rows[0] : null;
       if (!proj) return res.status(404).json({ success: false, error: 'Group project not found.' });
 
@@ -429,7 +458,7 @@ export function registerAssignmentRoutes(
       }
 
       const nextMembers = (Array.isArray(proj.member_uids) ? proj.member_uids.map(String) : []).filter((u) => u !== targetMemberUid);
-      const upd = await fetch(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}`, {
+      const upd = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}`, {
         method: 'PATCH',
         headers: {
           apikey: cfg.key,
@@ -439,7 +468,10 @@ export function registerAssignmentRoutes(
         },
         body: JSON.stringify({ member_uids: nextMembers, updated_at: new Date().toISOString() }),
       });
-      if (!upd.ok) return res.status(upd.status).json({ success: false, error: 'Failed to remove project member.' });
+      if (!upd.ok) {
+        const errText = await readSupabaseErr(upd, 'Failed to remove project member.');
+        return res.status(upd.status).json({ success: false, error: errText });
+      }
       const updRows: any[] = await upd.json().catch(() => []);
       const updated = Array.isArray(updRows) && updRows[0] ? updRows[0] : { ...proj, member_uids: nextMembers };
       const profilesMap = await fetchUserProfilesMap(cfg, nextMembers);
@@ -457,10 +489,14 @@ export function registerAssignmentRoutes(
     const projectId = String(req.params.id || '').trim();
 
     try {
-      const lookup = await fetch(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}&select=*&limit=1`, {
+      const lookup = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}&select=*&limit=1`, {
         headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
       });
-      const rows: any[] = lookup.ok ? await lookup.json().catch(() => []) : [];
+      if (!lookup.ok) {
+        const errText = await readSupabaseErr(lookup, 'Failed to look up group project.');
+        return res.status(lookup.status).json({ success: false, error: errText });
+      }
+      const rows: any[] = await lookup.json().catch(() => []);
       const proj = Array.isArray(rows) ? rows[0] : null;
       if (!proj) return res.status(404).json({ success: false, error: 'Group project not found.' });
       if (proj.created_by !== actor.userId && !isStaffActor(actor)) {
@@ -477,7 +513,7 @@ export function registerAssignmentRoutes(
       if (Array.isArray(req.body?.milestones)) patch.milestones = req.body.milestones;
       if (typeof req.body?.status === 'string') patch.status = req.body.status;
 
-      const upd = await fetch(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}`, {
+      const upd = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_group_projects?id=eq.${encodeURIComponent(projectId)}`, {
         method: 'PATCH',
         headers: {
           apikey: cfg.key,
@@ -487,7 +523,10 @@ export function registerAssignmentRoutes(
         },
         body: JSON.stringify(patch),
       });
-      if (!upd.ok) return res.status(upd.status).json({ success: false, error: 'Failed to update project.' });
+      if (!upd.ok) {
+        const errText = await readSupabaseErr(upd, 'Failed to update project.');
+        return res.status(upd.status).json({ success: false, error: errText });
+      }
       const updRows: any[] = await upd.json().catch(() => []);
       const updated = Array.isArray(updRows) && updRows[0] ? updRows[0] : { ...proj, ...patch };
       const profilesMap = await fetchUserProfilesMap(cfg, updated.member_uids);
@@ -549,7 +588,7 @@ Return strictly valid JSON:
         systemInstruction,
         prompt: `Subject: ${subject}\nTopic: ${topic || 'Notebook Check'}\n\nNotebook Pages:\n${transcriptText.slice(0, 28000)}`,
         jsonMode: true,
-        taskType: 'complex',
+        taskType: 'general',
         modelOverride: typeof modelOverride === 'string' && modelOverride.trim() ? modelOverride.trim() : undefined,
         maxTokens: 8192,
         temperature: 0.25,
@@ -602,11 +641,12 @@ Return strictly valid JSON:
     }
 
     try {
-      const resp = await fetch(`${cfg.url}/rest/v1/notebook_records?select=*&order=recorded_at.desc&limit=300`, {
+      const resp = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/notebook_records?select=*&order=recorded_at.desc&limit=300`, {
         headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
       });
       if (!resp.ok) {
-        return res.status(resp.status).json({ success: false, error: 'Failed to load notebook records.' });
+        const errText = await readSupabaseErr(resp, 'Failed to load notebook records.');
+        return res.status(resp.status).json({ success: false, error: errText });
       }
       const rows: any[] = await resp.json().catch(() => []);
       const filtered = (Array.isArray(rows) ? rows : []).filter((r) => {
@@ -674,7 +714,7 @@ Return strictly valid JSON:
         updated_at: new Date().toISOString(),
       };
 
-      const ins = await fetch(`${cfg.url}/rest/v1/notebook_records`, {
+      const ins = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/notebook_records`, {
         method: 'POST',
         headers: {
           apikey: cfg.key,
@@ -685,8 +725,8 @@ Return strictly valid JSON:
         body: JSON.stringify(payload),
       });
       if (!ins.ok) {
-        const txt = await ins.text().catch(() => '');
-        return res.status(ins.status).json({ success: false, error: txt || 'Failed to save notebook record.' });
+        const txt = await readSupabaseErr(ins, 'Failed to save notebook record.');
+        return res.status(ins.status).json({ success: false, error: txt });
       }
       const rows: any[] = await ins.json().catch(() => []);
       return res.status(201).json({ success: true, record: Array.isArray(rows) && rows[0] ? rows[0] : payload });
@@ -710,10 +750,13 @@ Return strictly valid JSON:
     const statusFilter = String(req.query.status || '').toLowerCase().trim();
 
     try {
-      const resp = await fetch(`${cfg.url}/rest/v1/notebook_records?select=*&order=recorded_at.desc&limit=500`, {
+      const resp = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/notebook_records?select=*&order=recorded_at.desc&limit=500`, {
         headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
       });
-      if (!resp.ok) return res.status(resp.status).json({ success: false, error: 'Failed to aggregate notebook reports.' });
+      if (!resp.ok) {
+        const errText = await readSupabaseErr(resp, 'Failed to aggregate notebook reports.');
+        return res.status(resp.status).json({ success: false, error: errText });
+      }
       const raw: any[] = await resp.json().catch(() => []);
       const rows = (Array.isArray(raw) ? raw : []).filter((r) => {
         if (!sameSchool(r.school_id, actor.schoolId)) return false;
@@ -794,14 +837,19 @@ Return strictly valid JSON:
 
     try {
       const [hwRes, subRes, profilesMap] = await Promise.all([
-        fetch(`${cfg.url}/rest/v1/homework?select=id,title,subject,class_grade,class_section,due_date,given_by,teacher_id,status,max_score,school_id,completed_list,created_at&order=created_at.desc&limit=200`, {
+        supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/homework?select=id,title,subject,class_grade,class_section,due_date,given_by,teacher_id,status,max_score,school_id,completed_list,created_at&order=created_at.desc&limit=200`, {
           headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
         }),
-        fetch(`${cfg.url}/rest/v1/assignment_submissions?select=*&order=submitted_at.desc&limit=500`, {
+        supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_submissions?select=*&order=submitted_at.desc&limit=500`, {
           headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
         }),
         fetchUserProfilesMap(cfg),
       ]);
+
+      if (!hwRes.ok) {
+        const errText = await readSupabaseErr(hwRes, 'Failed to load homework assignments.');
+        return res.status(hwRes.status).json({ success: false, error: errText });
+      }
 
       const hwRowsRaw: any[] = hwRes.ok ? await hwRes.json().catch(() => []) : [];
       const subRowsRaw: any[] = subRes.ok ? await subRes.json().catch(() => []) : [];
@@ -1010,7 +1058,7 @@ Output strictly valid JSON:
         systemInstruction,
         prompt: `Title: ${title}\nSubject: ${subject}\nTarget Grade: ${grade}\n\nAssignment Content:\n${combinedText.slice(0, 28000)}`,
         jsonMode: true,
-        taskType: 'complex',
+        taskType: 'general',
         modelOverride: typeof modelOverride === 'string' && modelOverride.trim() ? modelOverride.trim() : undefined,
         maxTokens: 8192,
         temperature: 0.2,
@@ -1055,10 +1103,13 @@ Output strictly valid JSON:
     }
 
     try {
-      const resp = await fetch(`${cfg.url}/rest/v1/assignment_ai_artifacts?select=*&order=updated_at.desc&limit=100`, {
+      const resp = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_ai_artifacts?select=*&order=updated_at.desc&limit=100`, {
         headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
       });
-      if (!resp.ok) return res.status(resp.status).json({ success: false, error: 'Failed to load assignment drafts.' });
+      if (!resp.ok) {
+        const errText = await readSupabaseErr(resp, 'Failed to load assignment drafts.');
+        return res.status(resp.status).json({ success: false, error: errText });
+      }
       const rows: any[] = await resp.json().catch(() => []);
       const filtered = (Array.isArray(rows) ? rows : []).filter((a) => {
         if (!sameSchool(a.school_id, actor.schoolId)) return false;
@@ -1123,7 +1174,7 @@ Output strictly valid JSON:
         updated_at: new Date().toISOString(),
       };
 
-      const ins = await fetch(`${cfg.url}/rest/v1/assignment_ai_artifacts`, {
+      const ins = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_ai_artifacts`, {
         method: 'POST',
         headers: {
           apikey: cfg.key,
@@ -1134,8 +1185,8 @@ Output strictly valid JSON:
         body: JSON.stringify(payload),
       });
       if (!ins.ok) {
-        const txt = await ins.text().catch(() => '');
-        return res.status(ins.status).json({ success: false, error: txt || 'Failed to save assignment draft.' });
+        const txt = await readSupabaseErr(ins, 'Failed to save assignment draft.');
+        return res.status(ins.status).json({ success: false, error: txt });
       }
       const rows: any[] = await ins.json().catch(() => []);
       return res.status(201).json({ success: true, artifact: Array.isArray(rows) && rows[0] ? rows[0] : payload });
@@ -1157,10 +1208,14 @@ Output strictly valid JSON:
     if (!artifactId) return res.status(400).json({ success: false, error: 'Artifact ID is required.' });
 
     try {
-      const lookup = await fetch(`${cfg.url}/rest/v1/assignment_ai_artifacts?id=eq.${encodeURIComponent(artifactId)}&select=*&limit=1`, {
+      const lookup = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_ai_artifacts?id=eq.${encodeURIComponent(artifactId)}&select=*&limit=1`, {
         headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
       });
-      const rows: any[] = lookup.ok ? await lookup.json().catch(() => []) : [];
+      if (!lookup.ok) {
+        const txt = await readSupabaseErr(lookup, 'Failed to look up draft artifact.');
+        return res.status(lookup.status).json({ success: false, error: txt });
+      }
+      const rows: any[] = await lookup.json().catch(() => []);
       const artifact = Array.isArray(rows) ? rows[0] : null;
       if (!artifact) return res.status(404).json({ success: false, error: 'Draft artifact not found.' });
       if (!sameSchool(artifact.school_id, actor.schoolId)) {
@@ -1206,7 +1261,7 @@ Output strictly valid JSON:
         created_at: new Date().toISOString(),
       };
 
-      const hwIns = await fetch(`${cfg.url}/rest/v1/homework`, {
+      const hwIns = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/homework`, {
         method: 'POST',
         headers: {
           apikey: cfg.key,
@@ -1217,11 +1272,11 @@ Output strictly valid JSON:
         body: JSON.stringify(hwPayload),
       });
       if (!hwIns.ok) {
-        const txt = await hwIns.text().catch(() => '');
-        return res.status(hwIns.status).json({ success: false, error: txt || 'Failed to publish assignment to homework table.' });
+        const txt = await readSupabaseErr(hwIns, 'Failed to publish assignment to homework table.');
+        return res.status(hwIns.status).json({ success: false, error: txt });
       }
 
-      const artUpd = await fetch(`${cfg.url}/rest/v1/assignment_ai_artifacts?id=eq.${encodeURIComponent(artifactId)}`, {
+      const artUpd = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/assignment_ai_artifacts?id=eq.${encodeURIComponent(artifactId)}`, {
         method: 'PATCH',
         headers: {
           apikey: cfg.key,

@@ -11,14 +11,12 @@
 import express from 'express';
 import {
   generateAICompletionWithTelemetry,
-  getGeminiApiKey,
   getGroqApiKey,
-  getMinistralApiKey,
-  getNvidiaNimApiKey,
   getZaiApiKey,
 } from './aiClient';
 import { performControlledWebSearch } from './webSearchEngine';
 import { VEYLENTRA_SESSION_PREFIX, verifyServerSessionToken } from './sessionToken';
+import { supabaseFetchWithAnonRetry, WORKING_ANON_KEY } from './supabaseKeyManager';
 
 export const CANONICAL_DEMO_ROLES: Record<string, { role: string; name: string; email: string; grade?: string; section?: string }> = {
   'demo-super': { role: 'super_admin', name: 'Naitik Kashyap', email: 'naitik.kashyap0015@gmail.com', grade: 'Grade 10', section: 'Astra' },
@@ -324,7 +322,7 @@ export async function resolveVerifiedOrionActor(
 
       let profile: any = null;
       try {
-        const profRes = await fetch(
+        const profRes = await supabaseFetchWithAnonRetry(
           `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,email,role,grade,section,school_id`,
           { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
         ).catch(() => null);
@@ -380,12 +378,23 @@ export async function resolveVerifiedOrionActor(
 
     // 2. Standard Supabase Auth JWT
     try {
-      const userRes = await fetch(`${cfg.url}/auth/v1/user`, {
+      let userRes = await fetch(`${cfg.url}/auth/v1/user`, {
         headers: {
           apikey: cfg.key,
           Authorization: `Bearer ${token}`,
         },
       });
+      if (userRes.status === 401 && cfg.key !== WORKING_ANON_KEY) {
+        const errTxt = await userRes.clone().text().catch(() => '');
+        if (errTxt.toLowerCase().includes('invalid api key') || errTxt.toLowerCase().includes('apikey')) {
+          userRes = await fetch(`${cfg.url}/auth/v1/user`, {
+            headers: {
+              apikey: WORKING_ANON_KEY,
+              Authorization: `Bearer ${token}`,
+            },
+          });
+        }
+      }
       if (!userRes.ok) {
         sawSessionFailure = true;
         continue;
@@ -409,13 +418,19 @@ export async function resolveVerifiedOrionActor(
       ];
       if (email) filterParts.push(`email.eq.${encodeURIComponent(email)}`);
 
-      // Forward the user's Bearer JWT first so strict RLS permits reading own profile, then fallback to cfg.key
+      // Forward the user's Bearer JWT first so strict RLS permits reading own profile, then fallback to WORKING_ANON_KEY / cfg.key
       let profRes = await fetch(
         `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
         { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }
       ).catch(() => null);
-      if (!profRes?.ok) {
+      if (profRes?.status === 401 && cfg.key !== WORKING_ANON_KEY) {
         profRes = await fetch(
+          `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
+          { headers: { apikey: WORKING_ANON_KEY, Authorization: `Bearer ${token}` } }
+        ).catch(() => null);
+      }
+      if (!profRes?.ok) {
+        profRes = await supabaseFetchWithAnonRetry(
           `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
           { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
         ).catch(() => null);
@@ -689,7 +704,7 @@ function parseSafeJsonObject(raw: string): any | null {
 
 async function fetchJsonSafe(url: string, init?: RequestInit): Promise<{ ok: boolean; status: number; data: any; errorText?: string }> {
   try {
-    const resp = await fetch(url, init);
+    const resp = await supabaseFetchWithAnonRetry(url, init);
     const text = await resp.text().catch(() => '');
     let data: any = null;
     try {
@@ -755,9 +770,7 @@ export async function executeOrionServerRequest(params: {
   let modelUsed = '';
   let providerUsed = '';
 
-  const hasAnyProviderKey = Boolean(
-    getZaiApiKey() || getGroqApiKey() || getGeminiApiKey() || getNvidiaNimApiKey() || getMinistralApiKey()
-  );
+  const hasAnyProviderKey = Boolean(getZaiApiKey() || getGroqApiKey());
 
   if (plannedSteps.length === 0) {
     // Try explicit quick-rule first for crisp reliability, and enrich with LLM planner when available

@@ -135,6 +135,7 @@ export async function streamStudentOSAI(
     dataRetrievalLatencyMs?: number;
     webSearchMode?: 'auto' | 'always' | 'force' | 'off';
     images?: { name?: string; mimeType: string; data: string }[];
+    attachments?: { name?: string; mimeType?: string; dataUrl?: string; text?: string }[];
   },
   callbacks: {
     onStatus?: (status: {
@@ -970,6 +971,7 @@ export async function streamAIChatClient(
     modelOverride?: string;
     webSearchMode?: 'auto' | 'always' | 'force' | 'off';
     images?: { name?: string; mimeType: string; data: string }[];
+    attachments?: { name?: string; mimeType?: string; dataUrl?: string; text?: string }[];
   },
   options: {
     signal?: AbortSignal;

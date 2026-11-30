@@ -67,7 +67,7 @@ async function runTests() {
       }
       // Must NOT route free/glm-5.3-flash to zai
       const legacy = classify('Hello', { modelOverride: 'free/glm-5.3-flash' });
-      assert.ok(legacy.provider === 'groq' || legacy.provider === 'ministral', `${label}: glm-5.3-flash must stay on groq/ministral`);
+      assert.equal(legacy.provider, 'groq', `${label}: glm-5.3-flash must stay on groq`);
     }
 
     const prevZai = process.env.ZAI_API_KEY;
@@ -490,7 +490,7 @@ async function runTests() {
     }
 
     const byteWorkspaceSrc = fs.readFileSync(path.join(rootDir, 'src/components/byte/ByteWorkspace.tsx'), 'utf8');
-    assert.ok(byteWorkspaceSrc.includes('Z.ai (GLM-4.7 Flash)'), 'Super Admin selector must expose Z.ai (GLM-4.7 Flash)');
+    assert.ok(byteWorkspaceSrc.includes('GLM-4.7 Flash'), 'Super Admin selector must expose GLM-4.7 Flash');
     assert.ok(byteWorkspaceSrc.includes('value="zai"'), 'Super Admin selector must use zai value');
     assert.ok(!byteWorkspaceSrc.includes('window.prompt('));
     assert.ok(!byteWorkspaceSrc.includes('window.alert('));

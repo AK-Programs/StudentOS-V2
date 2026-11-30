@@ -124,16 +124,16 @@ const MODE_OPTIONS: Array<{
 ];
 
 const PROVIDER_DISPLAY: Record<string, string> = {
-  auto: 'Smart Auto (Free Tier)',
-  zai: 'Z.ai (GLM-4.7-Flash Primary)',
-  'zai/glm-4.5-flash': 'Z.ai (GLM-4.5-Flash Backup)',
-  'zai/glm-4.6v-flash': 'Z.ai (GLM-4.6V-Flash Vision)',
-  groq: 'Groq Free Tier (Auto)',
-  'groq/qwen/qwen3.8-27b': 'Groq · Qwen 3.8 27B (Vision)',
-  'groq/llama-3.3-70b-versatile': 'Groq · Llama 3.3 70B',
-  'gemini/gemini-2.5-flash': 'Google Gemini 2.5 Flash (Vision)',
-  'nvidia/mistral-7b-instruct-v0.3': 'NVIDIA NIM · Mistral-7B-v0.3',
-  ministral: 'Ministral (ministral-8b-2512 · Paid API)',
+  auto: 'Smart Auto (Groq + Z.ai)',
+  zai: 'Z.ai (Auto: GLM-4.5 / 4.7 Flash)',
+  'zai/glm-4.5-flash': 'Z.ai · GLM-4.5 Flash (Fast)',
+  'zai/glm-4.7-flash': 'Z.ai · GLM-4.7 Flash (Detailed)',
+  'zai/glm-4.6v-flash': 'Z.ai · GLM-4.6V Flash (Vision)',
+  groq: 'Groq (Auto)',
+  'groq/llama-3.1-8b-instant': 'Groq · Llama 3.1 8B Instant',
+  'groq/llama-3.3-70b-versatile': 'Groq · Llama 3.3 70B Versatile',
+  'groq/qwen/qwen3.8-27b': 'Groq · Qwen 3.8 27B',
+  'groq/openai/gpt-oss-120b': 'Groq · GPT-OSS 120B',
 };
 
 function isAssistantErrorContent(content?: string): boolean {
@@ -648,7 +648,7 @@ export const ByteWorkspace: React.FC<ByteWorkspaceProps> = ({
                       </select>
                     </div>
 
-                    {/* Super Admin Provider Override (Z.ai, Groq, Gemini, NVIDIA NIM, Paid Ministral) */}
+                    {/* Super Admin Provider Override (Groq & Z.ai only) */}
                     {isSuperAdmin && (
                       <div className="space-y-1.5 pt-2 border-t border-white/10">
                         <label htmlFor="byte-provider-select" className="block text-[11px] font-medium text-indigo-300">
@@ -661,34 +661,34 @@ export const ByteWorkspace: React.FC<ByteWorkspaceProps> = ({
                           className="w-full rounded-xl bg-slate-900 border border-indigo-500/40 px-3 py-2 text-xs text-indigo-100 focus:outline-none focus:border-indigo-400 cursor-pointer"
                         >
                           <option value="auto" className="bg-slate-900 text-white">
-                            Smart Auto (Free Tier)
+                            Smart Auto (Groq + Z.ai)
                           </option>
                           <option value="zai" className="bg-slate-900 text-white">
-                            Z.ai (GLM-4.7 Flash · Primary Free)
+                            Z.ai (Auto: GLM-4.5 / 4.7 Flash)
                           </option>
                           <option value="zai/glm-4.5-flash" className="bg-slate-900 text-white">
-                            Z.ai (GLM-4.5 Flash · Secondary Free)
+                            Z.ai · GLM-4.5 Flash (Fast Normal Replies)
+                          </option>
+                          <option value="zai/glm-4.7-flash" className="bg-slate-900 text-white">
+                            Z.ai · GLM-4.7 Flash (Detailed / Deep)
                           </option>
                           <option value="zai/glm-4.6v-flash" className="bg-slate-900 text-white">
-                            Z.ai (GLM-4.6V Flash · Vision OCR)
+                            Z.ai · GLM-4.6V Flash (Vision OCR)
                           </option>
                           <option value="groq" className="bg-slate-900 text-white">
-                            Groq Free Tier (Auto)
+                            Groq (Auto)
                           </option>
-                          <option value="groq/qwen/qwen3.8-27b" className="bg-slate-900 text-white">
-                            Groq · Qwen 3.8 27B (Vision / Reasoning)
+                          <option value="groq/llama-3.1-8b-instant" className="bg-slate-900 text-white">
+                            Groq · Llama 3.1 8B Instant
                           </option>
                           <option value="groq/llama-3.3-70b-versatile" className="bg-slate-900 text-white">
-                            Groq · Llama 3.3 70B
+                            Groq · Llama 3.3 70B Versatile
                           </option>
-                          <option value="gemini/gemini-2.5-flash" className="bg-slate-900 text-white">
-                            Google Gemini 2.5 Flash (Vision · 65K)
+                          <option value="groq/qwen/qwen3.8-27b" className="bg-slate-900 text-white">
+                            Groq · Qwen 3.8 27B
                           </option>
-                          <option value="nvidia/mistral-7b-instruct-v0.3" className="bg-slate-900 text-white">
-                            NVIDIA NIM · Mistral-7B-v0.3 (Free Prototyping)
-                          </option>
-                          <option value="ministral" className="bg-slate-900 text-white">
-                            Ministral (ministral-8b-2512 · Paid API)
+                          <option value="groq/openai/gpt-oss-120b" className="bg-slate-900 text-white">
+                            Groq · GPT-OSS 120B
                           </option>
                         </select>
                       </div>

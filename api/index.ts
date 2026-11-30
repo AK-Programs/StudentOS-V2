@@ -8,18 +8,18 @@ import crypto from 'crypto';
  * Completely self-contained handler with ZERO top-level ./server imports.
  */
 
-export type AIProviderName = 'groq' | 'ministral' | 'zai';
+export type AIProviderName = 'groq' | 'zai';
 export type TaskComplexityTier = 'short' | 'fast' | 'general' | 'complex' | 'tool';
 
 const GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const MINISTRAL_CHAT_COMPLETIONS_URL = 'https://api.mistral.ai/v1/chat/completions';
 export const ZAI_API_BASE_URL = 'https://api.z.ai/api/paas/v4';
 export const ZAI_CHAT_COMPLETIONS_URL = 'https://api.z.ai/api/paas/v4/chat/completions';
+export const ZAI_LAYOUT_PARSING_URL = 'https://api.z.ai/api/paas/v4/layout_parsing';
 
 export const ZAI_MODEL_ID = 'glm-4.7-flash';
 export const ZAI_SECONDARY_MODEL_ID = 'glm-4.5-flash';
 export const ZAI_VISION_MODEL_ID = 'glm-4.6v-flash';
-export const MISTRAL_CURRENT_MODEL_ID = 'ministral-8b-2512';
+export const ZAI_OCR_MODEL_ID = 'glm-ocr';
 
 const GROQ_MODELS = [
   'llama-3.1-8b-instant',
@@ -28,8 +28,8 @@ const GROQ_MODELS = [
   'qwen/qwen3.8-27b'
 ];
 const GROQ_VISION_MODELS = [
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-  'qwen/qwen3.8-27b'
+  'qwen/qwen3.8-27b',
+  'meta-llama/llama-4-scout-17b-16e-instruct'
 ];
 
 const VEYLENTRA_SESSION_PREFIX = 'vy_sess_';
@@ -113,11 +113,6 @@ function getGroqApiKey(): string {
   return rawKey.trim().replace(/^["']|["']$/g, '');
 }
 
-function getMinistralApiKey(): string {
-  const rawKey = process.env.MINISTRAL_API_KEY || process.env.MISTRAL_API_KEY || '';
-  return rawKey.trim().replace(/^["']|["']$/g, '');
-}
-
 // Security rule: Z.ai key is strictly read from server-side ZAI_API_KEY (never VITE_ZAI_API_KEY).
 export function getZaiApiKey(): string {
   return (process.env.ZAI_API_KEY || '').trim().replace(/^["']|["']$/g, '');
@@ -125,10 +120,24 @@ export function getZaiApiKey(): string {
 
 function isVisionModel(provider: AIProviderName, model: string): boolean {
   const m = model.toLowerCase();
-  if (provider === 'zai') return m.includes('4.6v') || m.includes('4v') || m.includes('vision');
+  if (provider === 'zai') return m.includes('4.6v') || m.includes('4v') || m.includes('ocr') || m.includes('vision');
   if (provider === 'groq') return GROQ_VISION_MODELS.some((vm) => vm.toLowerCase() === m);
-  if (provider === 'ministral') return m.includes('2512') || m.includes('pixtral');
   return false;
+}
+
+function hasExplicitServerlessModelName(override?: string): boolean {
+  const o = String(override || '').trim().toLowerCase();
+  if (!o || o === 'auto' || o === 'zai' || o === 'groq') return false;
+  return (
+    o.includes('glm-4.7') ||
+    o.includes('glm-4.5') ||
+    o.includes('glm-4.6v') ||
+    o.includes('glm-ocr') ||
+    o.includes('llama') ||
+    o.includes('qwen') ||
+    o.includes('gpt-oss') ||
+    o.includes('scout')
+  );
 }
 
 function isShortPrompt(prompt: string): boolean {
@@ -165,8 +174,6 @@ function isLongOrComplexPrompt(
     override.includes('llama') ||
     override.includes('qwen') ||
     override.includes('gpt-oss') ||
-    override.includes('ministral') ||
-    override.includes('mistral') ||
     override === 'zai' ||
     override.startsWith('zai/') ||
     override.includes('glm-4') ||
@@ -174,6 +181,7 @@ function isLongOrComplexPrompt(
     taskType === 'general' ||
     taskType === 'fast' ||
     taskType === 'tool' ||
+    taskType === 'orion_command' ||
     taskType === 'zai'
   ) {
     return false;
@@ -207,43 +215,50 @@ export function classifyTaskComplexity(
   const mode = (options?.mode || '').trim().toLowerCase();
   const override = (options?.modelOverride || '').trim().toLowerCase();
 
-  // 1. Authoritative explicit modelOverride routing (Groq, Ministral, Z.ai only)
-  if (override.includes('groq') || override.includes('llama') || override.includes('qwen') || override.includes('gpt-oss')) {
+  // 1. Authoritative explicit modelOverride routing (Groq + Z.ai only)
+  if (override === 'groq' || override.startsWith('groq/') || override.includes('llama') || override.includes('qwen') || override.includes('gpt-oss')) {
     const { model } = resolveGroqModel(options?.modelOverride);
-    return { provider: 'groq', model, tier: 'short' };
+    return { provider: 'groq', model, tier: taskType === 'complex' ? 'complex' : 'short' };
   }
-  if (override.includes('ministral') || override.includes('mistral')) {
-    return {
-      provider: 'ministral',
-      model: override.includes('14b') ? 'ministral-14b-2512' : override.includes('3b') ? 'ministral-3b-2512' : MISTRAL_CURRENT_MODEL_ID,
-      tier: 'general',
-    };
-  }
-  if (override === 'zai' || override.startsWith('zai/') || override.includes('glm-4') || taskType === 'zai') {
-    const model = override.includes('4.6v') ? ZAI_VISION_MODEL_ID : override.includes('4.5') ? ZAI_SECONDARY_MODEL_ID : ZAI_MODEL_ID;
-    return { provider: 'zai', model, tier: taskType === 'complex' ? 'complex' : 'general' };
+  if (override === 'zai' || override.startsWith('zai/') || override.includes('glm-4') || override.includes('glm-ocr')) {
+    const model = override.includes('4.6v')
+      ? ZAI_VISION_MODEL_ID
+      : override.includes('4.7')
+      ? ZAI_MODEL_ID
+      : override.includes('4.5')
+      ? ZAI_SECONDARY_MODEL_ID
+      : (taskType === 'complex' ? ZAI_MODEL_ID : ZAI_SECONDARY_MODEL_ID);
+    return { provider: 'zai', model, tier: model === ZAI_MODEL_ID ? 'complex' : 'general' };
   }
 
-  // 2. Free Auto Routing (never defaults to paid Mistral endpoints)
+  // 2. Fast Auto Routing: short -> Groq, normal/tool/orion -> glm-4.5-flash, detailed/complex -> glm-4.7-flash
+  if (taskType === 'zai') {
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' };
+  }
   if (taskType === 'complex' && !isShortPrompt(clean)) {
     return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' };
   }
-  if (taskType === 'short') {
-    const { model } = resolveGroqModel(options?.modelOverride);
-    return { provider: 'groq', model, tier: 'short' };
+  if (taskType === 'short' || taskType === 'fast') {
+    if (getGroqApiKey()) {
+      const { model } = resolveGroqModel(options?.modelOverride);
+      return { provider: 'groq', model, tier: taskType as TaskComplexityTier };
+    }
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'fast' };
   }
   if (taskType === 'general') {
-    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'general' };
-  }
-  if (taskType === 'fast') {
-    const { model } = resolveGroqModel(options?.modelOverride);
-    return { provider: 'groq', model, tier: 'fast' };
+    return getZaiApiKey()
+      ? { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' }
+      : { provider: 'groq', model: 'llama-3.3-70b-versatile', tier: 'general' };
   }
   if (taskType === 'tool' || taskType === 'orion_command') {
-    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'tool' };
+    return getZaiApiKey()
+      ? { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'tool' }
+      : { provider: 'groq', model: 'llama-3.3-70b-versatile', tier: 'tool' };
   }
   if (isLongOrComplexPrompt(clean, options)) {
-    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' };
+    return getZaiApiKey()
+      ? { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' }
+      : { provider: 'groq', model: 'llama-3.3-70b-versatile', tier: 'complex' };
   }
   if (
     endpoint.includes('json') ||
@@ -254,15 +269,23 @@ export function classifyTaskComplexity(
     lower.includes('raw json format') ||
     lower.includes('structured output')
   ) {
-    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'tool' };
+    return getZaiApiKey()
+      ? { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'tool' }
+      : { provider: 'groq', model: 'llama-3.3-70b-versatile', tier: 'tool' };
   }
   if (mode === 'short') {
-    return { provider: 'groq', model: getNextGroqModel(), tier: 'short' };
+    return getGroqApiKey()
+      ? { provider: 'groq', model: 'llama-3.1-8b-instant', tier: 'short' }
+      : { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'short' };
   }
-  if (mode === 'general') {
-    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'general' };
+  if (isShortPrompt(clean) && mode !== 'general') {
+    return getGroqApiKey()
+      ? { provider: 'groq', model: getNextGroqModel(), tier: 'short' }
+      : { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'fast' };
   }
-  return { provider: 'groq', model: getNextGroqModel(), tier: 'fast' };
+  return getZaiApiKey()
+    ? { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' }
+    : { provider: 'groq', model: getNextGroqModel(), tier: 'general' };
 }
 
 /**
@@ -403,8 +426,8 @@ function isZaiTransientError(status: number, bodyText: string): boolean {
 }
 
 function getGroqMaxCompletionTokens(model: string, requested?: number): number {
-  const cap = model.includes('llama-3.1-8b') ? 16384 : model.includes('gpt-oss') || model.includes('qwen') ? 16384 : 32768;
-  return requested ? Math.min(Math.max(requested, 300), cap) : Math.min(8192, cap);
+  const cap = model.includes('llama-3.1-8b') ? 8192 : model.includes('gpt-oss') || model.includes('qwen') ? 16384 : 32768;
+  return requested ? Math.min(Math.max(requested, 300), cap) : Math.min(1536, cap);
 }
 
 async function callGroqCompletion(
@@ -431,7 +454,8 @@ async function callGroqCompletion(
 }> {
   const apiKey = getGroqApiKey();
   const hasImages = Boolean(options.images && options.images.length > 0);
-  const primaryModel = hasImages && !isVisionModel('groq', options.initialModel)
+  const isExplicitModel = hasExplicitServerlessModelName(options.modelOverride);
+  const primaryModel = hasImages && !isVisionModel('groq', options.initialModel) && !isExplicitModel
     ? GROQ_VISION_MODELS[0]
     : (options.initialModel || getNextGroqModel());
 
@@ -446,7 +470,7 @@ async function callGroqCompletion(
   const start = Date.now();
   const messages = buildChatMessages(systemPrompt, history, prompt, options.images);
   const pool = hasImages ? GROQ_VISION_MODELS : GROQ_MODELS;
-  const candidateModels = [primaryModel, ...pool.filter((m) => m !== primaryModel)];
+  const candidateModels = isExplicitModel ? [primaryModel] : [primaryModel, ...pool.filter((m) => m !== primaryModel)];
 
   let lastStatus = 500;
   let lastErrorText = 'Groq request failed';
@@ -486,7 +510,7 @@ async function callGroqCompletion(
         const rawErr = await resp.text().catch(() => '');
         lastStatus = resp.status;
         lastErrorText = rawErr || resp.statusText || 'Groq request failed';
-        if (resp.status === 401 || resp.status === 403) break;
+        if (resp.status === 401 || resp.status === 403 || isExplicitModel) break;
         continue;
       }
 
@@ -524,115 +548,13 @@ async function callGroqCompletion(
   throw err;
 }
 
-async function callMinistralCompletion(
-  prompt: string,
-  systemPrompt: string | undefined,
-  history: any[] = [],
-  options?: {
-    model?: string;
-    jsonMode?: boolean;
-    maxTokens?: number;
-    requestId?: string;
-    timeoutMs?: number;
-    images?: { name?: string; mimeType: string; data: string }[];
-  }
-): Promise<{
-  text: string;
-  providerUsed: 'ministral';
-  modelUsed: string;
-  tier: 'general';
-  totalMs: number;
-  finishReason?: string;
-  truncated?: boolean;
-}> {
-  const apiKey = getMinistralApiKey();
-  const effectiveModel = options?.model || MISTRAL_CURRENT_MODEL_ID;
-
-  if (!apiKey) {
-    const err: any = new Error('MINISTRAL_API_KEY is not configured. Official Ministral API models (ministral-8b-2512) require a paid Mistral billing plan; select Auto, Z.ai, or Groq for free inference.');
-    err.status = 500;
-    err.providerUsed = 'ministral';
-    err.modelUsed = effectiveModel;
-    throw err;
-  }
-
-  const start = Date.now();
-  const messages = buildChatMessages(systemPrompt, history, prompt, options?.images);
-  const effectiveMaxTokens = options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 32768) : 8192;
-  const timeoutMs = options?.timeoutMs || 35000;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const resp = await fetch(MINISTRAL_CHAT_COMPLETIONS_URL, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify({
-        model: effectiveModel,
-        messages,
-        temperature: 0.6,
-        max_tokens: effectiveMaxTokens,
-        ...(options?.jsonMode ? { response_format: { type: 'json_object' } } : {})
-      }),
-      signal: controller.signal
-    });
-
-    clearTimeout(timeout);
-
-    if (!resp.ok) {
-      const rawErr = await resp.text().catch(() => '');
-      const err: any = new Error(`Ministral (${effectiveModel}) HTTP ${resp.status}: ${rawErr || resp.statusText || 'Ministral request failed'}`);
-      err.status = resp.status;
-      err.providerUsed = 'ministral';
-      err.modelUsed = effectiveModel;
-      throw err;
-    }
-
-    const data = await resp.json();
-    const choice = data?.choices?.[0];
-    const text = extractTextFromChoiceMessage(choice, data);
-    const finishReason = choice?.finish_reason || data?.finish_reason || 'stop';
-
-    if (!text) {
-      const err: any = new Error(`Ministral HTTP 200 returned empty content (finish_reason=${finishReason})`);
-      err.status = 502;
-      err.providerUsed = 'ministral';
-      err.modelUsed = effectiveModel;
-      throw err;
-    }
-
-    return {
-      text: text.trim(),
-      providerUsed: 'ministral',
-      modelUsed: effectiveModel,
-      tier: 'general',
-      totalMs: Date.now() - start,
-      finishReason,
-      truncated: finishReason === 'length'
-    };
-  } catch (fetchErr: any) {
-    clearTimeout(timeout);
-    if (fetchErr?.providerUsed === 'ministral') throw fetchErr;
-    const isTimeout = fetchErr?.name === 'AbortError' || fetchErr?.message?.includes('aborted');
-    const err: any = new Error(isTimeout ? `Ministral request timed out after ${Math.round(timeoutMs / 1000)}s` : (fetchErr?.message || 'Ministral network error'));
-    err.status = isTimeout ? 504 : (fetchErr?.status || 502);
-    err.providerUsed = 'ministral';
-    err.modelUsed = effectiveModel;
-    throw err;
-  }
-}
-
 async function callZaiCompletion(
   prompt: string,
   systemPrompt: string | undefined,
   history: any[] = [],
   options?: {
     model?: string;
+    modelOverride?: string;
     jsonMode?: boolean;
     maxTokens?: number;
     requestId?: string;
@@ -653,7 +575,8 @@ async function callZaiCompletion(
 }> {
   const apiKey = getZaiApiKey();
   const hasImages = Boolean(options?.images && options.images.length > 0);
-  const requestedModel = options?.model || (hasImages ? ZAI_VISION_MODEL_ID : ZAI_MODEL_ID);
+  const requestedModel = options?.model || (hasImages ? ZAI_VISION_MODEL_ID : ZAI_SECONDARY_MODEL_ID);
+  const isExplicitModel = hasExplicitServerlessModelName(options?.modelOverride);
 
   if (!apiKey) {
     const err: any = new Error('ZAI_API_KEY environment variable is not configured on the server.');
@@ -664,7 +587,7 @@ async function callZaiCompletion(
   }
 
   if (hasImages && !isVisionModel('zai', requestedModel)) {
-    const err: any = new Error(`Model "${requestedModel}" is text-only; image inputs require Z.ai vision model "${ZAI_VISION_MODEL_ID}".`);
+    const err: any = new Error(`Model "${requestedModel}" is text-only; image inputs require Z.ai vision model "${ZAI_VISION_MODEL_ID}" or GLM-OCR.`);
     err.status = 400;
     err.providerUsed = 'zai';
     err.modelUsed = requestedModel;
@@ -673,10 +596,14 @@ async function callZaiCompletion(
 
   const start = Date.now();
   const messages = buildChatMessages(systemPrompt, history, prompt, options?.images);
-  const effectiveMaxTokens = options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 65536) : 16384;
-  const timeoutMs = options?.timeoutMs || 40000;
+  const modelCap = requestedModel === ZAI_MODEL_ID ? 131072 : requestedModel === ZAI_VISION_MODEL_ID ? 16384 : 98304;
+  const defaultTokens = requestedModel === ZAI_MODEL_ID ? 16384 : 8192;
+  const effectiveMaxTokens = options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), modelCap) : defaultTokens;
+  const timeoutMs = options?.timeoutMs || 45000;
   const modelsToTry = hasImages
     ? [ZAI_VISION_MODEL_ID]
+    : isExplicitModel
+    ? [requestedModel]
     : (requestedModel === ZAI_SECONDARY_MODEL_ID ? [ZAI_SECONDARY_MODEL_ID] : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID]);
 
   let totalRetries = 0;
@@ -772,6 +699,132 @@ async function callZaiCompletion(
   throw lastError || Object.assign(new Error('All configured Z.ai models failed.'), { status: 502, providerUsed: 'zai', modelUsed: modelsToTry[modelsToTry.length - 1] });
 }
 
+function extractServerlessGlmOcrText(data: any): string {
+  if (!data) return '';
+  if (typeof data === 'string') return data.trim();
+  if (typeof data.md_results === 'string' && data.md_results.trim()) return data.md_results.trim();
+  if (typeof data.markdown === 'string' && data.markdown.trim()) return data.markdown.trim();
+  if (typeof data.text === 'string' && data.text.trim()) return data.text.trim();
+  if (typeof data.content === 'string' && data.content.trim()) return data.content.trim();
+  if (Array.isArray(data.layout_details)) {
+    const joined = data.layout_details.map((page: any, idx: number) => {
+      if (typeof page === 'string') return page.trim();
+      if (Array.isArray(page)) {
+        const blocks = page.map((b: any) => String(b?.content || b?.text || b?.md || '').trim()).filter(Boolean).join('\n');
+        return blocks ? `[Page ${idx + 1}]\n${blocks}` : '';
+      }
+      const single = String(page?.md_results || page?.content || page?.text || '').trim();
+      return single ? `[Page ${Number(page?.page_num || idx + 1)}]\n${single}` : '';
+    }).filter(Boolean).join('\n\n');
+    if (joined.trim()) return joined.trim();
+  }
+  if (Array.isArray(data.pages)) {
+    const joined = data.pages.map((p: any, idx: number) => {
+      const t = String(p?.md_results || p?.markdown || p?.content || p?.text || '').trim();
+      return t ? `[Page ${Number(p?.pageNumber || p?.page || idx + 1)}]\n${t}` : '';
+    }).filter(Boolean).join('\n\n');
+    if (joined.trim()) return joined.trim();
+  }
+  if (data.data && data.data !== data) return extractServerlessGlmOcrText(data.data);
+  return extractTextFromChoiceMessage(data?.choices?.[0], data);
+}
+
+async function runServerlessGlmOcrLayoutParsing(
+  fileInput: string,
+  options?: { name?: string; mimeType?: string; modelOverride?: string }
+): Promise<{ ok: boolean; text: string; providerUsed?: AIProviderName; modelUsed?: string; error?: string }> {
+  const cleanFile = String(fileInput || '').trim();
+  if (!cleanFile) return { ok: false, text: '', error: 'No file content or URL provided for OCR.' };
+  const label = String(options?.name || 'Document').trim();
+  const isImageInput =
+    cleanFile.startsWith('data:image/') ||
+    String(options?.mimeType || '').startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp)(\?|$)/i.test(cleanFile);
+
+  if (hasExplicitServerlessModelName(options?.modelOverride) && !String(options?.modelOverride).toLowerCase().includes('glm-ocr')) {
+    if (!isImageInput) {
+      return { ok: false, text: '', error: `Explicit model "${options?.modelOverride}" only reads images directly. Use Auto or GLM-OCR for PDFs.` };
+    }
+    try {
+      const vOut = await callRoutedCompletion(
+        `Transcribe all text, equations, and diagram annotations from "${label}".`,
+        'You are an exact academic OCR engine. Transcribe all visible text, formulas (LaTeX), and tables without inventing content. If unreadable, reply [UNREADABLE].',
+        [],
+        { images: [{ name: label, mimeType: options?.mimeType || 'image/jpeg', data: cleanFile }], modelOverride: options?.modelOverride, maxTokens: 8192 }
+      );
+      const txt = String(vOut.text || '').trim();
+      if (!txt || txt.startsWith('[UNREADABLE]')) return { ok: false, text: '', error: `The file "${label}" could not be read clearly.` };
+      return { ok: true, text: txt, providerUsed: vOut.providerUsed, modelUsed: vOut.modelUsed };
+    } catch (e: any) {
+      return { ok: false, text: '', error: e?.message || `Vision OCR failed for "${label}".` };
+    }
+  }
+
+  const zaiKey = getZaiApiKey();
+  let lastOcrError = '';
+  if (zaiKey) {
+    const filePayload = cleanFile.startsWith('data:') || /^https?:\/\//i.test(cleanFile)
+      ? cleanFile
+      : `data:${options?.mimeType || 'image/jpeg'};base64,${cleanFile}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 45000);
+    try {
+      const resp = await fetch(ZAI_LAYOUT_PARSING_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${zaiKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ model: ZAI_OCR_MODEL_ID, file: filePayload }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        const extracted = extractServerlessGlmOcrText(data);
+        if (extracted.trim()) return { ok: true, text: extracted.trim(), providerUsed: 'zai', modelUsed: ZAI_OCR_MODEL_ID };
+        lastOcrError = 'GLM-OCR returned no readable text.';
+      } else {
+        const errBody = await resp.text().catch(() => '');
+        lastOcrError = `GLM-OCR HTTP ${resp.status}: ${errBody.slice(0, 200) || resp.statusText}`;
+      }
+    } catch (e: any) {
+      clearTimeout(timer);
+      lastOcrError = e?.message || 'GLM-OCR request failed.';
+    }
+  }
+
+  if (isImageInput) {
+    if (zaiKey) {
+      try {
+        const zOut = await callZaiCompletion(
+          `Transcribe every word, heading, question, equation (LaTeX), table, and diagram label visible in "${label}". Never invent missing text. If unreadable, reply [UNREADABLE].`,
+          'You are an exact academic OCR and diagram transcription engine.',
+          [],
+          { model: ZAI_VISION_MODEL_ID, modelOverride: ZAI_VISION_MODEL_ID, images: [{ name: label, mimeType: options?.mimeType || 'image/jpeg', data: cleanFile }], maxTokens: 8192 }
+        );
+        const txt = String(zOut.text || '').trim();
+        if (txt && !txt.startsWith('[UNREADABLE]')) return { ok: true, text: txt, providerUsed: 'zai', modelUsed: ZAI_VISION_MODEL_ID };
+      } catch (e: any) {
+        lastOcrError = e?.message || lastOcrError;
+      }
+    }
+    if (getGroqApiKey()) {
+      try {
+        const gOut = await callGroqCompletion(
+          `Transcribe all readable text, formulas, and labels from "${label}". Never invent illegible text.`,
+          'You are an exact academic OCR engine.',
+          [],
+          { initialModel: 'qwen/qwen3.8-27b', modelOverride: 'qwen/qwen3.8-27b', images: [{ name: label, mimeType: options?.mimeType || 'image/jpeg', data: cleanFile }], maxTokens: 8192 }
+        );
+        const txt = String(gOut.text || '').trim();
+        if (txt && !txt.startsWith('[UNREADABLE]')) return { ok: true, text: txt, providerUsed: 'groq', modelUsed: gOut.modelUsed };
+      } catch (e: any) {
+        lastOcrError = e?.message || lastOcrError;
+      }
+    }
+  }
+
+  return { ok: false, text: '', error: lastOcrError || `Could not extract readable text from "${label}".` };
+}
+
 export async function callRoutedCompletion(
   prompt: string,
   systemPrompt?: string,
@@ -799,21 +852,21 @@ export async function callRoutedCompletion(
   fallbackTriggered?: boolean;
   fallbackFromModel?: string;
 }> {
-  const { provider, model: classifiedModel, tier } = classifyTaskComplexity(prompt, options);
+  const { provider, model: classifiedModel } = classifyTaskComplexity(prompt, options);
   const hasImages = Boolean(options?.images && options.images.length > 0);
   const overrideRaw = String(options?.modelOverride || '').trim();
   const explicitProvider = Boolean(overrideRaw && overrideRaw.toLowerCase() !== 'auto');
+  const explicitModel = hasExplicitServerlessModelName(overrideRaw);
 
   if (hasImages) {
     if (explicitProvider && !isVisionModel(provider, classifiedModel)) {
       throw Object.assign(
-        new Error(`The selected model "${classifiedModel}" (${provider}) is text-only and cannot read images. Select Z.ai GLM-4.6V Flash, Groq Vision, or Auto.`),
+        new Error(`The selected model "${classifiedModel}" (${provider}) is text-only and cannot read images. Select GLM-OCR, Z.ai GLM-4.6V Flash, Groq Qwen 3.8 Vision, or Auto.`),
         { status: 400, providerUsed: provider, modelUsed: classifiedModel }
       );
     }
     if (explicitProvider && provider === 'zai') return await callZaiCompletion(prompt, systemPrompt, history, { model: ZAI_VISION_MODEL_ID, ...options });
     if (explicitProvider && provider === 'groq') return await callGroqCompletion(prompt, systemPrompt, history, { initialModel: classifiedModel, ...options });
-    if (explicitProvider && provider === 'ministral') return await callMinistralCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
 
     // Auto vision routing: Z.ai glm-4.6v-flash -> Groq Vision
     if (getZaiApiKey()) {
@@ -827,20 +880,17 @@ export async function callRoutedCompletion(
     throw Object.assign(new Error('No vision-capable AI provider key is configured on the server.'), { status: 500 });
   }
 
-  // Z.ai strictly stays inside Z.ai (glm-4.7-flash -> glm-4.5-flash) and never cross-falls back to Groq or Ministral
+  // Strictly honor explicit Super Admin provider/model overrides with no silent cross-provider fallback
   if (provider === 'zai') {
     return await callZaiCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
-  }
-  if (provider === 'ministral') {
-    return await callMinistralCompletion(prompt, systemPrompt, history, { model: classifiedModel, ...options });
   }
 
   try {
     return await callGroqCompletion(prompt, systemPrompt, history, { initialModel: classifiedModel, ...options });
   } catch (groqErr: any) {
-    if (explicitProvider) throw groqErr;
+    if (explicitProvider || explicitModel) throw groqErr;
     if (getZaiApiKey()) {
-      return await callZaiCompletion(prompt, systemPrompt, history, options);
+      return await callZaiCompletion(prompt, systemPrompt, history, { model: ZAI_SECONDARY_MODEL_ID, ...options });
     }
     throw groqErr;
   }
@@ -867,6 +917,7 @@ async function streamRoutedCompletion(
   const hasImages = Boolean(options.images && options.images.length > 0);
   const explicitOverride = String(options.modelOverride || '').trim();
   const isExplicit = Boolean(explicitOverride && explicitOverride.toLowerCase() !== 'auto');
+  const isExplicitModel = hasExplicitServerlessModelName(explicitOverride);
 
   if (hasImages && isExplicit && !isVisionModel(provider, classifiedModel)) {
     return sendJson(res, 400, {
@@ -880,7 +931,6 @@ async function streamRoutedCompletion(
 
   const targets: { provider: AIProviderName; targetUrl: string; apiKey: string; candidateModels: string[] }[] = [];
   const groqKey = getGroqApiKey();
-  const ministralKey = getMinistralApiKey();
   const zaiKey = getZaiApiKey();
 
   if (provider === 'zai') {
@@ -891,12 +941,10 @@ async function streamRoutedCompletion(
         apiKey: zaiKey,
         candidateModels: hasImages
           ? [ZAI_VISION_MODEL_ID]
+          : isExplicitModel
+          ? [classifiedModel]
           : (classifiedModel === ZAI_SECONDARY_MODEL_ID ? [ZAI_SECONDARY_MODEL_ID] : [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID]),
       });
-    }
-  } else if (provider === 'ministral') {
-    if (ministralKey) {
-      targets.push({ provider: 'ministral', targetUrl: MINISTRAL_CHAT_COMPLETIONS_URL, apiKey: ministralKey, candidateModels: [classifiedModel] });
     }
   } else {
     if (hasImages && !isExplicit && zaiKey) {
@@ -905,10 +953,15 @@ async function streamRoutedCompletion(
     if (groqKey) {
       const pool = hasImages ? GROQ_VISION_MODELS : GROQ_MODELS;
       const primaryModel = isVisionModel('groq', classifiedModel) || !hasImages ? classifiedModel : pool[0];
-      targets.push({ provider: 'groq', targetUrl: GROQ_CHAT_COMPLETIONS_URL, apiKey: groqKey, candidateModels: [primaryModel, ...pool.filter((m) => m !== primaryModel)] });
+      targets.push({
+        provider: 'groq',
+        targetUrl: GROQ_CHAT_COMPLETIONS_URL,
+        apiKey: groqKey,
+        candidateModels: isExplicitModel ? [primaryModel] : [primaryModel, ...pool.filter((m) => m !== primaryModel)],
+      });
     }
-    if (!isExplicit && !hasImages && zaiKey) {
-      targets.push({ provider: 'zai', targetUrl: ZAI_CHAT_COMPLETIONS_URL, apiKey: zaiKey, candidateModels: [ZAI_MODEL_ID, ZAI_SECONDARY_MODEL_ID] });
+    if (!isExplicit && !isExplicitModel && !hasImages && zaiKey) {
+      targets.push({ provider: 'zai', targetUrl: ZAI_CHAT_COMPLETIONS_URL, apiKey: zaiKey, candidateModels: [ZAI_SECONDARY_MODEL_ID] });
     }
   }
 
@@ -955,7 +1008,11 @@ async function streamRoutedCompletion(
       const streamTimeout = setTimeout(() => streamController.abort(), 35000);
       const tokenField = target.provider === 'groq'
         ? { max_completion_tokens: getGroqMaxCompletionTokens(activeModel, options.maxTokens) }
-        : { max_tokens: options.maxTokens ? Math.min(Math.max(options.maxTokens, 300), 65536) : 16384 };
+        : {
+            max_tokens: options.maxTokens
+              ? Math.min(Math.max(options.maxTokens, 300), activeModel === ZAI_MODEL_ID ? 131072 : 98304)
+              : (activeModel === ZAI_MODEL_ID ? 16384 : 8192),
+          };
 
       try {
         const resp = await fetch(target.targetUrl, {
@@ -1544,6 +1601,9 @@ function getServerlessSupabaseConfig(): { url: string; key: string } {
   if (serviceRoleKey && !isServerlessKeyInvalid(serviceRoleKey) && serverlessVerifiedServiceKeys.has(serviceRoleKey)) {
     return { url, key: serviceRoleKey };
   }
+  if (!url || url.includes('zwpoutanhsujezglbson')) {
+    return { url, key: DEFAULT_SERVERLESS_ANON_KEY };
+  }
   const candidates = [
     process.env.SUPABASE_ANON_KEY,
     process.env.VITE_SUPABASE_ANON_KEY,
@@ -1877,9 +1937,14 @@ async function resolveServerlessSchoolActor(
     }
 
     // Standard Supabase Auth Bearer JWT
-    const uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+    let uRes = await fetch(`${cfg.url}/auth/v1/user`, {
       headers: { apikey: cfg.key, Authorization: `Bearer ${token}` },
     }).catch(() => null);
+    if (uRes?.status === 401 && cfg.key !== DEFAULT_SERVERLESS_ANON_KEY) {
+      uRes = await fetch(`${cfg.url}/auth/v1/user`, {
+        headers: { apikey: DEFAULT_SERVERLESS_ANON_KEY, Authorization: `Bearer ${token}` },
+      }).catch(() => null);
+    }
     if (!uRes || !uRes.ok) {
       sawSessionFailure = true;
       continue;
@@ -1902,10 +1967,16 @@ async function resolveServerlessSchoolActor(
     const filterParts = [`id.eq.${encodeURIComponent(user.id)}`, `uid.eq.${encodeURIComponent(user.id)}`];
     if (email) filterParts.push(`email.eq.${encodeURIComponent(email)}`);
 
-    let pRes = await fetchServerlessSupabaseWithAnonRetry(
+    let pRes = await fetch(
       `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
       { headers: { apikey: cfg.key, Authorization: `Bearer ${token}` } }
     ).catch(() => null);
+    if (pRes?.status === 401 && cfg.key !== DEFAULT_SERVERLESS_ANON_KEY) {
+      pRes = await fetch(
+        `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
+        { headers: { apikey: DEFAULT_SERVERLESS_ANON_KEY, Authorization: `Bearer ${token}` } }
+      ).catch(() => null);
+    }
     if (!pRes?.ok) {
       pRes = await fetchServerlessSupabaseWithAnonRetry(
         `${cfg.url}/rest/v1/user_profiles?or=(${filterParts.join(',')})&select=id,uid,name,role,grade,section,school_id`,
@@ -1962,9 +2033,14 @@ function normalizeServerlessCohortToken(val?: string | null): string {
   return String(val || '').toLowerCase().replace(/^(grade|class|sec|section)\s+/i, '').trim();
 }
 
+function isServerlessUniversalCohort(t: string): boolean {
+  return !t || t === 'all' || t === 'all grades' || t === 'all sections' || t === 'entire school' || t === 'school-wide' || t === 'everyone' || t === 'none';
+}
+
 function isServerlessMaterialAuthorized(mat: any, actor: ServerlessActor): boolean {
   const role = actor.role.toLowerCase().trim();
   if (role === 'parent' || role === 'guardian') return false;
+  if (String(mat?.type || '').toLowerCase().trim() === 'broadcast') return false;
   const matSchool = String(mat?.school_id || '').trim();
   const actorSchool = String(actor.schoolId || '').trim();
   if (matSchool && actorSchool && matSchool !== 'default_school' && actorSchool !== 'default_school' && matSchool !== actorSchool) {
@@ -1977,10 +2053,10 @@ function isServerlessMaterialAuthorized(mat: any, actor: ServerlessActor): boole
   if (vis === 'staff' || vis === 'teachers' || vis === 'faculty_only' || vis === 'private') return false;
   const matGrade = normalizeServerlessCohortToken(mat?.grade || mat?.class_grade);
   const actorGrade = normalizeServerlessCohortToken(actor.grade);
-  if (matGrade && matGrade !== 'all' && matGrade !== 'all grades' && actorGrade && matGrade !== actorGrade) return false;
+  if (!isServerlessUniversalCohort(matGrade) && actorGrade && matGrade !== actorGrade) return false;
   const matSec = normalizeServerlessCohortToken(mat?.section || mat?.class_section);
   const actorSec = normalizeServerlessCohortToken(actor.section);
-  if (matSec && matSec !== 'all' && matSec !== 'all sections' && actorSec && matSec !== actorSec) return false;
+  if (!isServerlessUniversalCohort(matSec) && actorSec && matSec !== actorSec) return false;
   return true;
 }
 
@@ -2058,13 +2134,12 @@ export default async function handler(req: any, res: any) {
       provider: 'multi-provider',
       groqModels: GROQ_MODELS,
       groqVisionModels: GROQ_VISION_MODELS,
-      ministralModel: MISTRAL_CURRENT_MODEL_ID,
       zaiModel: ZAI_MODEL_ID,
       zaiSecondaryModel: ZAI_SECONDARY_MODEL_ID,
       zaiVisionModel: ZAI_VISION_MODEL_ID,
+      zaiOcrModel: ZAI_OCR_MODEL_ID,
       zaiConfigured: Boolean(getZaiApiKey()),
       groqConfigured: Boolean(getGroqApiKey()),
-      ministralConfigured: Boolean(getMinistralApiKey()),
       runtime: 'vercel-serverless'
     });
   }
@@ -2073,9 +2148,10 @@ export default async function handler(req: any, res: any) {
     return sendJson(res, 200, {
       success: true,
       providers: [
-        { id: 'zai', label: 'Z.ai GLM-4.7-Flash (Primary Free)', model: ZAI_MODEL_ID, visionModel: ZAI_VISION_MODEL_ID, configured: Boolean(getZaiApiKey()) },
-        { id: 'groq', label: 'Groq Free Tier', model: 'llama-3.1-8b-instant', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) },
-        { id: 'ministral', label: 'Mistral Official (ministral-8b-2512 · Paid API)', model: MISTRAL_CURRENT_MODEL_ID, configured: Boolean(getMinistralApiKey()), paid: true }
+        { id: 'zai/glm-4.5-flash', label: 'Z.ai GLM-4.5 Flash (Fast Normal Answers)', model: ZAI_SECONDARY_MODEL_ID, configured: Boolean(getZaiApiKey()) },
+        { id: 'zai/glm-4.7-flash', label: 'Z.ai GLM-4.7 Flash (Detailed / Complex)', model: ZAI_MODEL_ID, configured: Boolean(getZaiApiKey()) },
+        { id: 'zai/glm-4.6v-flash', label: 'Z.ai GLM-4.6V Flash (Vision)', model: ZAI_VISION_MODEL_ID, configured: Boolean(getZaiApiKey()) },
+        { id: 'groq', label: 'Groq Free Tier', model: 'llama-3.1-8b-instant', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) }
       ],
       requestId
     });
@@ -2282,31 +2358,61 @@ Schema:
     return sendJson(res, 200, { success: true, text: recognizedText, requestId });
   }
 
-  // 2.7 Multi-page Vision OCR endpoint
+  // 2.7 Multi-page Vision OCR endpoint (Uses GLM-OCR layout_parsing first)
   if (pathname === '/api/ai/vision-ocr' || pathname === '/api/ai/vision-ocr/') {
     const body = await parseJsonBody(req);
-    const { pages = [], images = [], subject = 'General', modelOverride } = body;
-    const rawItems: Array<{ pageNumber: number; dataUrl: string }> = Array.isArray(pages) && pages.length > 0
-      ? pages.map((p: any, idx: number) => ({ pageNumber: Number(p?.pageNumber) || idx + 1, dataUrl: String(p?.imageDataUrl || p?.dataUrl || p?.image || '') })).filter((p) => p.dataUrl)
-      : (Array.isArray(images) ? images : []).map((img: any, idx: number) => ({ pageNumber: idx + 1, dataUrl: String(typeof img === 'string' ? img : img?.data || '') })).filter((p) => p.dataUrl);
-    if (rawItems.length === 0) return sendJson(res, 400, { success: false, error: 'At least one page image is required for OCR.', requestId });
-    const extractedPages: Array<{ pageNumber: number; text: string; providerUsed: string; modelUsed: string }> = [];
+    const { pages = [], images = [], fileUrl = '', subject = 'General', modelOverride } = body;
+    const rawItems: Array<{ pageNumber: number; dataUrl: string; mimeType?: string; name?: string }> =
+      Array.isArray(pages) && pages.length > 0
+        ? pages.map((p: any, idx: number) => ({
+            pageNumber: Number(p?.pageNumber) || idx + 1,
+            dataUrl: String(p?.imageDataUrl || p?.dataUrl || p?.image || p?.data || ''),
+            mimeType: p?.mimeType,
+            name: p?.name,
+          })).filter((p) => p.dataUrl)
+        : Array.isArray(images) && images.length > 0
+        ? images.map((img: any, idx: number) => ({
+            pageNumber: idx + 1,
+            dataUrl: String(typeof img === 'string' ? img : img?.imageDataUrl || img?.dataUrl || img?.data || ''),
+            mimeType: img?.mimeType,
+            name: img?.name,
+          })).filter((p) => p.dataUrl)
+        : (typeof fileUrl === 'string' && fileUrl.trim() ? [{ pageNumber: 1, dataUrl: fileUrl.trim(), name: `${subject} Document` }] : []);
+
+    if (rawItems.length === 0) return sendJson(res, 400, { success: false, error: 'At least one page image or fileUrl is required for OCR.', requestId });
+    const extractedPages: Array<{ pageNumber: number; text: string; unreadable?: boolean; warning?: string; providerUsed?: string; modelUsed?: string }> = [];
     for (const item of rawItems.slice(0, 12)) {
-      const dataUrl = item.dataUrl.startsWith('data:') ? item.dataUrl : `data:image/jpeg;base64,${item.dataUrl.trim()}`;
-      try {
-        const ocr = await callRoutedCompletion(
-          `Transcribe page ${item.pageNumber} completely (${subject}). Use LaTeX for formulas and preserve headings/tables.`,
-          'You are an accurate academic Vision OCR assistant. Never invent illegible words; mark them [Uncertain].',
-          [],
-          { images: [{ mimeType: 'image/jpeg', data: dataUrl }], modelOverride, maxTokens: 8192, requestId }
-        );
-        extractedPages.push({ pageNumber: item.pageNumber, text: ocr.text, providerUsed: ocr.providerUsed, modelUsed: ocr.modelUsed });
-      } catch (e: any) {
-        if (e?.status === 400) return sendJson(res, 400, { success: false, error: e.message, requestId });
-        extractedPages.push({ pageNumber: item.pageNumber, text: `[Unreadable page ${item.pageNumber}: ${e?.message || 'OCR error'}]`, providerUsed: 'unknown', modelUsed: 'unknown' });
+      const ocr = await runServerlessGlmOcrLayoutParsing(item.dataUrl, {
+        name: item.name || `Page ${item.pageNumber}`,
+        mimeType: item.mimeType || 'image/jpeg',
+        modelOverride: typeof modelOverride === 'string' && modelOverride ? modelOverride : undefined,
+      });
+      if (ocr.ok && String(ocr.text || '').trim()) {
+        extractedPages.push({ pageNumber: item.pageNumber, text: String(ocr.text).trim(), providerUsed: ocr.providerUsed, modelUsed: ocr.modelUsed });
+      } else {
+        extractedPages.push({ pageNumber: item.pageNumber, text: '', unreadable: true, warning: ocr.error || `Could not read page ${item.pageNumber}` });
       }
     }
-    return sendJson(res, 200, { success: true, pages: extractedPages, providerUsed: extractedPages[0]?.providerUsed || '', modelUsed: extractedPages[0]?.modelUsed || '', requestId });
+    const readableCount = extractedPages.filter((p) => String(p.text || '').trim().length > 0).length;
+    if (readableCount === 0) {
+      return sendJson(res, 422, { success: false, error: extractedPages[0]?.warning || 'No readable text could be extracted from the uploaded pages.', pages: extractedPages, requestId });
+    }
+    const combinedText = extractedPages
+      .filter((p) => String(p.text || '').trim())
+      .map((p) => (extractedPages.length > 1 ? `[Page ${p.pageNumber}]\n${p.text}` : p.text))
+      .join('\n\n');
+    const firstReadable = extractedPages.find((p) => p.text);
+    return sendJson(res, 200, {
+      success: true,
+      text: combinedText,
+      combinedText,
+      pages: extractedPages,
+      readableCount,
+      totalPages: extractedPages.length,
+      providerUsed: firstReadable?.providerUsed || 'zai',
+      modelUsed: firstReadable?.modelUsed || ZAI_OCR_MODEL_ID,
+      requestId
+    });
   }
 
   // 3. AI Chat & SSE Streaming Endpoint
@@ -2333,7 +2439,8 @@ Schema:
       contextLength: bodyContextLength,
       maxTokens,
       stream = false,
-      images
+      images,
+      attachments
     } = body;
     const prompt = String(rawPrompt ?? rawMessage ?? '').trim();
 
@@ -2391,7 +2498,7 @@ Schema:
       coordinator: 'Support the coordinator with cross-section attendance compliance, circulars, and pacing.',
       hod: 'Support the HOD/Coordinator with department curriculum pacing, calibration, and oversight.',
       admin: 'Support the administrator with school-wide operations briefings, attendance health, and official notices.',
-      super_admin: 'Support the super admin with institutional analytics plus RBAC and Ministral/Groq architecture awareness.',
+      super_admin: 'Support the super admin with institutional analytics plus RBAC and Groq / Z.ai (GLM-4.5 Flash, GLM-4.7 Flash, GLM-OCR) architecture awareness.',
       parent: 'Communicate warmly with the parent. Discuss ONLY OTP-linked children present in authorized context; direct unlinked parents to Parental Portal.'
     };
     let systemPrompt = `You are Veylentra ${persona === 'orion' ? 'Orion Intelligence Agent' : 'Byte AI Assistant'} (persona: ${persona}, role: ${activeRole}, grade: ${level}, mode: ${mode}). ${roleGuidance[activeRole] || roleGuidance.student}`;
@@ -2414,33 +2521,102 @@ ${combinedContext}
 </studentos_authorized_context>`;
     }
 
+    // Attachment & Image OCR pipeline: GLM-OCR reads PDFs/images first; glm-4.5-flash (normal) or glm-4.7-flash (detailed) writes answer
+    const rawAttachments = Array.isArray(attachments) ? attachments : [];
+    const rawImages = Array.isArray(images) ? images : [];
+    let effectivePrompt = prompt;
+    let effectiveTaskType = taskType;
+    let effectiveImages = images;
+    const overrideLower = String(modelOverride || '').toLowerCase();
+    const explicitVisionOverride =
+      overrideLower.includes('4.6v') ||
+      overrideLower.includes('qwen3.8') ||
+      overrideLower.includes('llama-4-scout') ||
+      overrideLower.includes('scout');
+
+    if ((rawAttachments.length > 0 || rawImages.length > 0) && !explicitVisionOverride) {
+      const ocrSections: string[] = [];
+      const ocrFailures: string[] = [];
+      const ocrInputs: Array<{ name: string; mimeType: string; dataUrl: string }> = [];
+
+      rawAttachments.forEach((att: any, idx: number) => {
+        const name = String(att?.name || `Attachment ${idx + 1}`);
+        const preText = String(att?.text || '').trim();
+        if (preText.length >= 25) {
+          ocrSections.push(`[File: ${name}]\n${preText.slice(0, 20000)}`);
+        }
+        const d = String(att?.dataUrl || att?.data || '').trim();
+        if (d && preText.length < 25) {
+          ocrInputs.push({ name, mimeType: String(att?.mimeType || 'application/octet-stream'), dataUrl: d });
+        }
+      });
+
+      if (ocrInputs.length === 0 && rawImages.length > 0) {
+        rawImages.forEach((img: any, idx: number) => {
+          const d = String(typeof img === 'string' ? img : (img?.data || img?.dataUrl || '')).trim();
+          if (d) {
+            ocrInputs.push({ name: String(img?.name || `Attached Image ${idx + 1}`), mimeType: String(img?.mimeType || 'image/jpeg'), dataUrl: d });
+          }
+        });
+      }
+
+      for (const item of ocrInputs.slice(0, 6)) {
+        const ocrRes = await runServerlessGlmOcrLayoutParsing(item.dataUrl, { name: item.name, mimeType: item.mimeType });
+        if (ocrRes.ok && String(ocrRes.text || '').trim()) {
+          ocrSections.push(`[File: ${item.name} — OCR via ${ocrRes.modelUsed || ZAI_OCR_MODEL_ID}]\n${String(ocrRes.text).trim().slice(0, 20000)}`);
+        } else {
+          ocrFailures.push(`${item.name}: ${ocrRes.error || 'Could not extract readable text'}`);
+        }
+      }
+
+      if (ocrSections.length > 0) {
+        const wantsDetailedFileExplanation =
+          /\b(detail|detailed|in[\s-]*depth|deep\s*dive|comprehensive|thorough|elaborate|explain\s+everything|step[\s-]*by[\s-]*step|full\s+explanation|breakdown)\b/i.test(prompt);
+        if (!modelOverride || String(modelOverride).toLowerCase() === 'auto') {
+          effectiveTaskType = wantsDetailedFileExplanation ? 'complex' : 'general';
+        }
+        effectiveImages = undefined;
+        systemPrompt += `\n\nATTACHED FILE OCR CONTENT RULE:
+The text below was extracted directly from the user's attached file(s) using GLM-OCR.
+Answer strictly from these extracted contents. Never invent or guess unextracted text or missing pages.
+<attached_file_ocr>
+${ocrSections.join('\n\n---\n\n')}
+</attached_file_ocr>`;
+      } else if (ocrFailures.length > 0) {
+        effectiveImages = undefined;
+        systemPrompt += `\n\nUNREADABLE ATTACHMENT NOTICE:
+The attached file(s) could not be read (${ocrFailures.join('; ')}).
+Tell the user honestly that the attached file could not be read and ask them to upload a clearer image or readable PDF. Do NOT invent file contents.`;
+      }
+    }
+
     const historyLengthChars = Array.isArray(history)
       ? history.reduce((sum: number, item: any) => sum + (typeof item?.content === 'string' ? item.content.length : 0), 0)
       : 0;
     const effectiveContextLength = Math.max(
       Number(bodyContextLength) || 0,
-      String(prompt).length + combinedContext.length + historyLengthChars
+      String(effectivePrompt).length + combinedContext.length + historyLengthChars
     );
 
     const isJsonRequested =
-      prompt.includes('raw JSON format') ||
-      prompt.includes('MUST be raw JSON format') ||
-      prompt.includes('operational actions');
+      effectivePrompt.includes('raw JSON format') ||
+      effectivePrompt.includes('MUST be raw JSON format') ||
+      effectivePrompt.includes('operational actions');
 
     // Real SSE Streaming Response
     if (isStreaming && !isJsonRequested) {
       await streamRoutedCompletion(
-        prompt,
+        effectivePrompt,
         systemPrompt,
         history,
         {
           modelOverride,
-          taskType,
+          taskType: effectiveTaskType,
           requestId,
           maxTokens,
           mode,
           contextLength: effectiveContextLength,
-          images,
+          images: effectiveImages,
           onUsageCommit: async () => {
             await recordServerlessAiUsage(activeUserId, activeRole, persona || 'ai_buddy');
             return getServerlessQuotaStatus(activeUserId, activeRole);
@@ -2451,22 +2627,22 @@ ${combinedContext}
       return;
     }
 
-    // Non-streaming completion across Groq and Ministral
+    // Non-streaming completion across Groq and Z.ai
     try {
       const result = await callRoutedCompletion(
-        prompt,
+        effectivePrompt,
         systemPrompt,
         history,
         {
           jsonMode: isJsonRequested,
           modelOverride,
-          taskType,
+          taskType: effectiveTaskType,
           endpointName: persona === 'orion' ? 'OrionChat' : 'AIChat',
           requestId,
           maxTokens,
           mode,
           contextLength: effectiveContextLength,
-          images
+          images: effectiveImages
         }
       );
 
@@ -2837,7 +3013,7 @@ Format beautifully in Markdown.`;
 
     if (plannedSteps.length === 0) {
       const quick = detectAction();
-      if ((quick === 'general_chat' || cmdTrimmed.split(/\s+/).length >= 4) && (getZaiApiKey() || getGroqApiKey() || getMinistralApiKey())) {
+      if ((quick === 'general_chat' || cmdTrimmed.split(/\s+/).length >= 4) && (getZaiApiKey() || getGroqApiKey())) {
         try {
           const planRes = await callRoutedCompletion(
             cmdTrimmed,
@@ -3101,15 +3277,13 @@ Format beautifully in Markdown.`;
         const pageNumber = Number(page?.pageNumber) || 1;
         let pageText = String(page?.text || '').trim();
         const imgUrl = typeof page?.imageDataUrl === 'string' ? page.imageDataUrl : '';
-        if (pageText.length < 25 && imgUrl.startsWith('data:image/')) {
+        if (pageText.length < 25 && (imgUrl.startsWith('data:image/') || imgUrl.startsWith('data:application/pdf') || imgUrl.startsWith('http'))) {
           try {
-            const ocr = await callRoutedCompletion(
-              `Transcribe all text, equations, and diagram annotations from "${title}" (Page ${pageNumber}).`,
-              'You are a precise academic OCR & diagram reader. Extract all readable text, headings, formulas, tables, and diagram labels faithfully.',
-              [],
-              { images: [{ name: `${title} Page ${pageNumber}`, mimeType: 'image/jpeg', data: imgUrl }], modelOverride, maxTokens: 8192, requestId }
-            );
-            pageText = (ocr.text || '').trim();
+            const ocr = await runServerlessGlmOcrLayoutParsing(imgUrl, {
+              name: `${title} Page ${pageNumber}`,
+              modelOverride: typeof modelOverride === 'string' && modelOverride ? modelOverride : undefined,
+            });
+            pageText = String(ocr.text || '').trim();
           } catch (vErr: any) {
             if (vErr?.status === 400) return sendJson(res, 400, { success: false, error: vErr.message, requestId });
           }
@@ -3123,9 +3297,14 @@ Format beautifully in Markdown.`;
       if (covered.has(id)) continue;
       const dbMat = dbById.get(id);
       if (!dbMat) continue;
-      const fallbackText = String(dbMat.description || '').trim();
-      if (fallbackText) {
-        pageChunks.push({ materialId: String(dbMat.id), title: String(dbMat.title || 'Material'), subject: String(dbMat.subject || 'General'), pageNumber: 1, text: fallbackText });
+      let loadedText = '';
+      if (typeof dbMat.file_url === 'string' && (dbMat.file_url.startsWith('data:application/pdf') || dbMat.file_url.startsWith('data:image/') || /\.(pdf|png|jpe?g|webp|gif|bmp)(\?|$)/i.test(dbMat.file_url))) {
+        const ocr = await runServerlessGlmOcrLayoutParsing(dbMat.file_url, { name: String(dbMat.title || 'Material') });
+        if (ocr.ok) loadedText = String(ocr.text || '').trim();
+      }
+      if (!loadedText) loadedText = String(dbMat.description || '').trim();
+      if (loadedText) {
+        pageChunks.push({ materialId: String(dbMat.id), title: String(dbMat.title || 'Material'), subject: String(dbMat.subject || 'General'), pageNumber: 1, text: loadedText });
       }
     }
 
@@ -3139,11 +3318,12 @@ Format beautifully in Markdown.`;
       .join('\n\n---\n\n');
 
     try {
+      const wantsDetailed = /\b(detail|detailed|in[\s-]*depth|comprehensive|thorough|step by step|explain everything|full explanation)\b/i.test(cleanQuestion);
       const completion = await callRoutedCompletion(
         `Authorized Document Pages:\n${formattedContext}\n\nQuestion:\n${cleanQuestion}`,
         `You are Veylentra Material Hub Intelligence ("Ask your materials"). Answer strictly using the provided document pages and cite [Title · Page N]. Output valid JSON: {"answer":"Markdown answer","citations":[{"materialId":"string","title":"string","pageNumber":1,"excerpt":"short quote"}],"followUps":["question 1","question 2"]}`,
         Array.isArray(history) ? history.slice(-6) : [],
-        { jsonMode: true, taskType: 'complex', modelOverride, maxTokens: 8192, requestId }
+        { jsonMode: true, taskType: wantsDetailed ? 'complex' : 'general', modelOverride, maxTokens: 8192, requestId }
       );
       const raw = (completion.text || '').replace(/^```json\s*/i, '').replace(/```$/g, '').trim();
       let parsed: any = null;
@@ -3185,7 +3365,17 @@ Format beautifully in Markdown.`;
         fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/gradebook_assessments?select=id,title,subject,grade,section,exam_date,syllabus&order=created_at.desc&limit=50`, { headers }).catch(() => null),
         fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(actor.userId)},uid.eq.${encodeURIComponent(actor.userId)})&select=id,uid,grade,section,subjects,raw_data&limit=1`, { headers }).catch(() => null),
       ]);
-      const materialsAll: any[] = matRes?.ok ? await matRes.json().catch(() => []) : [];
+      let activeMatRes = matRes;
+      if (!activeMatRes || !activeMatRes.ok) {
+        activeMatRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/materials?select=id,title,description,subject,type,file_url,grade,section,uploader_uid,verified,created_at&order=created_at.desc&limit=200`, { headers }).catch(() => null);
+      }
+      if (!activeMatRes || !activeMatRes.ok) {
+        const errBody = activeMatRes ? await activeMatRes.text().catch(() => '') : 'Database connection failed';
+        let errMsg = errBody || `Materials query failed (HTTP ${activeMatRes?.status || 502})`;
+        try { const parsed = JSON.parse(errMsg); if (parsed?.message) errMsg = parsed.message; } catch {}
+        return sendJson(res, 502, { success: false, error: errMsg, requestId });
+      }
+      const materialsAll: any[] = await activeMatRes.json().catch(() => []);
       const hwRows: any[] = hwRes?.ok ? await hwRes.json().catch(() => []) : [];
       const assessRows: any[] = assessRes?.ok ? await assessRes.json().catch(() => []) : [];
       const profRows: any[] = profRes?.ok ? await profRes.json().catch(() => []) : [];

@@ -3,8 +3,10 @@ import {
   generateAICompletionWithTelemetry,
   isVisionCapableModel,
   classifyTaskComplexity,
+  runGlmOcrLayoutParsing,
 } from './aiClient';
 import { resolveVerifiedOrionActor, SupabaseCfg } from './orionService';
+import { supabaseFetchWithAnonRetry } from './supabaseKeyManager';
 
 const STAFF_ROLES = new Set([
   'teacher',
@@ -23,12 +25,17 @@ function normalizeCohortToken(val?: string | null): string {
     .trim();
 }
 
+function isUniversalCohortToken(token: string): boolean {
+  return !token || token === 'all' || token === 'all grades' || token === 'all sections' || token === 'entire school' || token === 'school-wide' || token === 'everyone' || token === 'none';
+}
+
 export function isMaterialAuthorizedForActor(
   mat: any,
   actor: { userId: string; role: string; grade?: string; section?: string; schoolId?: string }
 ): boolean {
   const role = actor.role.toLowerCase().trim();
   if (role === 'parent' || role === 'guardian') return false;
+  if (String(mat?.type || '').toLowerCase().trim() === 'broadcast') return false;
 
   const matSchool = String(mat?.school_id || '').trim();
   const actorSchool = String(actor.schoolId || '').trim();
@@ -47,39 +54,55 @@ export function isMaterialAuthorizedForActor(
 
   const matGrade = normalizeCohortToken(mat?.grade || mat?.class_grade);
   const actorGrade = normalizeCohortToken(actor.grade);
-  if (matGrade && matGrade !== 'all' && matGrade !== 'all grades' && actorGrade && matGrade !== actorGrade) {
+  if (!isUniversalCohortToken(matGrade) && actorGrade && matGrade !== actorGrade) {
     return false;
   }
 
   const matSection = normalizeCohortToken(mat?.section || mat?.class_section);
   const actorSection = normalizeCohortToken(actor.section);
-  if (matSection && matSection !== 'all' && matSection !== 'all sections' && actorSection && matSection !== actorSection) {
+  if (!isUniversalCohortToken(matSection) && actorSection && matSection !== actorSection) {
     return false;
   }
 
   return true;
 }
 
-async function fetchMaterialsFromDb(cfg: SupabaseCfg, materialIds?: string[]): Promise<any[]> {
+async function fetchMaterialsFromDb(
+  cfg: SupabaseCfg,
+  materialIds?: string[]
+): Promise<{ ok: boolean; rows: any[]; error?: string }> {
   const baseUrl = `${cfg.url}/rest/v1/materials?select=id,title,description,subject,type,file_url,grade,section,school_id,uploader_uid,uploader_name,verified,visibility,audience,tags,created_at&order=created_at.desc&limit=200`;
-  const resp = await fetch(baseUrl, {
+  const resp = await supabaseFetchWithAnonRetry(baseUrl, {
     headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
-  }).catch(() => null);
+  }).catch((err: any) => ({ ok: false, status: 502, _err: err?.message } as any));
   if (!resp || !resp.ok) {
+    const errTxt1 = typeof resp?.text === 'function' ? await resp.text().catch(() => '') : (resp?._err || '');
     // Fallback minimal column select in case older DB schema lacks optional columns
     const fallbackUrl = `${cfg.url}/rest/v1/materials?select=id,title,description,subject,type,file_url,grade,section,uploader_uid,uploader_name,verified,created_at&order=created_at.desc&limit=200`;
-    const fb = await fetch(fallbackUrl, {
+    const fb = await supabaseFetchWithAnonRetry(fallbackUrl, {
       headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
-    }).catch(() => null);
-    if (!fb || !fb.ok) return [];
+    }).catch((err: any) => ({ ok: false, status: 502, _err: err?.message } as any));
+    if (!fb || !fb.ok) {
+      const errTxt2 = typeof fb?.text === 'function' ? await fb.text().catch(() => '') : (fb?._err || '');
+      let msg = errTxt2 || errTxt1 || `Supabase materials query failed (HTTP ${fb?.status || resp?.status || 502})`;
+      try {
+        const parsed = JSON.parse(msg);
+        if (parsed?.message) msg = parsed.message;
+      } catch {}
+      return { ok: false, rows: [], error: msg };
+    }
     const fbRows = await fb.json().catch(() => []);
-    return Array.isArray(fbRows)
+    const filtered = Array.isArray(fbRows)
       ? (materialIds?.length ? fbRows.filter((r: any) => materialIds.includes(r.id)) : fbRows)
       : [];
+    return { ok: true, rows: filtered };
   }
   const rows = await resp.json().catch(() => []);
-  if (!Array.isArray(rows)) return [];
-  return materialIds?.length ? rows.filter((r: any) => materialIds.includes(r.id)) : rows;
+  if (!Array.isArray(rows)) return { ok: true, rows: [] };
+  return {
+    ok: true,
+    rows: materialIds?.length ? rows.filter((r: any) => materialIds.includes(r.id)) : rows,
+  };
 }
 
 function isSafeExternalFetchUrl(rawUrl: string): boolean {
@@ -145,7 +168,8 @@ export function registerMaterialsRoutes(
       ])
     );
 
-    const dbMaterials = allReqIds.length > 0 ? await fetchMaterialsFromDb(cfg, allReqIds) : [];
+    const dbMaterialsRes = allReqIds.length > 0 ? await fetchMaterialsFromDb(cfg, allReqIds) : { ok: true, rows: [] };
+    const dbMaterials = dbMaterialsRes.rows;
     const dbById = new Map<string, any>(dbMaterials.map((m: any) => [String(m.id), m]));
 
     for (const id of allReqIds) {
@@ -203,7 +227,7 @@ export function registerMaterialsRoutes(
       if (sparseImagePages.length > 0 && ocrOverride?.startsWith('__TEXT_ONLY__:')) {
         const [, prov, mod] = ocrOverride.split(':');
         throw Object.assign(
-          new Error(`Selected model "${mod}" (${prov}) is text-only and cannot inspect scanned/image pages in "${title}". Choose a vision-capable model (Z.ai GLM-4.6V Flash, Gemini 2.5 Flash, or Groq Vision) or Auto.`),
+          new Error(`Selected model "${mod}" (${prov}) is text-only and cannot inspect scanned/image pages in "${title}". Choose GLM-OCR, Z.ai GLM-4.6V Flash, or Groq Vision (or Auto).`),
           { status: 400 }
         );
       }
@@ -213,19 +237,29 @@ export function registerMaterialsRoutes(
         let pageText = String(page?.text || '').trim();
         const imgUrl = typeof page?.imageDataUrl === 'string' ? page.imageDataUrl : '';
 
-        if (pageText.length < 25 && imgUrl.startsWith('data:image/')) {
+        if (pageText.length < 25 && (imgUrl.startsWith('data:image/') || imgUrl.startsWith('data:application/pdf') || imgUrl.startsWith('http'))) {
           try {
-            const ocr = await generateAICompletionWithTelemetry({
-              systemInstruction: 'You are a precise academic OCR & diagram reader. Extract all readable text, headings, formulas (in LaTeX where helpful), tables, and diagram labels faithfully without inventing missing text. If the page is blank or illegible, state [Unreadable page].',
-              prompt: `Transcribe all text, equations, and diagram annotations from "${title}" (Page ${pageNumber}).`,
-              images: [{ name: `${title} Page ${pageNumber}`, mimeType: 'image/jpeg', data: imgUrl }],
-              modelOverride: ocrOverride,
-              maxTokens: 8192,
-              temperature: 0.15,
-              userRole: actor.role,
-              endpointName: 'MaterialAskVisionOCR',
-            });
-            pageText = (ocr.text || '').trim();
+            let extracted = '';
+            if (!ocrOverride || ocrOverride.toLowerCase().includes('glm-ocr') || ocrOverride.toLowerCase() === 'auto') {
+              const glmRes = await runGlmOcrLayoutParsing(imgUrl, {
+                name: `${title} Page ${pageNumber}`,
+              });
+              extracted = String(glmRes.text || '').trim();
+            }
+            if (!extracted && imgUrl.startsWith('data:image/')) {
+              const ocr = await generateAICompletionWithTelemetry({
+                systemInstruction: 'You are a precise academic OCR & diagram reader. Extract all readable text, headings, formulas (in LaTeX where helpful), tables, and diagram labels faithfully without inventing missing text. If the page is blank or illegible, state [Unreadable page].',
+                prompt: `Transcribe all text, equations, and diagram annotations from "${title}" (Page ${pageNumber}).`,
+                images: [{ name: `${title} Page ${pageNumber}`, mimeType: 'image/jpeg', data: imgUrl }],
+                modelOverride: ocrOverride,
+                maxTokens: 8192,
+                temperature: 0.15,
+                userRole: actor.role,
+                endpointName: 'MaterialAskVisionOCR',
+              });
+              extracted = String(ocr.text || '').trim();
+            }
+            pageText = extracted;
           } catch (vErr: any) {
             if (vErr?.status === 400) throw vErr;
             visionWarnings.push(`"${title}" Page ${pageNumber} OCR failed: ${vErr?.message || 'vision model unavailable'}`);
@@ -286,6 +320,20 @@ export function registerMaterialsRoutes(
         try {
           const r = await fetch(dbMat.file_url, { signal: AbortSignal.timeout(8000) });
           if (r.ok) loadedText = (await r.text()).slice(0, 60000);
+        } catch {
+          loadedText = '';
+        }
+      } else if (
+        typeof dbMat.file_url === 'string' &&
+        (dbMat.file_url.startsWith('data:application/pdf') ||
+          dbMat.file_url.startsWith('data:image/') ||
+          (isSafeExternalFetchUrl(dbMat.file_url) && /\.(pdf|png|jpe?g|webp|gif|bmp)(\?|$)/i.test(dbMat.file_url)))
+      ) {
+        try {
+          const glmRes = await runGlmOcrLayoutParsing(dbMat.file_url, {
+            name: title,
+          });
+          loadedText = String(glmRes.text || '').trim();
         } catch {
           loadedText = '';
         }
@@ -374,12 +422,13 @@ CRITICAL GROUNDING RULES:
       .map((m: any) => ({ role: m.role, content: m.content.slice(0, 1500) }));
 
     try {
+      const wantsDetailed = /\b(detail|detailed|in-depth|comprehensive|thorough|step by step|explain everything|full explanation)\b/i.test(cleanQuestion);
       const completion = await generateAICompletionWithTelemetry({
         systemInstruction,
         prompt: `Authorized Document Pages:\n${formattedContext}\n\nQuestion:\n${cleanQuestion}`,
         history: sanitizedHistory,
         jsonMode: true,
-        taskType: 'complex',
+        taskType: wantsDetailed ? 'complex' : 'general',
         modelOverride: typeof modelOverride === 'string' && modelOverride.trim() ? modelOverride.trim() : undefined,
         maxTokens: 8192,
         temperature: 0.25,
@@ -457,20 +506,30 @@ CRITICAL GROUNDING RULES:
     const focusWords = focusTerm.split(/\W+/).filter((w) => w.length >= 2);
 
     try {
-      const [materialsAll, homeworkRes, assessRes, profileRes] = await Promise.all([
+      const [materialsRes, homeworkRes, assessRes, profileRes] = await Promise.all([
         fetchMaterialsFromDb(cfg),
-        fetch(`${cfg.url}/rest/v1/homework?select=id,title,subject,class_grade,class_section,due_date,completed_list&order=created_at.desc&limit=50`, {
-          headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
-        }).catch(() => null),
-        fetch(`${cfg.url}/rest/v1/gradebook_assessments?select=id,title,subject,grade,section,exam_date,syllabus&order=created_at.desc&limit=50`, {
-          headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
-        }).catch(() => null),
-        fetch(
+        supabaseFetchWithAnonRetry(
+          `${cfg.url}/rest/v1/homework?select=id,title,subject,class_grade,class_section,due_date,completed_list&order=created_at.desc&limit=50`,
+          { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+        ).catch(() => null),
+        supabaseFetchWithAnonRetry(
+          `${cfg.url}/rest/v1/gradebook_assessments?select=id,title,subject,grade,section,exam_date,syllabus&order=created_at.desc&limit=50`,
+          { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+        ).catch(() => null),
+        supabaseFetchWithAnonRetry(
           `${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(actor.userId)},uid.eq.${encodeURIComponent(actor.userId)})&select=id,uid,grade,section,subjects,raw_data&limit=1`,
           { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
         ).catch(() => null),
       ]);
 
+      if (!materialsRes.ok) {
+        return res.status(502).json({
+          success: false,
+          error: materialsRes.error || 'Failed to load curriculum materials from Supabase.',
+        });
+      }
+
+      const materialsAll = materialsRes.rows;
       const hwRows: any[] = homeworkRes?.ok ? await homeworkRes.json().catch(() => []) : [];
       const assessRows: any[] = assessRes?.ok ? await assessRes.json().catch(() => []) : [];
       const profRows: any[] = profileRes?.ok ? await profileRes.json().catch(() => []) : [];
