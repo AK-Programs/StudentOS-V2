@@ -30,7 +30,7 @@ import {
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onSelectDocument: (slides: Slide[], title: string) => void;
+  onSelectDocument: (slides: Slide[], title: string, meta?: { id: string; updatedAt?: string }) => void;
   currentUser?: {
     id?: string;
     name?: string;
@@ -49,6 +49,7 @@ export const CloudWhiteboardBrowserModal: React.FC<Props> = ({
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -84,7 +85,10 @@ export const CloudWhiteboardBrowserModal: React.FC<Props> = ({
     try {
       const res = await loadCloudWhiteboard(doc.id);
       if (res.success && res.document?.slides) {
-        onSelectDocument(res.document.slides, res.document.fileName);
+        onSelectDocument(res.document.slides, res.document.fileName, {
+          id: res.document.id || doc.id,
+          updatedAt: res.document.updatedAt || doc.updatedAt
+        });
         onClose();
       } else {
         setErrorMsg(res.error || 'Failed to open this whiteboard document.');
@@ -98,12 +102,18 @@ export const CloudWhiteboardBrowserModal: React.FC<Props> = ({
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    if (!window.confirm('Are you sure you want to delete this cloud whiteboard?')) return;
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setConfirmDeleteId(null);
     setDeletingId(id);
     try {
       await deleteCloudWhiteboard(id);
       setDocuments(prev => prev.filter(d => d.id !== id));
-    } catch {}
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not delete document.');
+    }
     setDeletingId(null);
   };
 
@@ -124,7 +134,7 @@ export const CloudWhiteboardBrowserModal: React.FC<Props> = ({
             <div>
               <h3 className="text-sm font-black text-white uppercase tracking-wider font-display flex items-center gap-2">
                 <span>StudentOS Whiteboard Files</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono">
+                <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono tabular-nums">
                   {documents.length} Saved
                 </span>
               </h3>
@@ -137,14 +147,14 @@ export const CloudWhiteboardBrowserModal: React.FC<Props> = ({
             <button
               onClick={fetchDocs}
               disabled={loading}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors text-sm cursor-pointer"
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors text-sm cursor-pointer"
               title="Refresh List"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             <button
               onClick={onClose}
-              className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors text-sm cursor-pointer"
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors text-sm cursor-pointer"
               title="Close Dialog"
             >
               <X className="w-4 h-4" />
@@ -183,35 +193,36 @@ export const CloudWhiteboardBrowserModal: React.FC<Props> = ({
               <Cloud className="w-8 h-8 text-slate-600" />
               <p className="text-xs font-medium text-slate-400">No cloud whiteboard documents found.</p>
               <p className="text-[11px] text-slate-500 max-w-xs">
-                Click "Save" on any whiteboard and choose "StudentOS Cloud" to keep your boards synchronized across devices.
+                Click "Save" on any whiteboard to keep your boards synchronized across devices.
               </p>
             </div>
           ) : (
             filtered.map((doc) => {
               const isOpening = openingId === doc.id;
               const isDeleting = deletingId === doc.id;
+              const isConfirming = confirmDeleteId === doc.id;
               return (
                 <div
                   key={doc.id}
                   onClick={() => !isOpening && handleOpenDoc(doc)}
                   className="p-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800/80 border border-white/5 hover:border-indigo-500/30 transition-all cursor-pointer flex items-center justify-between group"
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/25 flex items-center justify-center text-indigo-400 shrink-0">
                       <FileText className="w-4 h-4" />
                     </div>
-                    <div>
-                      <h4 className="text-xs font-black text-white group-hover:text-indigo-300 transition-colors">
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-black text-white group-hover:text-indigo-300 transition-colors truncate">
                         {doc.fileName}
                       </h4>
                       <div className="flex items-center gap-2.5 text-[10px] text-slate-400 mt-0.5">
-                        <span className="font-mono text-indigo-400/90">
+                        <span className="font-mono tabular-nums text-indigo-400/90">
                           {doc.slideCount} slide{doc.slideCount === 1 ? '' : 's'}
                         </span>
                         <span>•</span>
-                        <span>{doc.userName}</span>
+                        <span className="truncate">{doc.userName}</span>
                         <span>•</span>
-                        <span className="flex items-center gap-1 font-mono text-slate-500">
+                        <span className="flex items-center gap-1 font-mono tabular-nums text-slate-500">
                           <Clock className="w-3 h-3" />
                           {new Date(doc.updatedAt || doc.createdAt).toLocaleDateString()}
                         </span>
@@ -219,15 +230,20 @@ export const CloudWhiteboardBrowserModal: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={(e) => handleDelete(e, doc.id)}
                       disabled={isDeleting}
-                      className="p-2 rounded-xl text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors opacity-0 group-hover:opacity-100 cursor-pointer"
-                      title="Delete from Cloud"
+                      className={`px-2 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer flex items-center gap-1 ${
+                        isConfirming
+                          ? 'bg-red-600 text-white'
+                          : 'text-slate-500 hover:text-red-400 hover:bg-red-500/10'
+                      }`}
+                      title={isConfirming ? 'Click again to confirm deletion' : 'Delete from Cloud'}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
+                      {isConfirming && <span>Confirm</span>}
                     </button>
                     <button
                       type="button"

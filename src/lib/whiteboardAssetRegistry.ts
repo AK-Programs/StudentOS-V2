@@ -294,6 +294,208 @@ export const VERIFIED_3D_MODELS: VerifiedAssetItem[] = [
         { fromId: 'oxygen_atom', toId: 'hydrogen_atom_2', label: 'O-H Bond', color: '#94a3b8' }
       ]
     }
+  },
+  {
+    id: 'model_brain',
+    type: '3d',
+    title: 'Human Brain 3D Anatomy',
+    subtitle: 'Cerebral Hemispheres, Cerebellum, Brainstem & Corpus Callosum',
+    description: 'Interactive 3D anatomical model of the human encephalon showing left/right cerebral hemispheres, frontal/occipital regions, cerebellum, pons, and medulla brainstem.',
+    subject: 'Biology',
+    category: 'Neuroanatomy',
+    tags: ['brain', 'neuroscience', 'cerebrum', 'cerebellum', 'brainstem', 'lobes', 'anatomy', 'biology', 'nervous system'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <ellipse cx="48" cy="44" rx="28" ry="22" fill="#f472b6" stroke="#db2777" stroke-width="2.5"/>
+      <path d="M28 40C35 32 45 36 52 30M34 52C44 46 56 50 66 44" stroke="#fbcfe8" stroke-width="2" stroke-linecap="round"/>
+      <ellipse cx="62" cy="64" rx="14" ry="10" fill="#be185d" stroke="#f472b6" stroke-width="2"/>
+      <rect x="44" y="64" width="10" height="22" rx="4" fill="#f9a8d4"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_brain',
+      title: 'Human Brain (Encephalon Regions)',
+      subtitle: 'Cerebral Hemispheres • Cerebellum • Limbic Core • Brainstem',
+      subject: 'Biology',
+      parts: [
+        { id: 'left_hemisphere', label: 'Left Cerebral Hemisphere (Language & Logic)', description: 'Controls right-side motor/sensory pathways and analytical language processing (Broca/Wernicke areas).', shape: 'capsule', position: [-18, 14, 0], dimensions: [44, 68, 84], color: '#f472b6', opacity: 0.92 },
+        { id: 'right_hemisphere', label: 'Right Cerebral Hemisphere (Spatial & Creative)', description: 'Controls left-side motor pathways, visuospatial reasoning, and pattern synthesis.', shape: 'capsule', position: [18, 14, 0], dimensions: [44, 68, 84], color: '#ec4899', opacity: 0.92 },
+        { id: 'corpus_callosum', label: 'Corpus Callosum (Commissural Bridge)', description: 'Dense myelinated axon tract linking left and right cerebral hemispheres.', shape: 'box', position: [0, 14, 2], dimensions: [22, 14, 48], color: '#fde68a', opacity: 0.95 },
+        { id: 'cerebellum', label: 'Cerebellum (Balance & Motor Coordination)', description: 'Posterior hindbrain structure coordinating posture, precision motion, and equilibrium.', shape: 'sphere', position: [0, -18, -32], dimensions: [56, 36, 40], color: '#be185d', opacity: 0.96 },
+        { id: 'pons_medulla', label: 'Brainstem (Pons & Medulla Oblongata)', description: 'Autonomic relay regulating heart rate, respiration, and cranial nerve pathways.', shape: 'cylinder', position: [0, -44, -6], dimensions: [20, 52, 20], rotation: [12, 0, 0], color: '#fbcfe8', opacity: 0.96 },
+        { id: 'thalamus_core', label: 'Thalamus Sensory Relay', description: 'Deep diencephalon hub routing sensory signals to the cerebral cortex.', shape: 'sphere', position: [0, 2, -2], dimensions: [20, 18, 22], color: '#a855f7', opacity: 0.95 }
+      ],
+      connections: [
+        { fromId: 'thalamus_core', toId: 'corpus_callosum', label: 'Thalamocortical Tract', color: '#f472b6' },
+        { fromId: 'thalamus_core', toId: 'pons_medulla', label: 'Brainstem Relay', color: '#fbcfe8' }
+      ]
+    }
+  },
+  {
+    id: 'model_lungs',
+    type: '3d',
+    title: 'Human Lungs & Respiratory Tract',
+    subtitle: 'Trachea, Bronchi, Lobed Lungs & Diaphragm',
+    description: 'Interactive 3D respiratory anatomy depicting cartilaginous trachea, primary bronchi bifurcation, three-lobed right lung, two-lobed left lung with cardiac notch, and muscular diaphragm.',
+    subject: 'Biology',
+    category: 'Anatomy',
+    tags: ['lungs', 'respiratory', 'breathing', 'trachea', 'bronchi', 'diaphragm', 'alveoli', 'biology', 'anatomy'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <rect x="46" y="12" width="8" height="24" rx="3" fill="#38bdf8"/>
+      <path d="M46 34L34 44M54 34L66 44" stroke="#38bdf8" stroke-width="4" stroke-linecap="round"/>
+      <ellipse cx="30" cy="58" rx="16" ry="24" fill="#fb7185" stroke="#e11d48" stroke-width="2"/>
+      <ellipse cx="70" cy="58" rx="16" ry="24" fill="#fb7185" stroke="#e11d48" stroke-width="2"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_lungs',
+      title: 'Human Respiratory System (Lungs & Airways)',
+      subtitle: 'Trachea • Bronchial Tree • Lobes • Thoracic Diaphragm',
+      subject: 'Biology',
+      parts: [
+        { id: 'trachea', label: 'Trachea (Windpipe with Cartilage Rings)', description: 'C-shaped hyaline cartilage rings keep the airway open during inhalation and exhalation.', shape: 'cylinder', position: [0, 52, 0], dimensions: [16, 62, 16], color: '#38bdf8', opacity: 0.92 },
+        { id: 'left_bronchus', label: 'Left Primary Bronchus', description: 'Conducts inspired air into the left lung lobes.', shape: 'cylinder', position: [-16, 22, 0], dimensions: [11, 34, 11], rotation: [0, 0, -52], color: '#0284c7', opacity: 0.95 },
+        { id: 'right_bronchus', label: 'Right Primary Bronchus', description: 'Wider, more vertical airway entering the right lung.', shape: 'cylinder', position: [16, 22, 0], dimensions: [12, 34, 12], rotation: [0, 0, 52], color: '#0284c7', opacity: 0.95 },
+        { id: 'right_lung', label: 'Right Lung (Superior, Middle & Inferior Lobes)', description: 'Larger three-lobed lung housing ~150 million alveoli for O₂/CO₂ gas exchange.', shape: 'capsule', position: [38, -8, 0], dimensions: [46, 86, 48], color: '#fb7185', opacity: 0.88 },
+        { id: 'left_lung', label: 'Left Lung (Superior & Inferior Lobes)', description: 'Slightly narrower two-lobed lung accommodating the cardiac notch.', shape: 'capsule', position: [-38, -8, 0], dimensions: [42, 84, 46], color: '#f43f5e', opacity: 0.88 },
+        { id: 'diaphragm', label: 'Thoracic Diaphragm Dome', description: 'Skeletal muscle sheet that contracts downward to generate negative intrathoracic pressure.', shape: 'cylinder', position: [0, -60, 0], dimensions: [118, 12, 62], color: '#f59e0b', opacity: 0.85 }
+      ],
+      connections: [
+        { fromId: 'trachea', toId: 'left_bronchus', label: 'Carina Bifurcation', color: '#38bdf8' },
+        { fromId: 'trachea', toId: 'right_bronchus', label: 'Carina Bifurcation', color: '#38bdf8' }
+      ]
+    }
+  },
+  {
+    id: 'model_skeleton',
+    type: '3d',
+    title: 'Human Axial Skeleton Frame',
+    subtitle: 'Cranium, Cervical-Lumbar Spine, Rib Cage & Pelvis',
+    description: 'Structural 3D skeletal overview featuring the cranium, articulated vertebral column, sternum, thoracic rib cage, and pelvic girdle.',
+    subject: 'Biology',
+    category: 'Anatomy',
+    tags: ['skeleton', 'bones', 'skull', 'spine', 'ribcage', 'pelvis', 'axial', 'anatomy', 'biology'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <circle cx="50" cy="22" r="11" fill="#e2e8f0" stroke="#94a3b8" stroke-width="2"/>
+      <line x1="50" y1="33" x2="50" y2="70" stroke="#e2e8f0" stroke-width="5" stroke-linecap="round"/>
+      <ellipse cx="50" cy="47" rx="18" ry="12" stroke="#cbd5e1" stroke-width="3"/>
+      <path d="M35 72H65L60 84H40Z" fill="#cbd5e1"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_skeleton',
+      title: 'Human Axial Skeleton Architecture',
+      subtitle: 'Cranium • Vertebral Column • Thoracic Cage • Pelvic Girdle',
+      subject: 'Biology',
+      parts: [
+        { id: 'cranium', label: 'Cranium (Neurocranium & Jaw)', description: 'Fused cranial vault protecting the brain and sensory organs.', shape: 'sphere', position: [0, 68, 0], dimensions: [34, 38, 36], color: '#f1f5f9', opacity: 0.96 },
+        { id: 'vertebral_column', label: 'Vertebral Column (Spine)', description: 'Segmented stack of vertebrae protecting the spinal cord and bearing axial load.', shape: 'cylinder', position: [0, 8, -10], dimensions: [14, 96, 14], color: '#e2e8f0', opacity: 0.96 },
+        { id: 'sternum', label: 'Sternum (Breastbone)', description: 'Flat anterior thoracic bone anchoring the costal cartilages of true ribs.', shape: 'box', position: [0, 26, 16], dimensions: [10, 40, 6], color: '#f8fafc', opacity: 0.96 },
+        { id: 'rib_cage_upper', label: 'Upper Thoracic Rib Cage (Ribs 1–4)', description: 'Protective bony cage shielding the heart, aorta, and superior lung lobes.', shape: 'torus', position: [0, 34, 2], dimensions: [50, 12, 34], rotation: [90, 0, 0], color: '#cbd5e1', opacity: 0.9 },
+        { id: 'rib_cage_mid', label: 'Mid Thoracic Rib Cage (Ribs 5–8)', description: 'Expands laterally during inspiration to increase thoracic cavity volume.', shape: 'torus', position: [0, 16, 2], dimensions: [58, 12, 38], rotation: [90, 0, 0], color: '#cbd5e1', opacity: 0.9 },
+        { id: 'clavicle_l', label: 'Clavicle (Collarbone)', description: 'S-shaped strut linking the sternum to the shoulder girdle.', shape: 'cylinder', position: [-22, 46, 10], dimensions: [6, 36, 6], rotation: [0, 0, 78], color: '#f8fafc', opacity: 0.95 },
+        { id: 'clavicle_r', label: 'Clavicle (Right)', description: 'Distributes upper limb impact forces into the axial skeleton.', shape: 'cylinder', position: [22, 46, 10], dimensions: [6, 36, 6], rotation: [0, 0, -78], color: '#f8fafc', opacity: 0.95 },
+        { id: 'pelvis', label: 'Pelvic Girdle (Ilium, Ischium, Pubis)', description: 'Transfers upper body weight to the lower limbs and protects pelvic viscera.', shape: 'torus', position: [0, -44, 0], dimensions: [54, 18, 32], rotation: [75, 0, 0], color: '#e2e8f0', opacity: 0.95 }
+      ],
+      connections: []
+    }
+  },
+  {
+    id: 'model_animal_cell',
+    type: '3d',
+    title: 'Animal Cell Ultrastructure 3D',
+    subtitle: 'Nucleus, Mitochondria, Golgi, ER & Plasma Membrane',
+    description: 'Cutaway 3D eukaryotic animal cell featuring a semi-transparent phospholipid bilayer, central nucleus with nucleolus, ATP-producing mitochondria, endoplasmic reticulum, and Golgi stack.',
+    subject: 'Biology',
+    category: 'Cell Biology',
+    tags: ['animal cell', 'cell', 'nucleus', 'mitochondria', 'golgi', 'ribosome', 'biology', 'organelles'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <circle cx="50" cy="50" r="38" fill="#1e293b" stroke="#38bdf8" stroke-width="3"/>
+      <circle cx="48" cy="48" r="14" fill="#7c3aed" stroke="#c084fc" stroke-width="2"/>
+      <ellipse cx="70" cy="42" rx="8" ry="4" fill="#ef4444" transform="rotate(-25 70 42)"/>
+      <ellipse cx="32" cy="68" rx="8" ry="4" fill="#ef4444" transform="rotate(20 32 68)"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_animal_cell',
+      title: 'Eukaryotic Animal Cell Organelles',
+      subtitle: 'Plasma Membrane • Nucleus • Mitochondria • Endomembrane System',
+      subject: 'Biology',
+      parts: [
+        { id: 'plasma_membrane', label: 'Plasma Membrane (Phospholipid Bilayer)', description: 'Selectively permeable outer boundary regulating nutrient import and waste export.', shape: 'sphere', position: [0, 0, 0], dimensions: [130, 110, 130], color: '#38bdf8', opacity: 0.25, glass: true },
+        { id: 'nucleus', label: 'Cell Nucleus (Genetic Control Center)', description: 'Double-membraned organelle housing chromosomal DNA and coordinating transcription.', shape: 'sphere', position: [0, 6, 0], dimensions: [44, 44, 44], color: '#7c3aed', opacity: 0.9 },
+        { id: 'nucleolus', label: 'Nucleolus (rRNA Synthesis)', description: 'Dense intranuclear core assembling ribosomal subunits.', shape: 'sphere', position: [4, 8, 4], dimensions: [16, 16, 16], color: '#e879f9', opacity: 0.98 },
+        { id: 'mitochondrion_1', label: 'Mitochondrion 1 (Cellular Respiration / ATP)', description: 'Powerhouse organelle converting glucose & oxygen into ATP via oxidative phosphorylation.', shape: 'capsule', position: [40, -14, 18], dimensions: [18, 32, 18], rotation: [25, 0, 55], color: '#ef4444', opacity: 0.95 },
+        { id: 'mitochondrion_2', label: 'Mitochondrion 2', description: 'Contains folded cristae membranes maximizing surface area for ATP synthase.', shape: 'capsule', position: [-40, 16, -18], dimensions: [16, 30, 16], rotation: [-20, 15, -45], color: '#f97316', opacity: 0.95 },
+        { id: 'golgi_body', label: 'Golgi Apparatus (Protein Packaging)', description: 'Stacked cisternae modifying, sorting, and dispatching secretory vesicles.', shape: 'torus', position: [-28, -28, 22], dimensions: [28, 12, 20], rotation: [65, 20, 0], color: '#facc15', opacity: 0.92 },
+        { id: 'lysosome', label: 'Lysosome (Hydrolytic Enzymes)', description: 'Acidic vesicle digesting worn organelles and macromolecules.', shape: 'sphere', position: [28, 30, -20], dimensions: [15, 15, 15], color: '#10b981', opacity: 0.95 }
+      ],
+      connections: []
+    }
+  },
+  {
+    id: 'model_geometric_solids',
+    type: '3d',
+    title: '3D Geometric Solids Lab',
+    subtitle: 'Cube, Cylinder, Cone, Sphere & Platonic Polyhedra',
+    description: 'Compare classic Euclidean solids side-by-side: Cube, Sphere, Right Circular Cone, Cylinder, and Dodecahedron for volume and surface area study.',
+    subject: 'Mathematics',
+    category: 'Solid Geometry',
+    tags: ['geometry', 'math', 'shapes', 'solids', 'polyhedra', 'volume', 'surface area', 'cube', 'cone', 'cylinder'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <rect x="16" y="42" width="26" height="26" fill="#38bdf8" stroke="#e0f2fe" stroke-width="2"/>
+      <polygon points="68,20 86,68 50,68" fill="#a855f7" stroke="#f3e8ff" stroke-width="2"/>
+      <circle cx="46" cy="72" r="14" fill="#10b981" stroke="#d1fae5" stroke-width="2"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_geometric_solids',
+      title: 'Euclidean 3D Solids Reference',
+      subtitle: 'Platonic Polyhedra & Solids of Revolution',
+      subject: 'Mathematics',
+      formulas: ['V_cube = a³', 'V_sphere = 4/3 πr³', 'V_cone = 1/3 πr²h'],
+      parts: [
+        { id: 'solid_cube', label: 'Hexahedron / Cube (6 Faces, 12 Edges, 8 Vertices)', description: 'Volume = a³, Surface Area = 6a².', shape: 'box', position: [-62, 16, 0], dimensions: [36, 36, 36], color: '#38bdf8', opacity: 0.94 },
+        { id: 'solid_sphere', label: 'Sphere (Constant Radius r)', description: 'Volume = ⁴⁄₃πr³, Surface Area = 4πr².', shape: 'sphere', position: [0, 22, 0], dimensions: [40, 40, 40], color: '#10b981', opacity: 0.95 },
+        { id: 'solid_cone', label: 'Right Circular Cone', description: 'Volume = ⅓πr²h, Lateral Area = πrl.', shape: 'cone', position: [62, 18, 0], dimensions: [36, 48, 36], color: '#a855f7', opacity: 0.94 },
+        { id: 'solid_cylinder', label: 'Right Circular Cylinder', description: 'Volume = πr²h, Total Area = 2πr(r + h).', shape: 'cylinder', position: [-34, -36, 20], dimensions: [30, 44, 30], color: '#f59e0b', opacity: 0.94 },
+        { id: 'solid_dodeca', label: 'Regular Dodecahedron (12 Pentagonal Faces)', description: 'Platonic solid with 12 faces, 30 edges, and 20 vertices.', shape: 'dodecahedron', position: [36, -34, 20], dimensions: [38, 38, 38], color: '#f43f5e', opacity: 0.94 }
+      ],
+      connections: []
+    }
+  },
+  {
+    id: 'model_methane',
+    type: '3d',
+    title: 'Methane (CH₄) Tetrahedral Molecule',
+    subtitle: 'sp³ Hybridization & 109.5° VSEPR Bond Geometry',
+    description: '3D VSEPR tetrahedral hydrocarbon geometry showing the central sp³ Carbon atom bonded equally to four Hydrogen atoms at 109.5° angles.',
+    subject: 'Chemistry',
+    category: 'Molecular Structure',
+    tags: ['methane', 'ch4', 'tetrahedral', 'chemistry', 'vsepr', 'sp3', 'organic', 'molecule'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <circle cx="50" cy="52" r="14" fill="#334155" stroke="#94a3b8" stroke-width="2"/>
+      <circle cx="50" cy="20" r="9" fill="#f8fafc"/>
+      <circle cx="22" cy="70" r="9" fill="#f8fafc"/>
+      <circle cx="78" cy="70" r="9" fill="#f8fafc"/>
+      <line x1="50" y1="38" x2="50" y2="29" stroke="#94a3b8" stroke-width="4"/>
+      <line x1="38" y1="60" x2="30" y2="65" stroke="#94a3b8" stroke-width="4"/>
+      <line x1="62" y1="60" x2="70" y2="65" stroke="#94a3b8" stroke-width="4"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_methane',
+      title: 'Methane (CH₄) Tetrahedral Geometry',
+      subtitle: '109.5° Tetrahedral Angle • 4 Nonpolar C–H Covalent Bonds',
+      subject: 'Chemistry',
+      formulas: ['Bond Angle = 109.5°', 'Hybridization = sp³'],
+      parts: [
+        { id: 'carbon_center', label: 'Central Carbon Atom (sp³ Hybridized)', description: '4 valence electrons hybridized into four equivalent sp³ orbitals.', shape: 'sphere', position: [0, 0, 0], dimensions: [38, 38, 38], color: '#334155', opacity: 0.98 },
+        { id: 'h_top', label: 'Hydrogen 1 (Axial Apex)', shape: 'sphere', position: [0, 56, 0], dimensions: [22, 22, 22], color: '#f8fafc', opacity: 0.96 },
+        { id: 'h_front', label: 'Hydrogen 2 (Front Tripod)', shape: 'sphere', position: [0, -19, 53], dimensions: [22, 22, 22], color: '#f8fafc', opacity: 0.96 },
+        { id: 'h_back_left', label: 'Hydrogen 3 (Back-Left Tripod)', shape: 'sphere', position: [-46, -19, -26], dimensions: [22, 22, 22], color: '#f8fafc', opacity: 0.96 },
+        { id: 'h_back_right', label: 'Hydrogen 4 (Back-Right Tripod)', shape: 'sphere', position: [46, -19, -26], dimensions: [22, 22, 22], color: '#f8fafc', opacity: 0.96 }
+      ],
+      connections: [
+        { fromId: 'carbon_center', toId: 'h_top', label: 'C–H σ Bond', color: '#94a3b8' },
+        { fromId: 'carbon_center', toId: 'h_front', label: 'C–H σ Bond', color: '#94a3b8' },
+        { fromId: 'carbon_center', toId: 'h_back_left', label: 'C–H σ Bond', color: '#94a3b8' },
+        { fromId: 'carbon_center', toId: 'h_back_right', label: 'C–H σ Bond', color: '#94a3b8' }
+      ]
+    }
   }
 ];
 
@@ -567,6 +769,136 @@ export const VERIFIED_SVG_DIAGRAMS: VerifiedAssetItem[] = [
       <line x1="492" y1="269" x2="740" y2="280" stroke="#06b6d4" stroke-width="3"/>
       <line x1="495" y1="275" x2="740" y2="305" stroke="#8b5cf6" stroke-width="3"/>
       <text x="750" y="310" fill="#a855f7" font-size="13" font-weight="bold">Violet (Shortest λ, Most Refraction)</text>
+    </svg>`
+  },
+  {
+    id: 'svg_brain_diagram',
+    type: 'svg',
+    title: 'Human Brain Lobes & Regions',
+    subtitle: 'Frontal, Parietal, Occipital, Temporal & Cerebellum',
+    description: 'Color-coded lateral neuroanatomy diagram showing cerebral cortex lobes, cerebellum, and brainstem with functional summaries.',
+    subject: 'Biology',
+    category: 'Neuroanatomy',
+    tags: ['brain', 'lobes', 'frontal', 'cerebellum', 'neuroanatomy', 'biology', 'diagram'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <path d="M24 55C18 35 34 18 54 20C74 22 82 38 78 56C72 64 60 66 48 64C34 62 28 60 24 55Z" fill="#ec4899" stroke="#fbcfe8" stroke-width="2"/>
+      <ellipse cx="64" cy="68" rx="14" ry="9" fill="#be185d"/>
+      <rect x="46" y="66" width="9" height="18" rx="3" fill="#f9a8d4"/>
+    </svg>`,
+    svgContent: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" width="100%" height="100%">
+      <rect width="800" height="520" rx="16" fill="#090d16" stroke="#1e293b" stroke-width="2"/>
+      <text x="400" y="44" fill="#f8fafc" font-size="22" font-weight="900" text-anchor="middle" font-family="system-ui, sans-serif">HUMAN BRAIN — FUNCTIONAL LOBES</text>
+      <path d="M180 280 C160 170 250 110 380 110 C490 110 570 150 580 230 C590 290 540 340 460 340 C370 340 240 350 180 280 Z" fill="#831843" stroke="#f472b6" stroke-width="4"/>
+      <path d="M180 280 C170 190 240 120 340 115 L350 230 L210 280 Z" fill="#ec4899" fill-opacity="0.72"/>
+      <path d="M340 115 C420 110 490 130 520 180 L430 245 L350 230 Z" fill="#8b5cf6" fill-opacity="0.72"/>
+      <path d="M520 180 C570 205 585 265 550 315 L440 285 L430 245 Z" fill="#0284c7" fill-opacity="0.75"/>
+      <path d="M250 275 L440 245 L465 325 C380 345 270 335 250 275 Z" fill="#10b981" fill-opacity="0.72"/>
+      <ellipse cx="520" cy="360" rx="68" ry="42" fill="#be185d" stroke="#f9a8d4" stroke-width="3"/>
+      <rect x="410" y="340" width="44" height="115" rx="16" fill="#fbcfe8" stroke="#f472b6" stroke-width="2"/>
+      <text x="260" y="195" fill="#ffffff" font-size="14" font-weight="bold" text-anchor="middle">Frontal Lobe</text>
+      <text x="260" y="213" fill="#fce7f3" font-size="10" text-anchor="middle">Planning &amp; Motor</text>
+      <text x="425" y="175" fill="#ffffff" font-size="14" font-weight="bold" text-anchor="middle">Parietal Lobe</text>
+      <text x="425" y="193" fill="#ede9fe" font-size="10" text-anchor="middle">Touch &amp; Space</text>
+      <text x="515" y="258" fill="#ffffff" font-size="13" font-weight="bold" text-anchor="middle">Occipital</text>
+      <text x="515" y="274" fill="#e0f2fe" font-size="10" text-anchor="middle">Vision</text>
+      <text x="355" y="300" fill="#ffffff" font-size="14" font-weight="bold" text-anchor="middle">Temporal Lobe</text>
+      <text x="355" y="317" fill="#d1fae5" font-size="10" text-anchor="middle">Hearing &amp; Memory</text>
+      <text x="520" y="365" fill="#ffffff" font-size="13" font-weight="bold" text-anchor="middle">Cerebellum</text>
+      <text x="360" y="425" fill="#fbcfe8" font-size="13" font-weight="bold" text-anchor="end">Brainstem (Autonomic)</text>
+    </svg>`
+  },
+  {
+    id: 'svg_animal_cell',
+    type: 'svg',
+    title: 'Eukaryotic Animal Cell Diagram',
+    subtitle: 'Nucleus, Mitochondria, Ribosomes & Golgi Apparatus',
+    description: 'High-contrast labelled animal cell cross-section highlighting key organelles.',
+    subject: 'Biology',
+    category: 'Cell Biology',
+    tags: ['animal cell', 'cell', 'nucleus', 'mitochondria', 'golgi', 'biology', 'diagram'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <circle cx="50" cy="50" r="36" fill="#0f172a" stroke="#38bdf8" stroke-width="3"/>
+      <circle cx="48" cy="48" r="14" fill="#7c3aed"/>
+      <ellipse cx="68" cy="36" rx="7" ry="4" fill="#ef4444"/>
+      <ellipse cx="32" cy="68" rx="7" ry="4" fill="#ef4444"/>
+    </svg>`,
+    svgContent: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" width="100%" height="100%">
+      <rect width="800" height="520" rx="16" fill="#090d16" stroke="#1e293b" stroke-width="2"/>
+      <text x="400" y="44" fill="#f8fafc" font-size="22" font-weight="900" text-anchor="middle" font-family="system-ui, sans-serif">EUKARYOTIC ANIMAL CELL</text>
+      <ellipse cx="400" cy="280" rx="250" ry="185" fill="#0f172a" stroke="#38bdf8" stroke-width="6"/>
+      <ellipse cx="400" cy="280" rx="236" ry="171" fill="#1e293b" fill-opacity="0.45"/>
+      <circle cx="380" cy="270" r="64" fill="#6d28d9" stroke="#c084fc" stroke-width="4"/>
+      <circle cx="385" cy="265" r="24" fill="#e879f9"/>
+      <text x="380" y="352" fill="#e9d5ff" font-size="13" font-weight="bold" text-anchor="middle">Nucleus &amp; Nucleolus</text>
+      <ellipse cx="535" cy="210" rx="44" ry="22" fill="#991b1b" stroke="#f87171" stroke-width="3" transform="rotate(-20 535 210)"/>
+      <text x="545" y="175" fill="#fecaca" font-size="12" font-weight="bold" text-anchor="middle">Mitochondrion (ATP)</text>
+      <ellipse cx="255" cy="340" rx="42" ry="20" fill="#991b1b" stroke="#f87171" stroke-width="3" transform="rotate(24 255 340)"/>
+      <path d="M480 340 Q525 320 560 345 M485 360 Q525 342 555 365 M490 380 Q525 365 550 385" stroke="#facc15" stroke-width="6" stroke-linecap="round" fill="none"/>
+      <text x="530" y="410" fill="#fef08a" font-size="12" font-weight="bold" text-anchor="middle">Golgi Apparatus</text>
+      <text x="155" y="135" fill="#38bdf8" font-size="13" font-weight="bold">Plasma Membrane</text>
+      <line x1="215" y1="142" x2="250" y2="170" stroke="#38bdf8" stroke-width="2"/>
+    </svg>`
+  },
+  {
+    id: 'svg_bohr_atom',
+    type: 'svg',
+    title: 'Carbon-12 Bohr Atomic Model',
+    subtitle: 'Nucleus (6p⁺, 6n⁰) & K/L Electron Shells',
+    description: 'Clear atomic structure diagram showing 2 inner K-shell and 4 valence L-shell electrons orbiting Carbon nucleus.',
+    subject: 'Chemistry',
+    category: 'Atomic Physics',
+    tags: ['atom', 'carbon', 'bohr', 'electrons', 'protons', 'chemistry', 'diagram'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <circle cx="50" cy="50" r="10" fill="#f43f5e"/>
+      <circle cx="50" cy="50" r="22" stroke="#38bdf8" stroke-width="2"/>
+      <circle cx="50" cy="50" r="36" stroke="#818cf8" stroke-width="2"/>
+      <circle cx="72" cy="50" r="4" fill="#38bdf8"/>
+      <circle cx="50" cy="14" r="4" fill="#818cf8"/>
+    </svg>`,
+    svgContent: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" width="100%" height="100%">
+      <rect width="800" height="520" rx="16" fill="#090d16" stroke="#1e293b" stroke-width="2"/>
+      <text x="400" y="44" fill="#f8fafc" font-size="22" font-weight="900" text-anchor="middle" font-family="system-ui, sans-serif">BOHR ATOMIC MODEL — CARBON-12 (C)</text>
+      <circle cx="400" cy="275" r="175" fill="none" stroke="#818cf8" stroke-width="2.5" stroke-dasharray="6 4"/>
+      <circle cx="400" cy="275" r="95" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-dasharray="6 4"/>
+      <circle cx="400" cy="275" r="34" fill="#e11d48" stroke="#fda4af" stroke-width="3"/>
+      <text x="400" y="272" fill="#ffffff" font-size="13" font-weight="bold" text-anchor="middle">6p⁺ 6n⁰</text>
+      <text x="400" y="290" fill="#ffe4e6" font-size="10" text-anchor="middle">Nucleus</text>
+      <circle cx="495" cy="275" r="10" fill="#38bdf8"/>
+      <circle cx="305" cy="275" r="10" fill="#38bdf8"/>
+      <circle cx="400" cy="100" r="10" fill="#818cf8"/>
+      <circle cx="400" cy="450" r="10" fill="#818cf8"/>
+      <circle cx="575" cy="275" r="10" fill="#818cf8"/>
+      <circle cx="225" cy="275" r="10" fill="#818cf8"/>
+      <text x="615" y="175" fill="#818cf8" font-size="13" font-weight="bold">L Shell (n=2 • 4 Valence e⁻)</text>
+      <text x="530" y="340" fill="#38bdf8" font-size="13" font-weight="bold">K Shell (n=1 • 2 Core e⁻)</text>
+    </svg>`
+  },
+  {
+    id: 'svg_respiratory_system',
+    type: 'svg',
+    title: 'Human Respiratory Gas Exchange Diagram',
+    subtitle: 'Trachea, Bronchi, Alveoli & Diaphragm Mechanics',
+    description: 'Clean anatomy schematic detailing inhalation pathway and O₂ / CO₂ alveolar exchange.',
+    subject: 'Biology',
+    category: 'Anatomy',
+    tags: ['lungs', 'respiratory', 'alveoli', 'trachea', 'breathing', 'biology', 'diagram'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <rect x="46" y="14" width="8" height="22" rx="3" fill="#38bdf8"/>
+      <ellipse cx="32" cy="58" rx="15" ry="22" fill="#f43f5e"/>
+      <ellipse cx="68" cy="58" rx="15" ry="22" fill="#f43f5e"/>
+    </svg>`,
+    svgContent: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 520" width="100%" height="100%">
+      <rect width="800" height="520" rx="16" fill="#090d16" stroke="#1e293b" stroke-width="2"/>
+      <text x="400" y="44" fill="#f8fafc" font-size="22" font-weight="900" text-anchor="middle" font-family="system-ui, sans-serif">RESPIRATORY SYSTEM &amp; ALVEOLAR EXCHANGE</text>
+      <rect x="384" y="88" width="32" height="105" rx="8" fill="#0284c7" stroke="#38bdf8" stroke-width="3"/>
+      <path d="M388 190 L300 245 M412 190 L500 245" stroke="#38bdf8" stroke-width="10" stroke-linecap="round"/>
+      <ellipse cx="275" cy="300" rx="105" ry="135" fill="#9f1239" fill-opacity="0.72" stroke="#fb7185" stroke-width="4"/>
+      <ellipse cx="525" cy="300" rx="105" ry="135" fill="#9f1239" fill-opacity="0.72" stroke="#fb7185" stroke-width="4"/>
+      <path d="M165 450 Q400 410 635 450" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" fill="none"/>
+      <text x="400" y="485" fill="#fbbf24" font-size="14" font-weight="bold" text-anchor="middle">Diaphragm (Contracts Downward on Inhalation)</text>
+      <text x="400" y="78" fill="#38bdf8" font-size="13" font-weight="bold" text-anchor="middle">Trachea (Cartilage Rings)</text>
+      <text x="275" y="305" fill="#ffe4e6" font-size="15" font-weight="bold" text-anchor="middle">Right Lung (3 Lobes)</text>
+      <text x="525" y="305" fill="#ffe4e6" font-size="15" font-weight="bold" text-anchor="middle">Left Lung (2 Lobes)</text>
     </svg>`
   }
 ];

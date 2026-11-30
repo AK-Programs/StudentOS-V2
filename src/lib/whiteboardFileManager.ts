@@ -8,6 +8,8 @@
 
 import { Slide, ShapeObj, LineObj, StickyNoteObj } from '../components/Whiteboard2';
 import { supabase } from './supabase';
+import { getClientAuthHeaders } from './authSession';
+import { renderSlideThumbnailSvg } from './whiteboardThumbnail';
 export type { Slide, ShapeObj, LineObj, StickyNoteObj };
 
 export const WHITEBOARD_FILE_FORMAT = 'studentos-whiteboard';
@@ -34,21 +36,26 @@ export interface StudentOSWhiteboardDocument {
  */
 export function serializeSlides(slides: Slide[]): Slide[] {
   return slides.map((sl, index) => ({
-    id: typeof sl.id === 'number' ? sl.id : index + 1,
+    id: sl.id ?? index + 1,
     name: sl.name || `Slide ${index + 1}`,
+    ...(sl.backgroundColor ? { backgroundColor: sl.backgroundColor } : {}),
+    ...(sl.backgroundPattern ? { backgroundPattern: sl.backgroundPattern } : {}),
     lines: (sl.lines || []).map((ln) => ({
       id: String(ln.id || Date.now()),
       tool: ln.tool,
       color: ln.color,
       brushSize: Number(ln.brushSize) || 4,
       points: Array.isArray(ln.points) ? ln.points.map(Number) : [],
-      isLocked: Boolean((ln as any).isLocked),
-      scaleX: (ln as any).scaleX,
-      scaleY: (ln as any).scaleY,
-      rotation: (ln as any).rotation
+      ...(typeof (ln as any).x === 'number' ? { x: (ln as any).x } : {}),
+      ...(typeof (ln as any).y === 'number' ? { y: (ln as any).y } : {}),
+      ...(ln.groupId ? { groupId: ln.groupId } : {}),
+      isLocked: Boolean(ln.isLocked),
+      ...(typeof ln.scaleX === 'number' ? { scaleX: ln.scaleX } : {}),
+      ...(typeof ln.scaleY === 'number' ? { scaleY: ln.scaleY } : {}),
+      ...(typeof ln.rotation === 'number' ? { rotation: ln.rotation } : {}),
+      ...(typeof ln.tension === 'number' ? { tension: ln.tension } : {}),
     })),
     shapes: (sl.shapes || []).map((sh) => {
-      // Exclude live DOM imageObj
       const { imageObj, ...rest } = sh;
       return {
         ...rest,
@@ -66,12 +73,21 @@ export function serializeSlides(slides: Slide[]): Slide[] {
         text: rest.text,
         fontSize: rest.fontSize,
         svgRaw: rest.svgRaw,
+        groupId: rest.groupId,
+        isLocked: Boolean(rest.isLocked),
+        ...(typeof rest.scaleX === 'number' ? { scaleX: rest.scaleX } : {}),
+        ...(typeof rest.scaleY === 'number' ? { scaleY: rest.scaleY } : {}),
+        ...(typeof rest.rotation === 'number' ? { rotation: rest.rotation } : {}),
         scene3D: rest.scene3D,
         rotX: rest.rotX,
         rotY: rest.rotY,
         zoom3D: rest.zoom3D,
         explode3D: rest.explode3D,
-        showLabels3D: rest.showLabels3D
+        showLabels3D: rest.showLabels3D,
+        ...(rest.animationSvg ? { animationSvg: rest.animationSvg } : {}),
+        ...(rest.animationTitle ? { animationTitle: rest.animationTitle } : {}),
+        ...(typeof rest.isAnimated === 'boolean' ? { isAnimated: rest.isAnimated } : {}),
+        ...(typeof rest.isPlaying === 'boolean' ? { isPlaying: rest.isPlaying } : {}),
       };
     }),
     stickies: (sl.stickies || []).map((st) => ({
@@ -81,8 +97,8 @@ export function serializeSlides(slides: Slide[]): Slide[] {
       width: Number(st.width) || 160,
       height: Number(st.height) || 160,
       color: st.color || '#fef08a',
-      text: String(st.text || '')
-    }))
+      text: String(st.text || ''),
+    })),
   }));
 }
 
@@ -200,7 +216,15 @@ export function validateAndParseWhiteboardFile(rawText: string): ValidationResul
             tool: ln.tool || 'pen',
             color: String(ln.color || '#ffffff'),
             brushSize: Number(ln.brushSize) || 4,
-            points: ln.points.map((p: any) => Number(p) || 0)
+            points: ln.points.map((p: any) => Number(p) || 0),
+            ...(typeof ln.x === 'number' ? { x: ln.x } : {}),
+            ...(typeof ln.y === 'number' ? { y: ln.y } : {}),
+            ...(ln.groupId ? { groupId: String(ln.groupId) } : {}),
+            ...(typeof ln.isLocked === 'boolean' ? { isLocked: ln.isLocked } : {}),
+            ...(typeof ln.scaleX === 'number' ? { scaleX: ln.scaleX } : {}),
+            ...(typeof ln.scaleY === 'number' ? { scaleY: ln.scaleY } : {}),
+            ...(typeof ln.rotation === 'number' ? { rotation: ln.rotation } : {}),
+            ...(typeof ln.tension === 'number' ? { tension: ln.tension } : {}),
           });
         }
       }
@@ -225,12 +249,21 @@ export function validateAndParseWhiteboardFile(rawText: string): ValidationResul
             text: sh.text ? String(sh.text) : undefined,
             fontSize: sh.fontSize ? Number(sh.fontSize) : undefined,
             svgRaw: sh.svgRaw ? String(sh.svgRaw) : undefined,
+            ...(sh.groupId ? { groupId: String(sh.groupId) } : {}),
+            ...(typeof sh.isLocked === 'boolean' ? { isLocked: sh.isLocked } : {}),
+            ...(typeof sh.scaleX === 'number' ? { scaleX: sh.scaleX } : {}),
+            ...(typeof sh.scaleY === 'number' ? { scaleY: sh.scaleY } : {}),
+            ...(typeof sh.rotation === 'number' ? { rotation: sh.rotation } : {}),
             scene3D: sh.scene3D,
             rotX: sh.rotX,
             rotY: sh.rotY,
             zoom3D: sh.zoom3D,
             explode3D: sh.explode3D,
-            showLabels3D: sh.showLabels3D
+            showLabels3D: sh.showLabels3D,
+            ...(sh.animationSvg ? { animationSvg: String(sh.animationSvg) } : {}),
+            ...(sh.animationTitle ? { animationTitle: String(sh.animationTitle) } : {}),
+            ...(typeof sh.isAnimated === 'boolean' ? { isAnimated: sh.isAnimated } : {}),
+            ...(typeof sh.isPlaying === 'boolean' ? { isPlaying: sh.isPlaying } : {}),
           });
         }
       }
@@ -247,15 +280,17 @@ export function validateAndParseWhiteboardFile(rawText: string): ValidationResul
             width: Number(st.width) || 160,
             height: Number(st.height) || 160,
             color: st.color || '#fef08a',
-            text: String(st.text || '')
+            text: String(st.text || ''),
           });
         }
       }
     }
 
     sanitizedSlides.push({
-      id: sIdx + 1,
+      id: sl.id ?? sIdx + 1,
       name: sl.name ? String(sl.name) : `Slide ${sIdx + 1}`,
+      ...(sl.backgroundColor ? { backgroundColor: String(sl.backgroundColor) } : {}),
+      ...(sl.backgroundPattern ? { backgroundPattern: sl.backgroundPattern } : {}),
       lines: slideLines,
       shapes: slideShapes,
       stickies: slideStickies
@@ -413,14 +448,55 @@ export interface CloudWhiteboardSummary {
 }
 
 /**
- * Saves a whiteboard document to StudentOS Supabase & Cloud backend
+ * Renders any slide into a high-res PNG data URL via offscreen SVG rasterization
+ * so multi-slide PDF exports contain each slide's real unique artwork.
+ */
+export async function renderSlideToExportDataUrl(
+  slide: Slide,
+  backgroundColor = '#0f172a',
+  width = 1280,
+  height = 800
+): Promise<string> {
+  const svgStr = renderSlideThumbnailSvg(slide, backgroundColor, width, height);
+  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}`;
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return svgDataUrl;
+  }
+  return await new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(svgDataUrl);
+          return;
+        }
+        ctx.fillStyle = backgroundColor;
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        resolve(svgDataUrl);
+      }
+    };
+    img.onerror = () => resolve(svgDataUrl);
+    img.src = svgDataUrl;
+  });
+}
+
+/**
+ * Saves or updates a whiteboard document to StudentOS Server API & Supabase (preserving document ID).
  */
 export async function saveWhiteboardToCloud(
   fileName: string,
   slides: Slide[],
-  user?: { id?: string; name?: string; school_id?: string },
-  docId?: string
-): Promise<{ success: boolean; document?: any; error?: string }> {
+  user?: { id?: string; name?: string; school_id?: string; role?: string },
+  docId?: string,
+  expectedUpdatedAt?: string
+): Promise<{ success: boolean; document?: any; error?: string; conflict?: boolean }> {
   try {
     const safeSlides = serializeSlides(slides);
     const cleanTitle = (fileName || 'My Whiteboard').trim();
@@ -436,14 +512,51 @@ export async function saveWhiteboardToCloud(
       slideCount: safeSlides.length,
       metadata: {
         app: 'StudentOS Whiteboard',
-        version: '2.4.0'
+        version: '3.0.0',
       },
-      slides: safeSlides
+      slides: safeSlides,
     };
 
-    let directSbSuccess = false;
+    const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+    let serverErrMsg = '';
+    let conflictDetected = false;
 
-    // 1. Direct write to Supabase whiteboard_documents or whiteboard_files table
+    // 1. Authoritative authenticated backend API upsert (enforces ownership & school isolation)
+    try {
+      const resp = await fetch('/api/whiteboard/documents', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          id: effectiveDocId,
+          fileName: cleanTitle,
+          slideCount: safeSlides.length,
+          slides: safeSlides,
+          userId: user?.id || 'usr_anonymous',
+          userName: user?.name || 'StudentOS User',
+          schoolId: user?.school_id || 'default_school',
+          ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
+        }),
+      });
+      const data = await resp.json().catch(() => null);
+      if (resp.status === 409) {
+        conflictDetected = true;
+        serverErrMsg = data?.error || 'Newer cloud version exists.';
+      } else if (resp.ok && data?.success && data?.document) {
+        return { success: true, document: data.document };
+      } else if (data?.error) {
+        serverErrMsg = data.error;
+      }
+    } catch (apiErr: any) {
+      serverErrMsg = apiErr?.message || 'Network unavailable';
+    }
+
+    if (conflictDetected) {
+      return { success: false, conflict: true, error: serverErrMsg };
+    }
+
+    // 2. Fallback direct Supabase persistence when authenticated user is writing their own document
+    let directSbSuccess = false;
+    const ownerId = user?.id || 'usr_anonymous';
     try {
       const { error: sbDocErr } = await supabase
         .from('whiteboard_documents')
@@ -451,192 +564,102 @@ export async function saveWhiteboardToCloud(
           id: effectiveDocId,
           title: cleanTitle,
           school_id: user?.school_id || 'default_school',
-          owner_id: user?.id || 'usr_anonymous',
+          owner_id: ownerId,
           document_data: fullDocData,
           schema_version: WHITEBOARD_FILE_VERSION,
-          updated_at: nowIso
+          updated_at: nowIso,
         });
       if (!sbDocErr) {
         directSbSuccess = true;
-      } else {
-        // Fallback table name whiteboard_files
-        const { error: sbFileErr } = await supabase
-          .from('whiteboard_files')
-          .upsert({
-            id: effectiveDocId,
-            name: cleanTitle,
-            title: cleanTitle,
-            school_id: user?.school_id || 'default_school',
-            owner_id: user?.id || 'usr_anonymous',
-            document_json: fullDocData,
-            slide_count: safeSlides.length,
-            schema_version: WHITEBOARD_FILE_VERSION,
-            updated_at: nowIso
-          });
-        if (!sbFileErr) directSbSuccess = true;
       }
-    } catch (e) {
-      console.warn('[Supabase Whiteboard Save]: direct table attempt:', e);
-    }
+    } catch {}
 
-    // 2. Guaranteed Supabase cloud persistence via global_data table (verified working 201)
-    try {
-      const { error: gdErr } = await supabase
-        .from('global_data')
-        .upsert({
-          id: `__wb_doc_${effectiveDocId}__`,
-          data: {
-            id: effectiveDocId,
-            fileName: cleanTitle,
-            title: cleanTitle,
-            slideCount: safeSlides.length,
-            slides: safeSlides,
-            userId: user?.id || 'usr_anonymous',
-            userName: user?.name || 'StudentOS User',
-            schoolId: user?.school_id || 'default_school',
-            createdAt: nowIso,
-            updatedAt: nowIso
-          }
-        });
-      if (!gdErr) {
-        directSbSuccess = true;
-      }
-
-      // Maintain Supabase index for fast listing
-      const { data: indexRow } = await supabase
-        .from('global_data')
-        .select('data')
-        .eq('id', '__wb_documents_index__')
-        .maybeSingle();
-
-      const existingIndex: CloudWhiteboardSummary[] = Array.isArray(indexRow?.data) ? indexRow.data : [];
-      const updatedIndex = [
-        {
-          id: effectiveDocId,
-          fileName: cleanTitle,
-          slideCount: safeSlides.length,
-          userId: user?.id || 'usr_anonymous',
-          userName: user?.name || 'StudentOS User',
-          schoolId: user?.school_id || 'default_school',
-          createdAt: nowIso,
-          updatedAt: nowIso
-        },
-        ...existingIndex.filter(d => d.id !== effectiveDocId)
-      ];
-
-      await supabase.from('global_data').upsert({
-        id: '__wb_documents_index__',
-        data: updatedIndex
-      });
-    } catch (e) {
-      console.warn('[Supabase Whiteboard global_data save]:', e);
-    }
-
-    // 3. Sync to authenticated server backend API
-    const resp = await fetch('/api/whiteboard/documents', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id: effectiveDocId,
-        fileName: cleanTitle,
-        slideCount: safeSlides.length,
-        slides: safeSlides,
-        userId: user?.id || 'usr_anonymous',
-        userName: user?.name || 'StudentOS User',
-        schoolId: user?.school_id || 'default_school'
-      })
-    });
-
-    const data = await resp.json().catch(() => null);
-
-    if (directSbSuccess || (resp.ok && data?.success)) {
+    if (directSbSuccess) {
       return {
         success: true,
-        document: data?.document || {
+        document: {
           id: effectiveDocId,
           fileName: cleanTitle,
           slideCount: safeSlides.length,
           slides: safeSlides,
-          updatedAt: nowIso
-        }
+          userId: ownerId,
+          userName: user?.name || 'StudentOS User',
+          schoolId: user?.school_id || 'default_school',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
       };
     }
 
-    throw new Error(data?.error || 'Failed to persist whiteboard document to StudentOS Supabase.');
+    return {
+      success: false,
+      error: serverErrMsg || 'Failed to save whiteboard document to cloud.',
+    };
   } catch (err: any) {
     console.error('[Cloud Save Error]:', err);
-    return { success: false, error: err.message || 'Cloud save failed' };
+    return { success: false, error: err?.message || 'Cloud save failed' };
   }
 }
 
 /**
- * Lists cloud whiteboard documents with optional school isolation directly from Supabase & API
+ * Lists cloud whiteboard documents scoped cleanly to the signed-in user (or school admin).
  */
 export async function listCloudWhiteboards(
   user?: { id?: string; school_id?: string; role?: string }
 ): Promise<CloudWhiteboardSummary[]> {
   const combinedMap = new Map<string, CloudWhiteboardSummary>();
+  const authHeaders = await getClientAuthHeaders();
+  const isAdmin = user?.role === 'super_admin' || user?.role === 'admin';
 
-  // 1. Query Supabase direct tables
-  try {
-    const { data: sbDocs } = await supabase
-      .from('whiteboard_documents')
-      .select('id, title, document_data, school_id, owner_id, created_at, updated_at');
-    if (Array.isArray(sbDocs)) {
-      sbDocs.forEach((d: any) => {
-        const slideCount = d.document_data?.slides?.length || d.document_data?.slideCount || 1;
-        combinedMap.set(d.id, {
-          id: d.id,
-          fileName: d.title || d.fileName || 'Whiteboard Document',
-          slideCount,
-          userId: d.owner_id || '',
-          userName: 'StudentOS User',
-          schoolId: d.school_id || 'default_school',
-          createdAt: d.created_at || new Date().toISOString(),
-          updatedAt: d.updated_at || new Date().toISOString()
-        });
-      });
-    }
-  } catch (_) {}
-
-  // 2. Query Supabase global_data index
-  try {
-    const { data: indexRow } = await supabase
-      .from('global_data')
-      .select('data')
-      .eq('id', '__wb_documents_index__')
-      .maybeSingle();
-
-    if (indexRow?.data && Array.isArray(indexRow.data)) {
-      indexRow.data.forEach((d: CloudWhiteboardSummary) => {
-        if (!combinedMap.has(d.id)) {
-          combinedMap.set(d.id, d);
-        }
-      });
-    }
-  } catch (_) {}
-
-  // 3. Query backend server endpoint
+  // 1. Authenticated server endpoint first (handles ownership & school filtering)
   try {
     const params = new URLSearchParams();
     if (user?.school_id) params.append('schoolId', user.school_id);
     if (user?.id) params.append('userId', user.id);
     if (user?.role) params.append('role', user.role);
 
-    const resp = await fetch(`/api/whiteboard/documents?${params.toString()}`);
+    const resp = await fetch(`/api/whiteboard/documents?${params.toString()}`, {
+      headers: authHeaders,
+    });
     if (resp.ok) {
       const data = await resp.json();
       if (Array.isArray(data?.documents)) {
         data.documents.forEach((d: CloudWhiteboardSummary) => {
-          if (!combinedMap.has(d.id)) {
-            combinedMap.set(d.id, d);
-          }
+          combinedMap.set(d.id, d);
         });
       }
     }
   } catch (err) {
-    console.error('[Cloud List Error]:', err);
+    console.error('[Cloud List API Error]:', err);
   }
+
+  // 2. Direct Supabase query scoped strictly by owner unless admin
+  try {
+    let query = supabase
+      .from('whiteboard_documents')
+      .select('id, title, document_data, school_id, owner_id, created_at, updated_at');
+    if (user?.id && !isAdmin) {
+      query = query.eq('owner_id', user.id);
+    }
+    const { data: sbDocs } = await query;
+    if (Array.isArray(sbDocs)) {
+      sbDocs.forEach((d: any) => {
+        if (!combinedMap.has(d.id)) {
+          const slideCount = d.document_data?.slides?.length || d.document_data?.slideCount || 1;
+          combinedMap.set(d.id, {
+            id: d.id,
+            fileName: d.title || d.fileName || 'Whiteboard Document',
+            slideCount,
+            userId: d.owner_id || '',
+            userName: 'StudentOS User',
+            schoolId: d.school_id || 'default_school',
+            createdAt: d.created_at || new Date().toISOString(),
+            updatedAt: d.updated_at || new Date().toISOString(),
+          });
+        }
+      });
+    }
+  } catch {}
 
   const results = Array.from(combinedMap.values());
   results.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
@@ -644,10 +667,26 @@ export async function listCloudWhiteboards(
 }
 
 /**
- * Fetches a complete whiteboard document from Supabase & cloud
+ * Fetches a complete whiteboard document from Cloud API / Supabase
  */
 export async function loadCloudWhiteboard(id: string): Promise<{ success: boolean; document?: any; error?: string }> {
-  // 1. Check Supabase direct table
+  const authHeaders = await getClientAuthHeaders();
+
+  // 1. Server backend API first (enforces ownership + hydrates full slides)
+  try {
+    const resp = await fetch(`/api/whiteboard/documents/${encodeURIComponent(id)}`, {
+      headers: authHeaders,
+    });
+    const data = await resp.json().catch(() => null);
+    if (resp.ok && data?.success && data?.document) {
+      return { success: true, document: data.document };
+    }
+    if (resp.status === 403 || resp.status === 401) {
+      return { success: false, error: data?.error || 'You do not have permission to access this whiteboard.' };
+    }
+  } catch {}
+
+  // 2. Direct Supabase table lookup (guarded by Supabase RLS)
   try {
     const { data: docRow, error } = await supabase
       .from('whiteboard_documents')
@@ -664,80 +703,39 @@ export async function loadCloudWhiteboard(id: string): Promise<{ success: boolea
           fileName: docRow.title || docData.fileName || 'Whiteboard Document',
           slides: docData.slides || [],
           slideCount: docData.slideCount || docData.slides?.length || 1,
+          userId: docRow.owner_id,
+          schoolId: docRow.school_id,
           createdAt: docRow.created_at,
-          updatedAt: docRow.updated_at
-        }
+          updatedAt: docRow.updated_at,
+        },
       };
     }
-  } catch (_) {}
+  } catch {}
 
-  // 2. Check Supabase global_data
-  try {
-    const { data: gdRow, error: gdErr } = await supabase
-      .from('global_data')
-      .select('data')
-      .eq('id', `__wb_doc_${id}__`)
-      .maybeSingle();
-
-    if (!gdErr && gdRow?.data) {
-      return { success: true, document: gdRow.data };
-    }
-  } catch (_) {}
-
-  // 3. Fallback to server backend API
-  try {
-    const resp = await fetch(`/api/whiteboard/documents/${encodeURIComponent(id)}`);
-    const data = await resp.json();
-    if (resp.ok && data?.success) {
-      return { success: true, document: data.document };
-    }
-    return { success: false, error: data?.error || 'Failed to load cloud whiteboard' };
-  } catch (err: any) {
-    return { success: false, error: err.message || 'Failed to load from cloud' };
-  }
+  return { success: false, error: 'Failed to load cloud whiteboard.' };
 }
 
 /**
- * Deletes a whiteboard document from Supabase & cloud
+ * Deletes a whiteboard document from Cloud API & Supabase
  */
 export async function deleteCloudWhiteboard(id: string): Promise<boolean> {
   let anySuccess = false;
+  const authHeaders = await getClientAuthHeaders();
 
-  // 1. Delete from Supabase direct table
+  try {
+    const resp = await fetch(`/api/whiteboard/documents/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    const data = await resp.json().catch(() => null);
+    if (resp.ok && data?.success) anySuccess = true;
+  } catch {}
+
   try {
     const { error } = await supabase.from('whiteboard_documents').delete().eq('id', id);
     if (!error) anySuccess = true;
     await supabase.from('whiteboard_files').delete().eq('id', id);
-  } catch (_) {}
-
-  // 2. Delete from Supabase global_data
-  try {
-    await supabase.from('global_data').delete().eq('id', `__wb_doc_${id}__`);
-
-    const { data: indexRow } = await supabase
-      .from('global_data')
-      .select('data')
-      .eq('id', '__wb_documents_index__')
-      .maybeSingle();
-
-    if (Array.isArray(indexRow?.data)) {
-      const updatedIndex = indexRow.data.filter((d: any) => d.id !== id);
-      await supabase.from('global_data').upsert({
-        id: '__wb_documents_index__',
-        data: updatedIndex
-      });
-      anySuccess = true;
-    }
-  } catch (_) {}
-
-  // 3. Delete from backend server
-  try {
-    const resp = await fetch(`/api/whiteboard/documents/${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    });
-    const data = await resp.json().catch(() => null);
-    if (resp.ok && data?.success) anySuccess = true;
-  } catch (_) {}
+  } catch {}
 
   return anySuccess;
 }

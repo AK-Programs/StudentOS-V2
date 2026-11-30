@@ -2228,39 +2228,41 @@ export default async function handler(req: any, res: any) {
     });
   }
 
-  // 2.5 Magic Draw / Magic Pen endpoint
+  // 2.5 Magic Draw / Magic Pen endpoint — Strictly Z.ai GLM-4.5-Flash (no silent fallback)
   if (pathname === '/api/ai/magic-draw' || pathname === '/api/ai/magic-draw/') {
     const body = await parseJsonBody(req);
     const { prompt: userPrompt } = body;
-    if (!userPrompt) {
+    if (!userPrompt || !String(userPrompt).trim()) {
       return sendJson(res, 400, { success: false, error: 'Prompt is required', requestId });
     }
 
     const systemInstruction = `You are an expert vector illustrator for an educational whiteboard.
-Generate an accurate, recognizable, and COMPLETELY FINISHED vector drawing for the user's prompt: "${userPrompt}".
-Coordinates MUST stay inside 900x600 canvas (x: 50 to 850, y: 50 to 550).
+Generate an accurate, recognizable, and COMPLETELY FINISHED vector drawing for the user's prompt: "${String(userPrompt).trim()}".
+Coordinates MUST stay inside a 900x600 design box (x: 40 to 860, y: 40 to 560).
 
 STRICT ACCURACY RULES:
-1. DRAW THE EXACT REQUESTED SUBJECT. If asked for a Dragon, it must look like a dragon (horns, snout, wings with membrane ribs, clawed legs, curved serpentine tail, scales). If a Bicycle, it must look like a bicycle (two round wheels with spokes, diamond frame tubes, handlebars, pedals, saddle). If a Tree, draw bark trunk, branching limbs, lush leafy canopy clusters, and roots.
-2. PREFER CURVE STROKES OVER STRAIGHT LINES: Use smooth curves with sufficient coordinate points [x1, y1, x2, y2, x3, y3, ...] to form realistic organic shapes. Never stop at 3 basic circles or a plain rectangle. Use 20 to 50 detailed strokes to make the drawing complete and impressive.
-3. LABELS: If you include labels, keep them small (size 10 to 12) and place them directly near or with a small arrow pointing to the exact part they name.
-4. If you cannot draw the requested object accurately, return {"success": false, "error": "Could not draw that"}. Do not draw an arbitrary or unrelated shape.
-5. Return ONLY valid JSON.
+1. ALWAYS DRAW THE EXACT RECOGNIZABLE SUBJECT requested. Compose complex objects using layered shapes (curves, polygons, triangles, rectangles, circles, ellipses, lines, arrows) and concise labels.
+2. PREFER SMOOTH MULTI-POINT CURVES & FILLED GEOMETRY: Use smooth curve points [x1, y1, x2, y2, ...] and polygon/triangle points for silhouettes, plus circles/ellipses/rects/lines/arrows. Aim for 16 to 48 well-proportioned strokes.
+3. LABELS: Keep labels crisp (size 11-13) positioned cleanly beside parts.
+4. Return ONLY valid JSON.
 
 Schema:
 {
   "title": "Clear Descriptive Title",
   "strokes": [
-    { "type": "curve", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 3 },
-    { "type": "line", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
+    { "type": "curve", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 3, "fill": "transparent" },
+    { "type": "polygon", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 2, "fill": "#hex" },
+    { "type": "triangle", "points": [x1, y1, x2, y2, x3, y3], "color": "#hex", "size": 2, "fill": "#hex" },
+    { "type": "rect", "x": x, "y": y, "width": w, "height": h, "color": "#hex", "size": 2, "fill": "#hex" },
     { "type": "circle", "x": center_x, "y": center_y, "radius": r, "color": "#hex", "size": 2, "fill": "transparent" },
     { "type": "ellipse", "x": center_x, "y": center_y, "width": w, "height": h, "color": "#hex", "size": 2, "fill": "transparent" },
-    { "type": "arrow", "points": [x1, y1, x2, y2], "color": "#hex", "size": 1.5 },
-    { "type": "label", "x": x, "y": y, "text": "Part Label", "color": "#hex", "size": 11 }
+    { "type": "line", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
+    { "type": "arrow", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
+    { "type": "label", "x": x, "y": y, "text": "Part Label", "color": "#hex", "size": 12 }
   ]
 }`;
 
-    const fullPrompt = `Generate complete detailed vector drawing JSON strokes for: "${userPrompt}"`;
+    const fullPrompt = `Generate complete detailed vector drawing JSON strokes for: "${String(userPrompt).trim()}"`;
 
     const parseStrokesFromText = (rawText: string) => {
       if (!rawText) return null;
@@ -2278,7 +2280,7 @@ Schema:
       try {
         const parsed = JSON.parse(cleaned);
         if (parsed && Array.isArray(parsed.strokes)) return parsed;
-      } catch (pErr) {
+      } catch {
         const repaired = repairTruncatedStrokesJson(cleaned);
         if (repaired && Array.isArray(repaired.strokes)) return repaired;
       }
@@ -2292,8 +2294,9 @@ Schema:
         [],
         {
           taskType: 'tool',
+          modelOverride: `zai/${ZAI_SECONDARY_MODEL_ID}`,
           jsonMode: true,
-          maxTokens: 8192,
+          maxTokens: 16384,
           requestId
         }
       );
@@ -2301,27 +2304,32 @@ Schema:
       const rawText = resResult?.text || '';
       const parsed = parseStrokesFromText(rawText);
 
-      if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 3) {
+      if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 2) {
         return sendJson(res, 200, {
           success: true,
-          title: parsed.title || userPrompt,
+          title: parsed.title || String(userPrompt).trim(),
           strokes: parsed.strokes,
           providerUsed: resResult?.providerUsed || 'zai',
-          modelUsed: resResult?.modelUsed || ZAI_MODEL_ID,
+          modelUsed: resResult?.modelUsed || ZAI_SECONDARY_MODEL_ID,
           requestId
         });
       }
 
-      return sendJson(res, 200, {
+      return sendJson(res, 422, {
         success: false,
-        error: 'Could not draw that',
+        error: 'Magic Pen (Z.ai GLM-4.5-Flash) could not produce valid vector strokes for that prompt.',
+        providerUsed: resResult?.providerUsed || 'zai',
+        modelUsed: resResult?.modelUsed || ZAI_SECONDARY_MODEL_ID,
         requestId
       });
     } catch (mErr: any) {
       console.error('[Magic Draw AI Error]', mErr);
-      return sendJson(res, 200, {
+      const status = Number(mErr?.status) >= 400 && Number(mErr?.status) < 600 ? Number(mErr.status) : 502;
+      return sendJson(res, status, {
         success: false,
-        error: 'Could not draw that',
+        error: mErr?.message || 'Magic Pen generation failed on Z.ai GLM-4.5-Flash.',
+        providerUsed: 'zai',
+        modelUsed: ZAI_SECONDARY_MODEL_ID,
         requestId
       });
     }
@@ -3454,6 +3462,339 @@ Format beautifully in Markdown.`;
     } catch (err: any) {
       return sendJson(res, 500, { success: false, error: err?.message || 'Failed to compute material recommendations.', requestId });
     }
+  }
+
+  // 5B. Whiteboard Selection Contextual AI Endpoint (Ask, Animate, Mind Map, Notes)
+  if (pathname === '/api/ai/whiteboard-selection' || pathname === '/api/ai/whiteboard-selection/') {
+    try {
+      const body = await parseJsonBody(req);
+      const action = String(body?.action || '').trim();
+      if (!['ask', 'animate', 'mindmap', 'notes'].includes(action)) {
+        return sendJson(res, 400, { success: false, error: 'Unsupported selection AI action.', requestId });
+      }
+      const hasImg = Boolean(body?.imageDataUrl && String(body.imageDataUrl).startsWith('data:image/'));
+      const s = body?.selectionSummary || {};
+      const ctxParts = [
+        `Selected objects count: ${s.itemCount ?? 'unknown'}`,
+        s.bounds ? `Bounding box: x=${Math.round(s.bounds.x)}, y=${Math.round(s.bounds.y)}, w=${Math.round(s.bounds.width)}, h=${Math.round(s.bounds.height)}` : '',
+        Array.isArray(s.shapeTypes) && s.shapeTypes.length ? `Shapes: ${s.shapeTypes.join(', ')}` : '',
+        typeof s.strokeCount === 'number' && s.strokeCount > 0 ? `Freehand strokes: ${s.strokeCount}` : '',
+        Array.isArray(s.texts) && s.texts.length ? `Text/labels: ${s.texts.join(' | ')}` : '',
+        Array.isArray(s.svgTitles) && s.svgTitles.length ? `Diagrams: ${s.svgTitles.join(', ')}` : '',
+        Array.isArray(s.scene3DTitles) && s.scene3DTitles.length ? `3D models: ${s.scene3DTitles.join(', ')}` : '',
+        Array.isArray(s.scene3DParts) && s.scene3DParts.length ? `3D parts: ${s.scene3DParts.slice(0, 20).join(', ')}` : '',
+        hasImg ? 'Visual snapshot attached: YES.' : 'Visual snapshot attached: NO (use structured metadata only; never invent unseen pixels).'
+      ].filter(Boolean).join('\n');
+
+      const parseJsonObj = (raw: string) => {
+        let c = String(raw || '').trim();
+        if (c.startsWith('```json')) c = c.replace(/^```json\s*/i, '').replace(/```$/, '').trim();
+        else if (c.startsWith('```')) c = c.replace(/^```\s*/, '').replace(/```$/, '').trim();
+        try { return JSON.parse(c); } catch {
+          const i = c.indexOf('{'); const j = c.lastIndexOf('}');
+          if (i !== -1 && j > i) { try { return JSON.parse(c.slice(i, j + 1)); } catch { return null; } }
+          return null;
+        }
+      };
+
+      const callSelAI = async (sys: string, prm: string, maxTokens = 4096) => {
+        return await callRoutedCompletion(prm, sys, [], {
+          modelOverride: hasImg ? `zai/${ZAI_VISION_MODEL_ID}` : `zai/${ZAI_SECONDARY_MODEL_ID}`,
+          jsonMode: !hasImg,
+          maxTokens,
+          images: hasImg ? [{ name: 'selection.png', mimeType: 'image/png', data: body.imageDataUrl }] : undefined,
+          requestId
+        });
+      };
+
+      if (action === 'ask') {
+        const qText = String(body?.question || '').trim() || 'Explain what this selected drawing shows and how it works.';
+        const sys = `You are a rigorous educational tutor analyzing a cropped whiteboard selection. Ground every claim strictly in the attached visual snapshot (if provided) and object metadata. Return ONLY valid JSON: { "answerMarkdown": "...", "detectedSubject": "...", "searchQueries": ["..."] }`;
+        const aiRes = await callSelAI(sys, `Question: ${qText}\n\nSelection:\n${ctxParts}`, 4096);
+        const parsed = parseJsonObj(aiRes?.text || '');
+        const answerMarkdown = String(parsed?.answerMarkdown || aiRes?.text || '').trim();
+        const searchQueries: string[] = Array.isArray(parsed?.searchQueries)
+          ? parsed.searchQueries.map((q: any) => String(q || '').trim()).filter(Boolean).slice(0, 4)
+          : [s.svgTitles?.[0] || s.scene3DTitles?.[0] || s.texts?.[0] || qText.slice(0, 80)].filter(Boolean);
+        const relatedTopics: any[] = [];
+        const seen = new Set<string>();
+        for (const q of searchQueries.slice(0, 3)) {
+          const found = await searchLiveAcademicWeb(q).catch(() => []);
+          for (const src of (found || []).slice(0, 2)) {
+            const url = String(src.url || '').trim();
+            if (!url || seen.has(url)) continue;
+            seen.add(url);
+            relatedTopics.push({ title: String(src.title || q), query: q, url, source: String(src.domain || 'Reference'), snippet: String(src.snippet || '').slice(0, 220) });
+          }
+        }
+        return sendJson(res, 200, {
+          success: true,
+          action: 'ask',
+          answerMarkdown,
+          detectedSubject: parsed?.detectedSubject || body?.subject || 'General',
+          searchQueries,
+          relatedTopics,
+          providerUsed: aiRes?.providerUsed || 'zai',
+          modelUsed: aiRes?.modelUsed || (hasImg ? ZAI_VISION_MODEL_ID : ZAI_SECONDARY_MODEL_ID),
+          requestId
+        });
+      }
+
+      if (action === 'animate') {
+        const sys = `You are an educational motion-graphics SVG engineer. Create a genuinely looping playable <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" width="100%" height="100%">...</svg> depicting the selection in motion using SMIL (<animate>, <animateTransform>, <animateMotion> with repeatCount="indefinite") or CSS @keyframes. Never include <script>, <foreignObject>, on* attributes, or external URLs. Return ONLY valid JSON: { "title": "...", "caption": "...", "canAnimate": true, "svg": "<svg ...>...</svg>" }`;
+        const aiRes = await callSelAI(sys, `Animate this whiteboard selection:\n${body?.question ? `Focus: ${body.question}\n` : ''}${ctxParts}`, 8192);
+        const parsed = parseJsonObj(aiRes?.text || '');
+        if (parsed && parsed.canAnimate === false) {
+          return sendJson(res, 422, { success: false, action: 'animate', error: parsed.caption || 'Selection could not be animated.', requestId });
+        }
+        let svg = String(parsed?.svg || aiRes?.text || '').trim();
+        const fenced = svg.match(/```(?:svg|xml|html)?\s*([\s\S]*?)```/i);
+        if (fenced?.[1]) svg = fenced[1].trim();
+        const m = svg.match(/<svg[\s\S]*?<\/svg>/i);
+        svg = m ? m[0] : svg;
+        svg = svg
+          .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+          .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, '')
+          .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
+          .replace(/\son[a-z]+\s*=\s*"[^"]*"/gi, '')
+          .replace(/\son[a-z]+\s*=\s*'[^']*'/gi, '')
+          .replace(/(href|xlink:href)\s*=\s*["']\s*(?:javascript:|data:text\/html)[^"']*["']/gi, '');
+        if (!/^<svg[\s>]/i.test(svg) || (!/<(?:animate|animateTransform|animateMotion|set)\b/i.test(svg) && !/@keyframes\b/i.test(svg))) {
+          return sendJson(res, 422, { success: false, action: 'animate', error: 'Could not generate a valid looping animated SVG for this selection.', requestId });
+        }
+        if (!/xmlns=/i.test(svg)) svg = svg.replace(/^<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+        if (!/viewBox=/i.test(svg)) svg = svg.replace(/^<svg/i, '<svg viewBox="0 0 600 400"');
+        return sendJson(res, 200, {
+          success: true,
+          action: 'animate',
+          title: String(parsed?.title || 'Animated Diagram'),
+          caption: String(parsed?.caption || 'Looping educational animation.'),
+          animationSvg: svg,
+          providerUsed: aiRes?.providerUsed || 'zai',
+          modelUsed: aiRes?.modelUsed || ZAI_SECONDARY_MODEL_ID,
+          requestId
+        });
+      }
+
+      if (action === 'mindmap') {
+        const sys = `Extract a clean hierarchical Mind Map grounded strictly in this whiteboard selection. Return ONLY valid JSON: { "title": "...", "centralTopic": "...", "centralSubtitle": "...", "branches": [{ "title": "...", "summary": "...", "color": "#38bdf8", "children": [{ "title": "...", "detail": "..." }] }] }`;
+        const aiRes = await callSelAI(sys, `Build a Mind Map for:\n${ctxParts}`, 4096);
+        const parsed = parseJsonObj(aiRes?.text || '');
+        if (!parsed?.centralTopic || !Array.isArray(parsed?.branches) || parsed.branches.length === 0) {
+          return sendJson(res, 422, { success: false, action: 'mindmap', error: 'Could not extract a structured mind map.', requestId });
+        }
+        return sendJson(res, 200, {
+          success: true,
+          action: 'mindmap',
+          title: String(parsed.title || parsed.centralTopic),
+          centralTopic: String(parsed.centralTopic),
+          centralSubtitle: parsed.centralSubtitle ? String(parsed.centralSubtitle) : undefined,
+          branches: parsed.branches,
+          providerUsed: aiRes?.providerUsed || 'zai',
+          modelUsed: aiRes?.modelUsed || ZAI_SECONDARY_MODEL_ID,
+          requestId
+        });
+      }
+
+      // action === 'notes'
+      const sys = `Convert the selected whiteboard content into structured academic study notes. Flag ambiguous or illegible items in "ambiguities". Return ONLY valid JSON: { "title": "...", "summary": "...", "sections": [{ "heading": "...", "bullets": ["..."] }], "notesMarkdown": "...", "ambiguities": [] }`;
+      const aiRes = await callSelAI(sys, `Convert to Notes:\n${ctxParts}`, 4096);
+      const parsed = parseJsonObj(aiRes?.text || '');
+      const title = String(parsed?.title || 'Whiteboard Study Notes');
+      const sections = Array.isArray(parsed?.sections) ? parsed.sections : [];
+      const ambiguities = Array.isArray(parsed?.ambiguities) ? parsed.ambiguities : [];
+      const notesMarkdown = String(parsed?.notesMarkdown || '').trim() || `# ${title}\n\n${parsed?.summary || ''}`;
+      return sendJson(res, 200, {
+        success: true,
+        action: 'notes',
+        title,
+        summary: String(parsed?.summary || ''),
+        sections,
+        ambiguities,
+        notesMarkdown,
+        providerUsed: aiRes?.providerUsed || 'zai',
+        modelUsed: aiRes?.modelUsed || ZAI_SECONDARY_MODEL_ID,
+        requestId
+      });
+    } catch (selErr: any) {
+      return sendJson(res, Number(selErr?.status) || 502, { success: false, error: selErr?.message || 'Selection AI failed.', requestId });
+    }
+  }
+
+  // 5C. Cloud Whiteboard Documents CRUD (Serverless Parity + Owner/School Isolation)
+  if (pathname === '/api/whiteboard/documents' || pathname.startsWith('/api/whiteboard/documents/')) {
+    const cfg = getServerlessSupabaseConfig();
+    const actorRes = await resolveServerlessSchoolActor(req, 'Authentication required').catch(() => null);
+    const actor = actorRes && actorRes.ok ? actorRes.actor : null;
+    const isAdmin = actor ? (actor.role === 'super_admin' || actor.role === 'admin') : false;
+    const docIdParam = pathname.startsWith('/api/whiteboard/documents/')
+      ? decodeURIComponent(pathname.replace('/api/whiteboard/documents/', '').replace(/\/$/, ''))
+      : '';
+
+    const loadDocFromSupabase = async (id: string) => {
+      const wbRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/whiteboard_documents?id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      if (wbRes?.ok) {
+        const rows: any[] = await wbRes.json().catch(() => []);
+        if (rows?.[0]?.document_data) {
+          const d = rows[0].document_data;
+          return {
+            id: String(rows[0].id || id),
+            fileName: String(rows[0].title || d.fileName || 'Whiteboard'),
+            slideCount: Number(d.slideCount) || (Array.isArray(d.slides) ? d.slides.length : 1),
+            slides: Array.isArray(d.slides) ? d.slides : [],
+            userId: String(rows[0].owner_id || d.userId || 'usr_anonymous'),
+            userName: String(d.userName || 'StudentOS User'),
+            schoolId: String(rows[0].school_id || d.schoolId || 'school_default'),
+            createdAt: String(rows[0].created_at || d.createdAt || new Date().toISOString()),
+            updatedAt: String(rows[0].updated_at || d.updatedAt || new Date().toISOString())
+          };
+        }
+      }
+      const gRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/global_data?id=eq.__wb_doc_${encodeURIComponent(id)}__&select=*&limit=1`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      if (gRes?.ok) {
+        const rows: any[] = await gRes.json().catch(() => []);
+        if (rows?.[0]?.data) return rows[0].data;
+      }
+      return null;
+    };
+
+    if (req.method === 'GET' && !docIdParam) {
+      const urlObj = new URL(url, 'http://localhost');
+      const qUserId = String(actor?.userId || urlObj.searchParams.get('userId') || '').trim();
+      const qSchoolId = String(actor?.schoolId || urlObj.searchParams.get('schoolId') || '').trim();
+      const qRole = String(actor?.role || urlObj.searchParams.get('role') || 'student').toLowerCase();
+      const adminList = qRole === 'super_admin' || qRole === 'admin';
+
+      const wbRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/whiteboard_documents?select=id,title,owner_id,school_id,document_data,created_at,updated_at&order=updated_at.desc&limit=200`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      const wbRows: any[] = wbRes?.ok ? await wbRes.json().catch(() => []) : [];
+      const gRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/global_data?id=like.__wb_doc_*__&select=id,title,data,updated_at&limit=200`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      const gRows: any[] = gRes?.ok ? await gRes.json().catch(() => []) : [];
+
+      const map = new Map<string, any>();
+      wbRows.forEach((r) => {
+        if (!r?.id) return;
+        const d = r.document_data || {};
+        map.set(String(r.id), {
+          id: String(r.id),
+          fileName: String(r.title || d.fileName || 'Whiteboard'),
+          slideCount: Number(d.slideCount) || (Array.isArray(d.slides) ? d.slides.length : 1),
+          userId: String(r.owner_id || d.userId || 'usr_anonymous'),
+          userName: String(d.userName || 'StudentOS User'),
+          schoolId: String(r.school_id || d.schoolId || 'school_default'),
+          createdAt: String(r.created_at || d.createdAt || r.updated_at || new Date().toISOString()),
+          updatedAt: String(r.updated_at || d.updatedAt || new Date().toISOString())
+        });
+      });
+      gRows.forEach((r) => {
+        const d = r?.data;
+        if (d?.id && !map.has(String(d.id))) {
+          map.set(String(d.id), {
+            id: String(d.id),
+            fileName: String(d.fileName || r.title || 'Whiteboard'),
+            slideCount: Number(d.slideCount) || (Array.isArray(d.slides) ? d.slides.length : 1),
+            userId: String(d.userId || 'usr_anonymous'),
+            userName: String(d.userName || 'StudentOS User'),
+            schoolId: String(d.schoolId || 'school_default'),
+            createdAt: String(d.createdAt || r.updated_at || new Date().toISOString()),
+            updatedAt: String(d.updatedAt || r.updated_at || new Date().toISOString())
+          });
+        }
+      });
+
+      let docs = Array.from(map.values());
+      if (!adminList && qUserId) {
+        docs = docs.filter((d) => d.userId === qUserId);
+      } else if (adminList && qSchoolId && qSchoolId !== 'default_school' && qSchoolId !== 'school_default') {
+        docs = docs.filter((d) => !d.schoolId || d.schoolId === qSchoolId || d.schoolId === 'default_school' || d.schoolId === 'school_default' || d.userId === qUserId);
+      }
+      docs.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+      return sendJson(res, 200, { success: true, count: docs.length, documents: docs, requestId });
+    }
+
+    if (req.method === 'GET' && docIdParam) {
+      const doc = await loadDocFromSupabase(docIdParam);
+      if (!doc) return sendJson(res, 404, { success: false, error: 'Whiteboard document not found', requestId });
+      if (actor && !isAdmin && doc.userId && doc.userId !== 'usr_anonymous' && doc.userId !== actor.userId) {
+        return sendJson(res, 403, { success: false, error: 'Access denied to this whiteboard document.', requestId });
+      }
+      return sendJson(res, 200, { success: true, document: doc, requestId });
+    }
+
+    if (req.method === 'POST' && !docIdParam) {
+      const body = await parseJsonBody(req);
+      const { id, fileName, slides, slideCount, userId, userName, schoolId, expectedUpdatedAt } = body || {};
+      if (!fileName || !Array.isArray(slides)) {
+        return sendJson(res, 400, { success: false, error: 'Document name and slides are required.', requestId });
+      }
+      const docId = String(id || '').trim() || ('wb_doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
+      const existing = await loadDocFromSupabase(docId);
+      if (existing && actor && !isAdmin && existing.userId && existing.userId !== 'usr_anonymous' && existing.userId !== actor.userId) {
+        return sendJson(res, 403, { success: false, error: 'You do not have permission to overwrite this whiteboard.', requestId });
+      }
+      if (existing && expectedUpdatedAt && existing.updatedAt && String(expectedUpdatedAt) !== String(existing.updatedAt)) {
+        return sendJson(res, 409, { success: false, error: 'A newer version exists in the cloud.', currentUpdatedAt: existing.updatedAt, requestId });
+      }
+
+      const now = new Date().toISOString();
+      const ownerId = String(actor?.userId || userId || existing?.userId || 'usr_anonymous');
+      const ownerName = String(actor?.name || userName || existing?.userName || 'StudentOS User');
+      const resolvedSchool = String(actor?.schoolId || schoolId || existing?.schoolId || 'school_default');
+      const newDoc = {
+        id: docId,
+        fileName: String(fileName).trim(),
+        slideCount: Number(slideCount) || slides.length || 1,
+        slides,
+        userId: ownerId,
+        userName: ownerName,
+        schoolId: resolvedSchool,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now
+      };
+
+      await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/whiteboard_documents?on_conflict=id`, {
+        method: 'POST',
+        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+        body: JSON.stringify({ id: docId, school_id: resolvedSchool, owner_id: ownerId, title: newDoc.fileName, document_data: newDoc, schema_version: 2, updated_at: now })
+      }).catch(() => null);
+
+      await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/global_data?on_conflict=id`, {
+        method: 'POST',
+        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+        body: JSON.stringify({ id: `__wb_doc_${docId}__`, data: newDoc, title: newDoc.fileName, updated_at: now })
+      }).catch(() => null);
+
+      return sendJson(res, 200, { success: true, document: newDoc, requestId });
+    }
+
+    if (req.method === 'DELETE' && docIdParam) {
+      const existing = await loadDocFromSupabase(docIdParam);
+      if (existing && actor && !isAdmin && existing.userId && existing.userId !== 'usr_anonymous' && existing.userId !== actor.userId) {
+        return sendJson(res, 403, { success: false, error: 'Access denied to delete this whiteboard.', requestId });
+      }
+      await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/whiteboard_documents?id=eq.${encodeURIComponent(docIdParam)}`, {
+        method: 'DELETE',
+        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+      }).catch(() => null);
+      await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/global_data?id=eq.__wb_doc_${encodeURIComponent(docIdParam)}__`, {
+        method: 'DELETE',
+        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+      }).catch(() => null);
+      return sendJson(res, 200, { success: true, message: 'Document deleted successfully', requestId });
+    }
+
+    return sendJson(res, 405, { success: false, error: 'Method not allowed', requestId });
   }
 
   // 6. Dynamic load fallback for Express app from dist/server.cjs inside request

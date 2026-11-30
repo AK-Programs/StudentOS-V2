@@ -6,9 +6,8 @@
  * Allows student/teacher to choose custom document file name before downloading.
  */
 
-import React, { useState } from 'react';
-import { X, Save, FileText, CheckCircle2, Cloud, Download, Laptop } from 'lucide-react';
-import { WHITEBOARD_FILE_EXTENSION } from '../lib/whiteboardFileManager';
+import React, { useState, useEffect } from 'react';
+import { X, CheckCircle2, Cloud } from 'lucide-react';
 
 interface Props {
   isOpen: boolean;
@@ -29,6 +28,14 @@ export const SaveWhiteboardModal: React.FC<Props> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setFileName(initialFileName || 'My Whiteboard');
+      setErrorMsg(null);
+      setSavedSuccess(false);
+    }
+  }, [isOpen, initialFileName]);
 
   if (!isOpen) return null;
 
@@ -103,7 +110,8 @@ export const SaveWhiteboardModal: React.FC<Props> = ({
                 required
               />
               <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-indigo-400 pointer-events-none flex items-center gap-1">
-                ☁️ Cloud
+                <Cloud className="w-3 h-3" />
+                <span>Cloud</span>
               </span>
             </div>
           </div>

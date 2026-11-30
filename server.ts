@@ -38,6 +38,7 @@ import { WebSocketServer, WebSocket as WSWebSocket } from 'ws';
 import { generateMermaidDiagram, generateSvgDiagram, generateCanvasElements } from './server/diagramEngine';
 import { detectWebSearchIntent, performControlledWebSearch, WebSearchSource } from './server/webSearchEngine';
 import { generateClassroomSvgVisual, generateEducational3DScene, sanitizeEducationalSvg } from './server/whiteboardVisualEngine';
+import { executeWhiteboardSelectionAction } from './server/whiteboardSelectionEngine';
 import webpush from 'web-push';
 import {
   fetchAuthoritativeSecurity,
@@ -3045,29 +3046,62 @@ interface CloudWhiteboardDocument {
 
 let cloudWhiteboardsMemory: CloudWhiteboardDocument[] = [];
 
-// Helper to hydrate memory from Supabase if needed
+// Helper to hydrate memory from Supabase (checks whiteboard_documents + global_data)
 async function hydrateWhiteboardsFromSupabase() {
   try {
-    const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://zwpoutanhsujezglbson.supabase.co';
-    const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp3cG91dGFuaHN1amV6Z2xic29uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2OTA2MDEsImV4cCI6MjA5NzI2NjYwMX0.Y48u9duD3WohxzDD6czXevPaG1mFRFS0rdRuu4840pQ';
-    const r = await fetch(`${supabaseUrl}/rest/v1/global_data?id=eq.__wb_documents_index__&select=*`, {
-      headers: { 'apikey': supabaseKey, 'Authorization': `Bearer ${supabaseKey}` }
-    });
-    if (r.ok) {
-      const rows = await r.json();
-      if (rows?.[0]?.data && Array.isArray(rows[0].data)) {
-        rows[0].data.forEach((item: any) => {
-          if (!cloudWhiteboardsMemory.some(m => m.id === item.id)) {
+    const cfg = getSupabaseServerConfig();
+    if (!cfg.url || !cfg.key) return;
+
+    // 1. Primary table: whiteboard_documents
+    const wbRes = await fetch(`${cfg.url}/rest/v1/whiteboard_documents?select=*&order=updated_at.desc&limit=200`, {
+      headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+    }).catch(() => null);
+    if (wbRes?.ok) {
+      const rows = await wbRes.json().catch(() => []);
+      if (Array.isArray(rows)) {
+        rows.forEach((row: any) => {
+          const data = row?.document_data || {};
+          const docId = String(row?.id || data?.id || '');
+          if (!docId) return;
+          const slides = Array.isArray(data?.slides) ? data.slides : [];
+          const normalized: CloudWhiteboardDocument = {
+            id: docId,
+            fileName: String(row?.title || data?.fileName || 'Whiteboard'),
+            slideCount: Number(data?.slideCount) || slides.length || 1,
+            slides,
+            userId: String(row?.owner_id || data?.userId || 'usr_anonymous'),
+            userName: String(data?.userName || 'StudentOS User'),
+            schoolId: String(row?.school_id || data?.schoolId || 'school_default'),
+            createdAt: String(row?.created_at || data?.createdAt || new Date().toISOString()),
+            updatedAt: String(row?.updated_at || data?.updatedAt || new Date().toISOString())
+          };
+          const idx = cloudWhiteboardsMemory.findIndex(m => m.id === docId);
+          if (idx >= 0) cloudWhiteboardsMemory[idx] = normalized;
+          else cloudWhiteboardsMemory.push(normalized);
+        });
+      }
+    }
+
+    // 2. Fallback global_data rows (__wb_doc_*__)
+    const gRes = await fetch(`${cfg.url}/rest/v1/global_data?id=like.__wb_doc_*__&select=*&limit=200`, {
+      headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+    }).catch(() => null);
+    if (gRes?.ok) {
+      const gRows = await gRes.json().catch(() => []);
+      if (Array.isArray(gRows)) {
+        gRows.forEach((r: any) => {
+          const d = r?.data;
+          if (d?.id && !cloudWhiteboardsMemory.some(m => m.id === d.id)) {
             cloudWhiteboardsMemory.push({
-              id: item.id,
-              fileName: item.fileName || item.title || 'Whiteboard',
-              slideCount: item.slideCount || 1,
-              slides: [],
-              userId: item.userId || 'usr_anonymous',
-              userName: item.userName || 'StudentOS User',
-              schoolId: item.schoolId || 'school_default',
-              createdAt: item.createdAt || new Date().toISOString(),
-              updatedAt: item.updatedAt || new Date().toISOString()
+              id: String(d.id),
+              fileName: String(d.fileName || r.title || 'Whiteboard'),
+              slideCount: Number(d.slideCount) || (Array.isArray(d.slides) ? d.slides.length : 1),
+              slides: Array.isArray(d.slides) ? d.slides : [],
+              userId: String(d.userId || 'usr_anonymous'),
+              userName: String(d.userName || 'StudentOS User'),
+              schoolId: String(d.schoolId || 'school_default'),
+              createdAt: String(d.createdAt || new Date().toISOString()),
+              updatedAt: String(d.updatedAt || new Date().toISOString())
             });
           }
         });
@@ -3076,21 +3110,48 @@ async function hydrateWhiteboardsFromSupabase() {
   } catch (_) {}
 }
 
+async function resolveWhiteboardRequestActor(req: express.Request) {
+  const actor = await resolveFeatureAndWinterActor(req).catch(() => null);
+  if (actor) return actor;
+  const authHdr = String(req.headers.authorization || req.headers['x-supabase-auth'] || '').trim();
+  if (authHdr) {
+    const orionRes = await resolveVerifiedOrionActor(req, getSupabaseServerConfig()).catch(() => null);
+    if (orionRes && orionRes.ok) {
+      return {
+        id: orionRes.actor.userId,
+        name: orionRes.actor.name,
+        email: orionRes.actor.email,
+        role: orionRes.actor.role,
+        schoolId: orionRes.actor.schoolId,
+        isVerifiedJwt: true
+      };
+    }
+  }
+  return null;
+}
+
 app.get('/api/whiteboard/documents', async (req, res) => {
-  if (cloudWhiteboardsMemory.length === 0) {
-    await hydrateWhiteboardsFromSupabase();
-  }
+  await hydrateWhiteboardsFromSupabase();
+  const actor: any = await resolveWhiteboardRequestActor(req);
   const { schoolId, userId, role } = req.query;
-  const isSuperAdmin = role === 'super_admin' || role === 'admin';
-  let list = cloudWhiteboardsMemory;
-  if (!isSuperAdmin) {
-    if (schoolId) {
-      list = list.filter(d => d.schoolId === String(schoolId) || !d.schoolId);
+  const effectiveRole = String(actor?.role || role || 'student').toLowerCase().trim();
+  const effectiveUserId = String(actor?.id || userId || '').trim();
+  const effectiveSchoolId = String(actor?.schoolId || schoolId || '').trim();
+  const isAdmin = effectiveRole === 'super_admin' || effectiveRole === 'admin';
+
+  let list = [...cloudWhiteboardsMemory];
+  if (!isAdmin) {
+    if (effectiveUserId) {
+      list = list.filter(d => d.userId === effectiveUserId);
+    } else if (effectiveSchoolId) {
+      list = list.filter(d => d.schoolId === effectiveSchoolId || !d.schoolId);
     }
-    if (userId) {
-      list = list.filter(d => d.userId === String(userId) || d.schoolId === String(schoolId));
-    }
+  } else if (effectiveSchoolId && effectiveSchoolId !== 'default_school' && effectiveSchoolId !== 'school_default') {
+    list = list.filter(d => !d.schoolId || d.schoolId === effectiveSchoolId || d.schoolId === 'default_school' || d.schoolId === 'school_default' || d.userId === effectiveUserId);
   }
+
+  list.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+
   return res.json({
     success: true,
     count: list.length,
@@ -3129,22 +3190,46 @@ app.post('/api/document-annotations', (req, res) => {
 
 app.get('/api/whiteboard/documents/:id', async (req, res) => {
   const { id } = req.params;
+  const actor: any = await resolveWhiteboardRequestActor(req);
   let doc = cloudWhiteboardsMemory.find(d => d.id === id);
+
   if (!doc || !doc.slides || doc.slides.length === 0) {
-    // Try to load full document from Supabase
     try {
-      const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://zwpoutanhsujezglbson.supabase.co';
-      const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp3cG91dGFuaHN1amV6Z2xic29uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2OTA2MDEsImV4cCI6MjA5NzI2NjYwMX0.Y48u9duD3WohxzDD6czXevPaG1mFRFS0rdRuu4840pQ';
-      const r = await fetch(`${supabaseUrl}/rest/v1/global_data?id=eq.__wb_doc_${encodeURIComponent(id)}__&select=*`, {
-        headers: { 'apikey': supabaseKey, 'Authorization': `Bearer ${supabaseKey}` }
-      });
-      if (r.ok) {
-        const rows = await r.json();
-        if (rows?.[0]?.data) {
-          doc = rows[0].data;
+      const cfg = getSupabaseServerConfig();
+      if (cfg.url && cfg.key) {
+        const wbRes = await fetch(`${cfg.url}/rest/v1/whiteboard_documents?id=eq.${encodeURIComponent(id)}&select=*&limit=1`, {
+          headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+        }).catch(() => null);
+        if (wbRes?.ok) {
+          const rows = await wbRes.json().catch(() => []);
+          if (rows?.[0]?.document_data) {
+            const data = rows[0].document_data;
+            doc = {
+              id: String(rows[0].id || id),
+              fileName: String(rows[0].title || data.fileName || 'Whiteboard'),
+              slideCount: Number(data.slideCount) || (Array.isArray(data.slides) ? data.slides.length : 1),
+              slides: Array.isArray(data.slides) ? data.slides : [],
+              userId: String(rows[0].owner_id || data.userId || 'usr_anonymous'),
+              userName: String(data.userName || 'StudentOS User'),
+              schoolId: String(rows[0].school_id || data.schoolId || 'school_default'),
+              createdAt: String(rows[0].created_at || data.createdAt || new Date().toISOString()),
+              updatedAt: String(rows[0].updated_at || data.updatedAt || new Date().toISOString())
+            };
+          }
+        }
+        if (!doc || !doc.slides || doc.slides.length === 0) {
+          const r = await fetch(`${cfg.url}/rest/v1/global_data?id=eq.__wb_doc_${encodeURIComponent(id)}__&select=*`, {
+            headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+          }).catch(() => null);
+          if (r?.ok) {
+            const rows = await r.json().catch(() => []);
+            if (rows?.[0]?.data) doc = rows[0].data;
+          }
+        }
+        if (doc) {
           const idx = cloudWhiteboardsMemory.findIndex(m => m.id === id);
-          if (idx >= 0) cloudWhiteboardsMemory[idx] = doc!;
-          else cloudWhiteboardsMemory.unshift(doc!);
+          if (idx >= 0) cloudWhiteboardsMemory[idx] = doc;
+          else cloudWhiteboardsMemory.unshift(doc);
         }
       }
     } catch (_) {}
@@ -3153,53 +3238,104 @@ app.get('/api/whiteboard/documents/:id', async (req, res) => {
   if (!doc) {
     return res.status(404).json({ success: false, error: 'Whiteboard document not found' });
   }
+
+  if (actor) {
+    const isAdmin = actor.role === 'super_admin' || actor.role === 'admin';
+    if (!isAdmin && doc.userId && doc.userId !== 'usr_anonymous' && doc.userId !== actor.id) {
+      return res.status(403).json({ success: false, error: 'You do not have permission to access this whiteboard.' });
+    }
+  }
+
   return res.json({ success: true, document: doc });
 });
 
 app.post('/api/whiteboard/documents', async (req, res) => {
-  const { id, fileName, slides, slideCount, userId, userName, schoolId } = req.body || {};
-  if (!fileName || !slides) {
+  const actor: any = await resolveWhiteboardRequestActor(req);
+  const { id, fileName, slides, slideCount, userId, userName, schoolId, expectedUpdatedAt } = req.body || {};
+  if (!fileName || !Array.isArray(slides)) {
     return res.status(400).json({ success: false, error: 'Document name and slides are required.' });
   }
-  const docId = id || 'wb_doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+
+  const docId = String(id || '').trim() || ('wb_doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
   const existingIdx = cloudWhiteboardsMemory.findIndex(d => d.id === docId);
+  const existingDoc = existingIdx >= 0 ? cloudWhiteboardsMemory[existingIdx] : null;
+
+  if (existingDoc && actor) {
+    const isAdmin = actor.role === 'super_admin' || actor.role === 'admin';
+    if (!isAdmin && existingDoc.userId && existingDoc.userId !== 'usr_anonymous' && existingDoc.userId !== actor.id) {
+      return res.status(403).json({ success: false, error: 'You do not have permission to overwrite another user whiteboard.' });
+    }
+  }
+
+  if (existingDoc && expectedUpdatedAt && existingDoc.updatedAt && String(expectedUpdatedAt) !== String(existingDoc.updatedAt)) {
+    return res.status(409).json({
+      success: false,
+      error: 'A newer version of this whiteboard exists in the cloud.',
+      currentUpdatedAt: existingDoc.updatedAt
+    });
+  }
+
   const now = new Date().toISOString();
+  const resolvedOwnerId = String(actor?.id || userId || existingDoc?.userId || 'usr_anonymous');
+  const resolvedOwnerName = String(actor?.name || userName || existingDoc?.userName || 'StudentOS User');
+  const resolvedSchoolId = String(actor?.schoolId || schoolId || existingDoc?.schoolId || 'school_default');
+
   const newDoc: CloudWhiteboardDocument = {
     id: docId,
     fileName: String(fileName).trim(),
-    slideCount: Number(slideCount) || (Array.isArray(slides) ? slides.length : 1),
-    slides: slides,
-    userId: String(userId || 'usr_anonymous'),
-    userName: String(userName || 'StudentOS User'),
-    schoolId: String(schoolId || 'school_default'),
-    createdAt: existingIdx >= 0 ? cloudWhiteboardsMemory[existingIdx].createdAt : now,
+    slideCount: Number(slideCount) || slides.length || 1,
+    slides,
+    userId: resolvedOwnerId,
+    userName: resolvedOwnerName,
+    schoolId: resolvedSchoolId,
+    createdAt: existingDoc?.createdAt || now,
     updatedAt: now
   };
+
   if (existingIdx >= 0) {
     cloudWhiteboardsMemory[existingIdx] = newDoc;
   } else {
     cloudWhiteboardsMemory.unshift(newDoc);
   }
 
-  // Persist to Supabase
   try {
-    const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://zwpoutanhsujezglbson.supabase.co';
-    const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp3cG91dGFuaHN1amV6Z2xic29uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2OTA2MDEsImV4cCI6MjA5NzI2NjYwMX0.Y48u9duD3WohxzDD6czXevPaG1mFRFS0rdRuu4840pQ';
-    await fetch(`${supabaseUrl}/rest/v1/global_data?on_conflict=id`, {
-      method: 'POST',
-      headers: {
-        'apikey': supabaseKey,
-        'Authorization': `Bearer ${supabaseKey}`,
-        'Content-Type': 'application/json',
-        'Prefer': 'resolution=merge-duplicates'
-      },
-      body: JSON.stringify({
-        id: `__wb_doc_${docId}__`,
-        data: newDoc,
-        title: newDoc.fileName,
-        updated_at: now
-      })
-    });
+    const cfg = getSupabaseServerConfig();
+    if (cfg.url && cfg.key) {
+      await fetch(`${cfg.url}/rest/v1/whiteboard_documents?on_conflict=id`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${cfg.key}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify({
+          id: docId,
+          school_id: resolvedSchoolId,
+          owner_id: resolvedOwnerId,
+          title: newDoc.fileName,
+          document_data: newDoc,
+          schema_version: 2,
+          updated_at: now
+        })
+      }).catch(() => null);
+
+      await fetch(`${cfg.url}/rest/v1/global_data?on_conflict=id`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${cfg.key}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify({
+          id: `__wb_doc_${docId}__`,
+          data: newDoc,
+          title: newDoc.fileName,
+          updated_at: now
+        })
+      }).catch(() => null);
+    }
   } catch (_) {}
 
   return res.json({ success: true, document: newDoc });
@@ -3207,19 +3343,34 @@ app.post('/api/whiteboard/documents', async (req, res) => {
 
 app.delete('/api/whiteboard/documents/:id', async (req, res) => {
   const { id } = req.params;
+  const actor: any = await resolveWhiteboardRequestActor(req);
   const idx = cloudWhiteboardsMemory.findIndex(d => d.id === id);
+  const existingDoc = idx >= 0 ? cloudWhiteboardsMemory[idx] : null;
+
+  if (existingDoc && actor) {
+    const isAdmin = actor.role === 'super_admin' || actor.role === 'admin';
+    if (!isAdmin && existingDoc.userId && existingDoc.userId !== 'usr_anonymous' && existingDoc.userId !== actor.id) {
+      return res.status(403).json({ success: false, error: 'You do not have permission to delete this whiteboard.' });
+    }
+  }
+
   if (idx >= 0) {
     cloudWhiteboardsMemory.splice(idx, 1);
   }
 
-  // Delete from Supabase
   try {
-    const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://zwpoutanhsujezglbson.supabase.co';
-    const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp3cG91dGFuaHN1amV6Z2xic29uIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2OTA2MDEsImV4cCI6MjA5NzI2NjYwMX0.Y48u9duD3WohxzDD6czXevPaG1mFRFS0rdRuu4840pQ';
-    await fetch(`${supabaseUrl}/rest/v1/global_data?id=eq.__wb_doc_${encodeURIComponent(id)}__`, {
-      method: 'DELETE',
-      headers: { 'apikey': supabaseKey, 'Authorization': `Bearer ${supabaseKey}` }
-    });
+    const cfg = getSupabaseServerConfig();
+    if (cfg.url && cfg.key) {
+      await fetch(`${cfg.url}/rest/v1/whiteboard_documents?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+      }).catch(() => null);
+
+      await fetch(`${cfg.url}/rest/v1/global_data?id=eq.__wb_doc_${encodeURIComponent(id)}__`, {
+        method: 'DELETE',
+        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+      }).catch(() => null);
+    }
   } catch (_) {}
 
   return res.json({ success: true, message: 'Document deleted successfully' });
@@ -4106,71 +4257,54 @@ function repairTruncatedStrokesJson(raw: string): any {
 
 // Procedural fallbacks removed as per requirements. Every prompt now goes to the AI model.
 
-// Magic Pen / Magic Draw Endpoint (Returns JSON canvas drawing commands)
+// Magic Pen / Magic Draw Endpoint — Strictly uses Z.ai GLM-4.5-Flash (no silent fallback)
 app.post('/api/ai/magic-draw', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
     const { prompt: userPrompt } = req.body || {};
-    if (!userPrompt) {
+    if (!userPrompt || !String(userPrompt).trim()) {
       return res.status(400).json({ success: false, error: 'Prompt is required' });
     }
 
     const systemInstruction = `You are an expert vector illustrator for an educational whiteboard.
-Generate an accurate, recognizable, and COMPLETELY FINISHED vector drawing for the user's requested prompt: "${userPrompt}".
-Coordinates MUST be within 900x600 (x: 50 to 850, y: 50 to 550).
+Generate an accurate, recognizable, and COMPLETELY FINISHED vector drawing for the user's requested prompt: "${String(userPrompt).trim()}".
+Coordinates MUST be inside a 900x600 design box (x: 40 to 860, y: 40 to 560).
 
 STRICT ACCURACY RULES:
-1. ALWAYS DRAW THE EXACT RECOGNIZABLE SUBJECT requested. If asked for a Dragon, it must look like a dragon (horns, snout, wings with membrane ribs, clawed legs, curved serpentine tail, scales). If a Bicycle, it must look like a bicycle (two round wheels with spokes, diamond frame tubes, handlebars, pedals, saddle). If a Tree, draw bark trunk, branching limbs, lush leafy canopy clusters, and roots.
-2. PREFER CURVE STROKES OVER STRAIGHT LINES: Use smooth curves with sufficient coordinate points [x1, y1, x2, y2, x3, y3, ...] to form realistic organic shapes. Never stop at 3 basic circles or a plain rectangle. Use 20 to 50 detailed strokes to make the drawing complete and impressive.
-3. LABELS: If you include labels, keep them small (size 10 to 12) and place them directly near or with a small arrow pointing to the exact part they name.
-4. If you cannot draw the requested object accurately, return {"success": false, "error": "Could not draw that"}. Do not draw an arbitrary or unrelated shape.
-5. Return ONLY valid JSON.
+1. ALWAYS DRAW THE EXACT RECOGNIZABLE SUBJECT requested. Compose complex objects using layered shapes (curves, polygons, triangles, rectangles, circles, ellipses, lines, arrows) and concise labels.
+2. PREFER SMOOTH MULTI-POINT CURVES & FILLED GEOMETRY: Use smooth curve points [x1, y1, x2, y2, ...] and polygon/triangle points for detailed silhouettes, plus circles/ellipses/rects/lines/arrows. Aim for 16 to 48 well-proportioned strokes.
+3. LABELS: Keep labels crisp (size 11-13) positioned cleanly beside parts.
+4. Return ONLY valid JSON. Do not wrap in prose.
 
 Schema:
 {
   "title": "Clear Descriptive Title",
   "strokes": [
-    { "type": "curve", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 3 },
-    { "type": "line", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
+    { "type": "curve", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 3, "fill": "transparent" },
+    { "type": "polygon", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 2, "fill": "#hex" },
+    { "type": "triangle", "points": [x1, y1, x2, y2, x3, y3], "color": "#hex", "size": 2, "fill": "#hex" },
+    { "type": "rect", "x": x, "y": y, "width": w, "height": h, "color": "#hex", "size": 2, "fill": "#hex" },
     { "type": "circle", "x": center_x, "y": center_y, "radius": r, "color": "#hex", "size": 2, "fill": "transparent" },
     { "type": "ellipse", "x": center_x, "y": center_y, "width": w, "height": h, "color": "#hex", "size": 2, "fill": "transparent" },
-    { "type": "arrow", "points": [x1, y1, x2, y2], "color": "#hex", "size": 1.5 },
-    { "type": "label", "x": x, "y": y, "text": "Part Label", "color": "#hex", "size": 11 }
+    { "type": "line", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
+    { "type": "arrow", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
+    { "type": "label", "x": x, "y": y, "text": "Part Label", "color": "#hex", "size": 12 }
   ]
 }`;
 
-    const fullPrompt = `Generate complete detailed vector drawing JSON strokes for: "${userPrompt}"`;
-    let providerUsed = 'ai';
-    let modelUsed = 'ai_model';
-    let rawText = '';
-    
-    try {
-        const aiResponse = await generateAICompletion({
-            systemInstruction: systemInstruction,
-            prompt: fullPrompt,
-            jsonMode: true,
-            temperature: 0.2,
-            maxTokens: 12000
-        });
-        rawText = aiResponse;
-    } catch (err) {
-        console.error('[Magic Draw AI] Initial attempt failed, retrying with Z.ai tool model:', err);
-        try {
-            const retryResponse = await generateAICompletion({
-                systemInstruction: systemInstruction,
-                prompt: fullPrompt,
-                jsonMode: true,
-                temperature: 0.2,
-                maxTokens: 12000,
-                taskType: 'tool',
-                modelOverride: 'zai/glm-4.5-flash'
-        });
-            rawText = retryResponse;
-        } catch (retryErr) {
-            console.error('[Magic Draw AI] Retry failed:', retryErr);
-        }
-    }
+    const fullPrompt = `Generate complete detailed vector drawing JSON strokes for: "${String(userPrompt).trim()}"`;
+    const aiOut = await generateAICompletionWithTelemetry({
+      systemInstruction,
+      prompt: fullPrompt,
+      jsonMode: true,
+      temperature: 0.25,
+      maxTokens: 16384,
+      taskType: 'tool',
+      endpointName: 'MagicDraw',
+      modelOverride: `zai/${ZAI_SECONDARY_MODEL_ID}`
+    });
 
+    const rawText = aiOut.text || '';
     let parsed: any = null;
     if (rawText) {
       try {
@@ -4181,33 +4315,76 @@ Schema:
           cleaned = cleaned.replace(/^```/, '').replace(/```$/, '').trim();
         }
         parsed = JSON.parse(cleaned);
-      } catch (pErr) {
-        console.warn('[Magic Draw] JSON parse failed, trying repair:', pErr);
+      } catch {
         parsed = repairTruncatedStrokesJson(rawText);
       }
     }
 
-    if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 3) {
+    if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 2) {
       return res.status(200).json({
         success: true,
-        title: parsed.title || userPrompt,
+        title: parsed.title || String(userPrompt).trim(),
         strokes: parsed.strokes,
-        providerUsed,
-        modelUsed
+        providerUsed: aiOut.telemetry.providerUsed,
+        modelUsed: aiOut.telemetry.modelUsed
       });
-    } else {
-        return res.status(200).json({
-            success: false,
-            error: 'Could not draw that'
-        });
     }
 
-    // fallback removed per requirements
+    return res.status(422).json({
+      success: false,
+      error: 'Magic Pen (Z.ai GLM-4.5-Flash) could not produce valid vector strokes for that prompt. Try being more specific.',
+      providerUsed: aiOut.telemetry.providerUsed,
+      modelUsed: aiOut.telemetry.modelUsed
+    });
   } catch (err: any) {
     console.error('[Magic Draw Error]', err);
-    return res.status(200).json({
-        success: false,
-        error: 'Could not draw that'
+    const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 502;
+    return res.status(status).json({
+      success: false,
+      error: err?.message || 'Magic Pen generation failed on Z.ai GLM-4.5-Flash.',
+      providerUsed: 'zai',
+      modelUsed: ZAI_SECONDARY_MODEL_ID
+    });
+  }
+});
+
+// Whiteboard Selection Contextual AI Endpoint (Ask, Animate, Mind Map, Notes)
+app.post('/api/ai/whiteboard-selection', async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  try {
+    const body = req.body || {};
+    const out = await executeWhiteboardSelectionAction(body, {
+      callAI: async ({ prompt, systemInstruction, imageDataUrl, jsonMode, maxTokens, temperature, taskType }) => {
+        const hasImg = Boolean(imageDataUrl && imageDataUrl.startsWith('data:image/'));
+        const resAI = await generateAICompletionWithTelemetry({
+          systemInstruction,
+          prompt,
+          jsonMode: Boolean(jsonMode),
+          maxTokens: maxTokens || 4096,
+          temperature: typeof temperature === 'number' ? temperature : 0.25,
+          taskType: taskType || 'general',
+          endpointName: `WhiteboardSelection_${body.action || 'ask'}`,
+          modelOverride: hasImg ? `zai/${ZAI_VISION_MODEL_ID}` : `zai/${ZAI_SECONDARY_MODEL_ID}`,
+          images: hasImg ? [{ name: 'selection.png', mimeType: 'image/png', data: imageDataUrl! }] : undefined
+        });
+        return {
+          text: resAI.text,
+          providerUsed: resAI.telemetry.providerUsed,
+          modelUsed: resAI.telemetry.modelUsed
+        };
+      },
+      runSearch: async (query: string) => {
+        const resSearch = await performControlledWebSearch(query);
+        return { sources: resSearch?.sources || [] };
+      }
+    });
+    return res.status(out.status).json(out.payload);
+  } catch (err: any) {
+    console.error('[Whiteboard Selection AI Error]', err);
+    const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 502;
+    return res.status(status).json({
+      success: false,
+      error: err?.message || 'Selection AI analysis failed.'
     });
   }
 });

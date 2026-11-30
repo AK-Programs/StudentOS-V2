@@ -6,22 +6,24 @@ import {
   Transformer as TransformerComp, Image as KonvaImageComp 
 } from 'react-konva';
 import { 
-  Download, Eraser, MousePointer2, Pen, PenTool, Square, Circle as CircleIcon, 
-  Triangle, Minus, ChevronDown, Trash2, Sliders, Settings2, Plus, Copy,
-  ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, ArrowUp, ArrowDown, Type, Sparkles,
-  Undo2, Redo2, Image as ImageIcon, StickyNote, FileText, Box, Layers, Hand, RotateCcw, Eye, Tag, HelpCircle,
-  Play, Rotate3d, FolderOpen, Save, Upload, Cloud, LogOut, Sigma
+  ChevronLeft, Sparkles, Maximize2, X
 } from 'lucide-react';
 import { InteractiveThreeDViewer, Educational3DScene } from './InteractiveThreeDViewer';
 import { ThreeDLibraryAndRequestModal } from './ThreeDLibraryAndRequestModal';
 import { WhiteboardAssetDialog } from './WhiteboardAssetDialog';
 import { SaveWhiteboardModal } from './SaveWhiteboardModal';
 import { CloudWhiteboardBrowserModal } from './CloudWhiteboardBrowserModal';
+import { SlideThumbnailsPanel } from './whiteboard/SlideThumbnailsPanel';
+import { AnimatedSvgOverlay } from './whiteboard/AnimatedSvgOverlay';
+import { SelectionAIModal, SelectionActionTab } from './whiteboard/SelectionAIModal';
+import { WhiteboardStudioTopBar, CloudSaveStatus } from './whiteboard/WhiteboardStudioTopBar';
+import { WhiteboardToolRail, WhiteboardToolType, WhiteboardShapeType } from './whiteboard/WhiteboardToolRail';
+import { WhiteboardSelectionBar } from './whiteboard/WhiteboardSelectionBar';
 import {
   exportWhiteboardDocumentFile,
   validateAndParseWhiteboardFile,
   printAllSlidesAsPdf,
-  serializeSlides,
+  renderSlideToExportDataUrl,
   saveWhiteboardToCloud,
   saveWhiteboardRecoverySnapshot,
   getWhiteboardRecoverySnapshot
@@ -30,6 +32,17 @@ import {
   applyStrokeEraserToLines,
   doesCircleIntersectStroke
 } from '../lib/whiteboardEraserGeometry';
+import {
+  screenToWorld,
+  getShapeLocalBounds,
+  getElementWorldAABB,
+  findTopmostElementAtPoint,
+  findElementsInMarquee,
+  expandSelectionWithGroups,
+  getSelectionCombinedAABB
+} from '../lib/whiteboardGeometry';
+import { buildEditableMindMapShapes, MindMapSpec } from '../lib/whiteboardMindMapLayout';
+import { getClientAuthHeaders } from '../lib/authSession';
 import { searchVerifiedAssets } from '../lib/whiteboardAssetRegistry';
 import { soundService } from '../lib/soundService';
 
@@ -111,6 +124,10 @@ export interface ShapeObj {
   zoom3D?: number;
   explode3D?: number;
   showLabels3D?: boolean;
+  animationSvg?: string;
+  animationTitle?: string;
+  isAnimated?: boolean;
+  isPlaying?: boolean;
 }
 
 export interface LineObj {
@@ -119,6 +136,8 @@ export interface LineObj {
   color: string;
   brushSize: number;
   tool: 'pen' | 'pencil' | 'marker' | 'highlighter' | 'eraser' | 'formula_pen';
+  x?: number;
+  y?: number;
   groupId?: string;
   isLocked?: boolean;
   scaleX?: number;
@@ -140,6 +159,9 @@ export interface StickyNoteObj {
 export interface Slide {
   id: string | number;
   name?: string;
+  title?: string;
+  backgroundColor?: string;
+  backgroundPattern?: 'plain' | 'grid' | 'dot' | 'graph' | 'ruled';
   shapes: ShapeObj[];
   lines: LineObj[];
   stickies: StickyNoteObj[];
@@ -483,7 +505,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         return snapshot;
       }
     } catch (_) {}
-    return [{ id: 'slide_1', shapes: [], lines: [], stickies: [] }];
+    return [{ id: 'slide_1', title: 'Slide 1', name: 'Slide 1', shapes: [], lines: [], stickies: [] }];
   });
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [undoStack, setUndoStack] = useState<Slide[][]>([]);
@@ -491,13 +513,28 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
   const [isPresentationMode, setIsPresentationMode] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
+
+  // Cloud Document Lifecycle & Autosave State
+  const [activeCloudDocId, setActiveCloudDocId] = useState<string | null>(null);
+  const [cloudDocTitle, setCloudDocTitle] = useState<string>('Untitled Whiteboard');
+  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | undefined>(undefined);
+  const [cloudSaveStatus, setCloudSaveStatus] = useState<CloudSaveStatus>('idle');
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const saveSeqRef = useRef(0);
+  const isCloudDirtyRef = useRef(false);
 
   const [selectedIds, setSelectedIds] = useState<{ id: string; type: 'shape' | 'line' }[]>([]);
+  const selectedIdsRef = useRef<{ id: string; type: 'shape' | 'line' }[]>([]);
+  useEffect(() => {
+    selectedIdsRef.current = selectedIds;
+  }, [selectedIds]);
   const selectedObj = selectedIds.length > 0 ? selectedIds[0] : null;
   const setSelectedObj = (item: { id: string; type: 'shape' | 'line' } | null) => {
-    setSelectedIds(item ? [item] : []);
+    const next = item ? [item] : [];
+    selectedIdsRef.current = next;
+    setSelectedIds(next);
   };
-  // Procedural fallbacks removed as per requirements. Every prompt now goes to the AI model.
 
   const [selectionMode, setSelectionMode] = useState<'intersect' | 'contain'>('intersect');
   const [marqueeRect, setMarqueeRect] = useState<{
@@ -514,26 +551,44 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const [interactive3DScene, setInteractive3DScene] = useState<Educational3DScene | null>(null);
   const [active3DShapeId, setActive3DShapeId] = useState<string | null>(null);
 
-  // Contextual AI Visual / Educational Insight Panel state
-  const [aiInsightCard, setAiInsightCard] = useState<{
-    title: string;
-    mode: string;
-    content: string;
-  } | null>(null);
+  // Contextual Selection AI Studio Modal state
   const [isRunningSelectionAI, setIsRunningSelectionAI] = useState(false);
+  const [selectionModalOpen, setSelectionModalOpen] = useState(false);
+  const [selectionModalTab, setSelectionModalTab] = useState<SelectionActionTab>('ask');
+  const [selectionSnapshotUrl, setSelectionSnapshotUrl] = useState<string | null>(null);
+  const [selectionSummaryText, setSelectionSummaryText] = useState<string>('');
+  const [selectionLoading, setSelectionLoading] = useState(false);
+  const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [selectionAskQuestion, setSelectionAskQuestion] = useState('');
+  const [selectionAskResult, setSelectionAskResult] = useState<{
+    answerMarkdown: string;
+    detectedSubject?: string;
+    relatedTopics: any[];
+    searchQueries: string[];
+  } | null>(null);
+  const [selectionAnimateResult, setSelectionAnimateResult] = useState<{
+    title: string;
+    caption: string;
+    animationSvg: string;
+  } | null>(null);
+  const [selectionMindMapResult, setSelectionMindMapResult] = useState<MindMapSpec | null>(null);
+  const [selectionNotesResult, setSelectionNotesResult] = useState<{
+    title: string;
+    summary: string;
+    notesMarkdown: string;
+    sections: { heading: string; bullets: string[] }[];
+    ambiguities?: string[];
+  } | null>(null);
   
-  const [tool, setTool] = useState<'pen' | 'pencil' | 'marker' | 'highlighter' | 'eraser' | 'object_eraser' | 'select' | 'pan' | 'shape' | 'formula_pen'>('pen');
-  const [shapeType, setShapeType] = useState<'rect' | 'square' | 'circle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'pentagon' | 'polygon' | 'star' | 'ruler-15' | 'ruler-30' | 'protractor' | 'compass' | 'setsquare-45' | 'setsquare-30-60' | 'geometry' | 'text' | 'ruler' | 'setsquare'>('rect');
+  const [tool, setTool] = useState<WhiteboardToolType>('pen');
+  const [shapeType, setShapeType] = useState<WhiteboardShapeType>('rect');
   const [brushColor, setBrushColor] = useState('#ffffff');
   const [brushSize, setBrushSize] = useState(4);
   
   const [backgroundColor, setBackgroundColor] = useState<string>('#0f172a');
   const [backgroundPattern, setBackgroundPattern] = useState<'plain' | 'grid' | 'dot' | 'graph' | 'ruled'>('plain');
   const [snapToGrid, setSnapToGrid] = useState<boolean>(false);
-  const [gridOpacity, setGridOpacity] = useState<number>(0.05);
   const [aiShapeAssistant, setAiShapeAssistant] = useState<boolean>(false);
-  const [shapesMenuOpen, setShapesMenuOpen] = useState(false);
-  const [eraserMenuOpen, setEraserMenuOpen] = useState(false);
   
   // Active Eraser Visibility & Position (Only shown while an erasing gesture is actively happening)
   const [isActivelyErasing, setIsActivelyErasing] = useState(false);
@@ -727,57 +782,66 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const promptText = magicPenModal.prompt.trim();
     if (!promptText) return;
 
-    // Close modal immediately and show drawing indicator on the board
-    setMagicPenModal({ open: false, prompt: '', loading: false, error: null });
-    setIsMagicPenDrawing(promptText);
+    setMagicPenModal(prev => ({ ...prev, loading: true, error: null }));
 
     try {
       let rawStrokes: any[] = [];
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 40000); // Increased timeout for detailed drawings
+      const timeoutId = setTimeout(() => controller.abort(), 45000);
 
       try {
+        const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch('/api/ai/magic-draw', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders,
           body: JSON.stringify({ prompt: promptText }),
           signal: controller.signal
         });
         clearTimeout(timeoutId);
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.success && Array.isArray(data.strokes) && data.strokes.length >= 1) {
-            rawStrokes = data.strokes;
-          } else {
-            setIsMagicPenDrawing(null);
-            setMagicPenModal({ open: true, prompt: promptText, error: data?.error || 'Could not draw that', loading: false });
-            return;
-          }
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.success && Array.isArray(data.strokes) && data.strokes.length >= 1) {
+          rawStrokes = data.strokes;
         } else {
-          setIsMagicPenDrawing(null);
-          setMagicPenModal({ open: true, prompt: promptText, error: 'Could not draw that', loading: false });
+          setMagicPenModal({
+            open: true,
+            prompt: promptText,
+            error: data?.error || `Magic Pen request failed (${res.status})`,
+            loading: false
+          });
           return;
         }
-      } catch (fErr) {
+      } catch (fErr: any) {
+        clearTimeout(timeoutId);
         console.warn('[Magic Pen Client Fetch] Timed out or failed:', fErr);
-        setIsMagicPenDrawing(null);
-        setMagicPenModal({ open: true, prompt: promptText, error: 'Could not draw that', loading: false });
+        setMagicPenModal({
+          open: true,
+          prompt: promptText,
+          error: fErr?.name === 'AbortError' ? 'Magic Pen timed out. Please try a shorter prompt.' : 'Could not reach Magic Pen service.',
+          loading: false
+        });
         return;
       }
 
       if (!rawStrokes || rawStrokes.length < 1) {
-        setIsMagicPenDrawing(null);
-        setMagicPenModal({ open: true, prompt: promptText, error: 'Could not draw that', loading: false });
+        setMagicPenModal({ open: true, prompt: promptText, error: 'Could not generate vector strokes for that prompt.', loading: false });
         return;
       }
+
+      setMagicPenModal({ open: false, prompt: '', loading: false, error: null });
+      setIsMagicPenDrawing(promptText);
 
       pushHistory();
       type DrawItem = { kind: 'line'; data: LineObj } | { kind: 'shape'; data: ShapeObj };
       const drawItems: DrawItem[] = [];
 
-      const clampX = (v: number) => Math.min(890, Math.max(10, typeof v === 'number' ? v : 100));
-      const clampY = (v: number) => Math.min(590, Math.max(10, typeof v === 'number' ? v : 100));
-      const clampPts = (pts: number[]) => pts.map((p, pIdx) => pIdx % 2 === 0 ? clampX(p) : clampY(p));
+      // Transform 900x600 virtual space to center cleanly in current visible viewport
+      const viewCenterX = (-stagePos.x + canvasSize.width / 2) / stageScale;
+      const viewCenterY = (-stagePos.y + canvasSize.height / 2) / stageScale;
+      const offsetX = viewCenterX - 450;
+      const offsetY = viewCenterY - 300;
+      const toWorldX = (v: number) => (typeof v === 'number' && isFinite(v) ? v : 450) + offsetX;
+      const toWorldY = (v: number) => (typeof v === 'number' && isFinite(v) ? v : 300) + offsetY;
+      const mapPts = (pts: number[]) => pts.map((p, pIdx) => (pIdx % 2 === 0 ? toWorldX(p) : toWorldY(p)));
 
       rawStrokes.forEach((stroke: any, idx: number) => {
         const id = 'magic_' + Math.random().toString(36).substring(2, 9) + '_' + idx;
@@ -789,7 +853,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             kind: 'line',
             data: {
               id,
-              points: clampPts(stroke.points),
+              points: mapPts(stroke.points),
               color,
               brushSize: size,
               tool: 'pen',
@@ -801,7 +865,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             kind: 'line',
             data: {
               id,
-              points: clampPts(stroke.points),
+              points: mapPts(stroke.points),
               color,
               brushSize: size,
               tool: 'pen',
@@ -809,7 +873,6 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             }
           });
         } else if (stroke.type === 'arrow' && Array.isArray(stroke.points) && stroke.points.length >= 4) {
-          const arrowPts = clampPts(stroke.points);
           drawItems.push({
             kind: 'shape',
             data: {
@@ -817,15 +880,29 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               type: 'arrow',
               x: 0,
               y: 0,
-              points: arrowPts,
+              points: mapPts(stroke.points),
               stroke: color,
               strokeWidth: size
             }
           });
+        } else if ((stroke.type === 'polygon' || stroke.type === 'triangle') && Array.isArray(stroke.points) && stroke.points.length >= 6) {
+          drawItems.push({
+            kind: 'shape',
+            data: {
+              id,
+              type: stroke.type === 'triangle' ? 'triangle' : 'polygon',
+              x: 0,
+              y: 0,
+              points: mapPts(stroke.points),
+              stroke: color,
+              strokeWidth: size,
+              fill: stroke.fill || 'transparent'
+            }
+          });
         } else if (stroke.type === 'circle') {
-          const cx = clampX(stroke.x ?? 250);
-          const cy = clampY(stroke.y ?? 200);
-          const radius = Math.min(260, Math.max(10, stroke.radius ?? 45));
+          const cx = toWorldX(stroke.x ?? 450);
+          const cy = toWorldY(stroke.y ?? 300);
+          const radius = Math.min(280, Math.max(8, stroke.radius ?? 45));
           drawItems.push({
             kind: 'shape',
             data: {
@@ -840,10 +917,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             }
           });
         } else if (stroke.type === 'ellipse') {
-          const cx = clampX(stroke.x ?? 250);
-          const cy = clampY(stroke.y ?? 200);
+          const cx = toWorldX(stroke.x ?? 450);
+          const cy = toWorldY(stroke.y ?? 300);
           const rx = Math.min(300, stroke.radiusX ?? (stroke.width ? stroke.width / 2 : (stroke.radius ?? 50)));
-          const ry = Math.min(200, stroke.radiusY ?? (stroke.height ? stroke.height / 2 : (stroke.radius ?? 30)));
+          const ry = Math.min(220, stroke.radiusY ?? (stroke.height ? stroke.height / 2 : (stroke.radius ?? 30)));
           drawItems.push({
             kind: 'shape',
             data: {
@@ -859,32 +936,30 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             }
           });
         } else if (stroke.type === 'rect') {
-          const rx = clampX(stroke.x ?? 150);
-          const ry = clampY(stroke.y ?? 150);
           drawItems.push({
             kind: 'shape',
             data: {
               id,
               type: 'rect',
-              x: rx,
-              y: ry,
-              width: Math.min(880 - rx, stroke.width ?? 120),
-              height: Math.min(580 - ry, stroke.height ?? 80),
+              x: toWorldX(stroke.x ?? 350),
+              y: toWorldY(stroke.y ?? 240),
+              width: Math.max(12, stroke.width ?? 120),
+              height: Math.max(12, stroke.height ?? 80),
               stroke: color,
               strokeWidth: size,
               fill: stroke.fill || 'transparent'
             }
           });
         } else if (stroke.type === 'label' || stroke.type === 'text') {
-          const rawSize = stroke.size || 11;
-          const cappedSize = Math.max(10, Math.min(13, rawSize));
+          const rawSize = stroke.size || 13;
+          const cappedSize = Math.max(11, Math.min(18, rawSize));
           drawItems.push({
             kind: 'shape',
             data: {
               id,
               type: 'text',
-              x: clampX(stroke.x ?? 150),
-              y: clampY(stroke.y ?? 150),
+              x: toWorldX(stroke.x ?? 350),
+              y: toWorldY(stroke.y ?? 240),
               text: stroke.text || '',
               stroke: color,
               strokeWidth: 1,
@@ -895,7 +970,6 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         }
       });
 
-      // Rapidly render all strokes on canvas
       let step = 0;
       const strokeDelay = Math.max(10, Math.min(35, Math.floor(800 / Math.max(1, drawItems.length))));
       const animInterval = setInterval(() => {
@@ -923,12 +997,17 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     } catch (err: any) {
       console.error('Magic Pen drawing error:', err);
       setIsMagicPenDrawing(null);
+      setMagicPenModal({ open: true, prompt: promptText, error: err?.message || 'Magic Pen failed.', loading: false });
     }
   };
 
+  // Persist locally on every edit and trigger debounced cloud autosave when linked to a cloud doc
   useEffect(() => {
     setSaveState('saving');
-    const timer = setTimeout(() => {
+    const currentSeq = ++saveSeqRef.current;
+    isCloudDirtyRef.current = true;
+
+    const localTimer = setTimeout(() => {
       try {
         const serializable = slides.map(s => ({
           ...s,
@@ -938,9 +1017,41 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         saveWhiteboardRecoverySnapshot(slides);
       } catch (_) {}
       setSaveState('saved');
+      if (!activeCloudDocId) {
+        setCloudSaveStatus('saved');
+      }
     }, 350);
-    return () => clearTimeout(timer);
-  }, [slides]);
+
+    let cloudTimer: any = null;
+    if (activeCloudDocId) {
+      setCloudSaveStatus('saving');
+      cloudTimer = setTimeout(async () => {
+        const res = await saveWhiteboardToCloud(
+          cloudDocTitle || 'Untitled Whiteboard',
+          slides,
+          currentUser,
+          activeCloudDocId,
+          expectedUpdatedAt
+        );
+        if (currentSeq !== saveSeqRef.current) return;
+        if (res.success && res.document) {
+          isCloudDirtyRef.current = false;
+          setActiveCloudDocId(res.document.id || activeCloudDocId);
+          if (res.document.updatedAt) setExpectedUpdatedAt(res.document.updatedAt);
+          setCloudSaveStatus('saved');
+          setCloudError(null);
+        } else {
+          setCloudSaveStatus('failed');
+          setCloudError(res.error || 'Auto-save failed');
+        }
+      }, 1800);
+    }
+
+    return () => {
+      clearTimeout(localTimer);
+      if (cloudTimer) clearTimeout(cloudTimer);
+    };
+  }, [slides, activeCloudDocId, cloudDocTitle]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1109,7 +1220,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         const sh = slide.shapes.find(s => s.id === sel.id);
         if (sh) {
           if (sh.type === 'model_3d' && sh.scene3D) {
-            parts.push(`3D Model "${sh.scene3D.title}" (${sh.scene3D.description}) with parts: ${sh.scene3D.parts.map(p => p.label).join(', ')}`);
+            parts.push(`3D Model "${sh.scene3D.title}" (${sh.scene3D.description || ''}) with parts: ${sh.scene3D.parts.map(p => p.label).join(', ')}`);
           } else if (sh.text) {
             parts.push(`${sh.type} labeled "${sh.text}"`);
           } else {
@@ -1117,126 +1228,247 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           }
         }
       } else {
-        parts.push('freehand sketched stroke');
+        const ln = slide.lines.find(l => l.id === sel.id);
+        parts.push(`freehand stroke (${ln?.tool || 'pen'}, ${Math.round((ln?.points?.length || 0) / 2)} pts)`);
       }
     });
     return parts.join('; ');
   };
 
-  // Selected Object → 3D Infographic / Visual / Explain / Quiz / Label workflow
-  const handleSelectedObjectAIAction = async (action: 'to_3d' | 'to_svg' | 'explain' | 'label_parts' | 'quiz') => {
+  const captureSelectionSnapshotAndSummary = (): { imageDataUrl: string | null; summary: string } => {
     const slide = slides[activeSlideIdx];
-    if (!slide || !Array.isArray(selectedIds) || selectedIds.length === 0) {
-      setAiTip('⚠️ Please select at least one object on the Whiteboard first.');
-      return;
+    const summary = getSelectedObjectsDescription();
+    if (!slide || !stageRef.current || selectedIds.length === 0) {
+      return { imageDataUrl: null, summary };
+    }
+    const worldBox = getSelectionCombinedAABB(slide, selectedIds);
+    if (!worldBox) {
+      return { imageDataUrl: null, summary };
     }
 
-    const contextDesc = getSelectedObjectsDescription();
-    if (!contextDesc || !contextDesc.trim()) {
-      setAiTip('⚠️ Please select at least one valid object on the Whiteboard.');
-      return;
+    const prevNodes = trRef.current?.nodes?.() || [];
+    if (trRef.current) {
+      trRef.current.nodes([]);
+      trRef.current.getLayer()?.batchDraw();
     }
 
+    let imageDataUrl: string | null = null;
+    try {
+      const stage = stageRef.current;
+      const sx = stage.scaleX() || stageScale;
+      const sy = stage.scaleY() || stageScale;
+      const stX = stage.x();
+      const stY = stage.y();
+      const pad = 28;
+      const cropX = (worldBox.x - pad) * sx + stX;
+      const cropY = (worldBox.y - pad) * sy + stY;
+      const cropW = Math.max(80, (worldBox.width + pad * 2) * sx);
+      const cropH = Math.max(80, (worldBox.height + pad * 2) * sy);
+      imageDataUrl = stage.toDataURL({
+        x: cropX,
+        y: cropY,
+        width: cropW,
+        height: cropH,
+        pixelRatio: 2
+      });
+    } catch {
+      imageDataUrl = null;
+    } finally {
+      if (trRef.current && prevNodes.length > 0 && tool === 'select') {
+        trRef.current.nodes(prevNodes);
+        trRef.current.getLayer()?.batchDraw();
+      }
+    }
+    return { imageDataUrl, summary };
+  };
+
+  const runSelectionAIAction = async (
+    tab: SelectionActionTab,
+    customPrompt?: string,
+    overrideSnapshot?: string | null,
+    overrideSummary?: string
+  ) => {
+    const snapshot = overrideSnapshot !== undefined ? overrideSnapshot : selectionSnapshotUrl;
+    const summary = overrideSummary !== undefined ? overrideSummary : selectionSummaryText;
+
+    setSelectionLoading(true);
+    setSelectionError(null);
     setIsRunningSelectionAI(true);
     try {
-      const selectedShapes = (slide.shapes || []).filter(s => s && selectedIds.some(sel => sel.id === s.id));
-      const selectedLines = (slide.lines || []).filter(l => l && selectedIds.some(sel => sel.id === l.id));
+      const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+      const res = await fetch('/api/ai/whiteboard-selection', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: tab,
+          question: customPrompt || selectionAskQuestion || undefined,
+          imageDataUrl: snapshot || undefined,
+          selectionSummary: summary || 'Selected whiteboard drawing',
+          actorRole: currentUser?.role || 'student'
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setSelectionError(data?.error || `Selection AI failed (${res.status})`);
+        return;
+      }
 
-      const firstShapeWithText = selectedShapes.find(s => s.text && s.text.trim());
-      const first3DShape = selectedShapes.find(s => s.type === 'model_3d' && s.scene3D);
-      const cleanTopic = firstShapeWithText?.text?.trim() || first3DShape?.scene3D?.title?.trim() || contextDesc || 'Educational Topic';
-
-      const primaryObj = selectedShapes[0] || (selectedLines[0] ? { x: selectedLines[0].points?.[0] || 160, y: selectedLines[0].points?.[1] || 110 } : null);
-      const anchorX = primaryObj ? Math.min(Math.max(60, canvasSize.width - 620), Math.max(60, (primaryObj.x || 160) + 60)) : 160;
-      const anchorY = primaryObj ? Math.min(Math.max(60, canvasSize.height - 440), Math.max(60, (primaryObj.y || 110) + 40)) : 110;
-
-      if (action === 'to_3d') {
-        const matches = searchVerifiedAssets(cleanTopic, '3d');
-        if (matches.length > 0 && matches[0].scene3D) {
-          insert3DModelOnBoard(matches[0].scene3D, anchorX, anchorY);
-          setAiTip(`🧊 Verified 3D Educational Model added: "${matches[0].title}"`);
-        } else {
-          setAssetDialogInitialQuery(cleanTopic);
-          setAssetDialogInitialCategory('3D Models');
-          setAiAssetDialogOpen(true);
-          setAiTip(`⚠️ Arbitrary 3D generation is disabled. Showing verified models for "${cleanTopic}".`);
-        }
-      } else if (action === 'to_svg') {
-        setAiTip(`🎨 Generating classroom SVG visual for "${cleanTopic}"...`);
-        const res = await fetch('/api/ai/svg-diagram', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: cleanTopic })
+      if (tab === 'ask') {
+        setSelectionAskResult({
+          answerMarkdown: String(data.answerMarkdown || ''),
+          detectedSubject: data.detectedSubject,
+          relatedTopics: Array.isArray(data.relatedTopics) ? data.relatedTopics : [],
+          searchQueries: Array.isArray(data.searchQueries) ? data.searchQueries : []
         });
-        if (!res.ok) throw new Error('SVG generation service unavailable');
-        const data = await res.json();
-        const safeSvg = sanitizeSvgClient(data?.svg || '');
-        if (safeSvg) {
-          const img = new Image();
-          img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(safeSvg);
-          img.onload = () => {
-            const svgShape: ShapeObj = {
-              id: `svg_${Date.now()}`,
-              type: 'svg_node',
-              x: anchorX,
-              y: anchorY,
-              width: 540,
-              height: 390,
-              stroke: '#10b981',
-              strokeWidth: 0,
-              text: data?.title || cleanTopic,
-              imageObj: img,
-              svgRaw: safeSvg
-            };
-            pushHistory();
-            setSlides(prev => {
-              const updated = cloneSlides(prev);
-              updated[activeSlideIdx].shapes.push(svgShape);
-              return updated;
-            });
-            setSelectedIds([{ id: svgShape.id, type: 'shape' }]);
-          };
-          setAiTip(`🎨 Clean educational SVG visual added for "${cleanTopic}"`);
-        } else {
-          setAiTip('⚠️ Could not generate a clean SVG diagram.');
-        }
-      } else {
-        const promptMap: Record<string, string> = {
-          explain: `Explain this selected classroom whiteboard concept clearly for students in 4 concise bullet points with key formulas or mechanisms: ${contextDesc}`,
-          label_parts: `Identify and list the 5 most important anatomical/structural labels and their functions for: ${contextDesc}`,
-          quiz: `Create 3 quick classroom check-for-understanding questions (with short answers) based on this whiteboard visual: ${contextDesc}`
-        };
-        setAiTip(`✨ Analyzing selected object with NVIDIA AI...`);
-        const res = await fetch('/api/ai/notes', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            content: contextDesc,
-            action: 'custom',
-            instruction: 'You are an expert classroom teacher assistant on StudentOS SmartBoard. Be concise, accurate, and classroom-ready. Format with clean bullet points.'
-          })
+      } else if (tab === 'animate') {
+        setSelectionAnimateResult({
+          title: String(data.title || 'Animated Diagram'),
+          caption: String(data.caption || ''),
+          animationSvg: String(data.animationSvg || '')
         });
-        const data = await res.json();
-        if (data?.text) {
-          setAiInsightCard({
-            title: action === 'explain' ? `Explanation: ${cleanTopic}` : action === 'label_parts' ? `Key Labels: ${cleanTopic}` : `Quick Quiz: ${cleanTopic}`,
-            mode: action,
-            content: data.text
-          });
-        } else {
-          setAiInsightCard({
-            title: `Classroom Insight: ${cleanTopic}`,
-            mode: action,
-            content: promptMap[action] || `Analysis for ${cleanTopic}`
-          });
-        }
+      } else if (tab === 'mindmap') {
+        setSelectionMindMapResult({
+          title: data.title,
+          centralTopic: String(data.centralTopic || 'Concept'),
+          centralSubtitle: data.centralSubtitle,
+          branches: Array.isArray(data.branches) ? data.branches : []
+        });
+      } else if (tab === 'notes') {
+        setSelectionNotesResult({
+          title: String(data.title || 'Study Notes'),
+          summary: String(data.summary || ''),
+          notesMarkdown: String(data.notesMarkdown || ''),
+          sections: Array.isArray(data.sections) ? data.sections : [],
+          ambiguities: Array.isArray(data.ambiguities) ? data.ambiguities : []
+        });
       }
     } catch (err: any) {
-      console.error('Selection AI action error:', err);
-      setAiTip('❌ Could not complete AI visual action right now.');
+      setSelectionError(err?.message || 'Could not reach Whiteboard Selection AI');
     } finally {
+      setSelectionLoading(false);
       setIsRunningSelectionAI(false);
     }
+  };
+
+  const openSelectionAIStudio = (tab: SelectionActionTab) => {
+    const slide = slides[activeSlideIdx];
+    if (!slide || selectedIds.length === 0) {
+      setAiTip('Select at least one drawing or shape on the board first.');
+      return;
+    }
+    const { imageDataUrl, summary } = captureSelectionSnapshotAndSummary();
+    setSelectionSnapshotUrl(imageDataUrl);
+    setSelectionSummaryText(summary);
+    setSelectionError(null);
+    setSelectionAskResult(null);
+    setSelectionAnimateResult(null);
+    setSelectionMindMapResult(null);
+    setSelectionNotesResult(null);
+    setSelectionModalTab(tab);
+    setSelectionModalOpen(true);
+
+    if (tab !== 'ask') {
+      runSelectionAIAction(tab, undefined, imageDataUrl, summary);
+    }
+  };
+
+  const handleInsertAnimatedDiagram = (svg: string, title: string) => {
+    const safeSvg = sanitizeSvgClient(svg);
+    if (!safeSvg) return;
+    const slide = slides[activeSlideIdx];
+    const box = slide ? getSelectionCombinedAABB(slide, selectedIds) : null;
+    const insertX = box ? Math.round(box.x + box.width + 48) : 140;
+    const insertY = box ? Math.round(box.y) : 100;
+
+    const animShape: ShapeObj = {
+      id: `anim_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      type: 'svg_node',
+      x: insertX,
+      y: insertY,
+      width: 540,
+      height: 360,
+      stroke: '#38bdf8',
+      strokeWidth: 0,
+      text: title,
+      svgRaw: safeSvg,
+      animationSvg: safeSvg,
+      animationTitle: title,
+      isAnimated: true,
+      isPlaying: true
+    };
+    pushHistory();
+    setSlides(prev => {
+      const updated = cloneSlides(prev);
+      updated[activeSlideIdx].shapes.push(animShape);
+      return updated;
+    });
+    setSelectionModalOpen(false);
+    setTool('select');
+    setSelectedIds([{ id: animShape.id, type: 'shape' }]);
+    setAiTip(`Animated visual added beside your original selection: "${title}"`);
+  };
+
+  const handleInsertMindMapFromSelection = (spec: MindMapSpec) => {
+    const slide = slides[activeSlideIdx];
+    const box = slide ? getSelectionCombinedAABB(slide, selectedIds) : null;
+    const originX = box ? Math.round(box.x + box.width + 80) : 180;
+    const originY = box ? Math.round(box.y) : 120;
+
+    const generated = buildEditableMindMapShapes(spec, originX, originY);
+    if (!generated || generated.length === 0) return;
+    pushHistory();
+    setSlides(prev => {
+      const updated = cloneSlides(prev);
+      updated[activeSlideIdx].shapes.push(...generated);
+      return updated;
+    });
+    setSelectionModalOpen(false);
+    setTool('select');
+    setSelectedIds(generated.map(g => ({ id: g.id, type: 'shape' as const })));
+    setAiTip(`Mind map inserted (${generated.length} editable nodes) while keeping original items.`);
+  };
+
+  const handleInsertNotesFromSelection = (
+    title: string,
+    notesMarkdown: string,
+    sections: { heading: string; bullets: string[] }[]
+  ) => {
+    const slide = slides[activeSlideIdx];
+    const box = slide ? getSelectionCombinedAABB(slide, selectedIds) : null;
+    const insertX = box ? Math.round(box.x + box.width + 60) : 160;
+    const insertY = box ? Math.round(box.y) : 120;
+
+    const formattedBody =
+      sections.length > 0
+        ? [
+            title,
+            '',
+            ...sections.map(s => `${s.heading}:\n${(s.bullets || []).map(b => `• ${b}`).join('\n')}`)
+          ].join('\n\n')
+        : `${title}\n\n${notesMarkdown}`;
+
+    const noteCard: ShapeObj = {
+      id: `notes_${Date.now()}`,
+      type: 'rect',
+      x: insertX,
+      y: insertY,
+      width: 340,
+      height: Math.min(440, Math.max(200, 120 + sections.length * 65)),
+      stroke: '#f59e0b',
+      strokeWidth: 2,
+      fill: '#1e293b',
+      text: formattedBody.slice(0, 750)
+    };
+    pushHistory();
+    setSlides(prev => {
+      const updated = cloneSlides(prev);
+      updated[activeSlideIdx].shapes.push(noteCard);
+      return updated;
+    });
+    setSelectionModalOpen(false);
+    setTool('select');
+    setSelectedIds([{ id: noteCard.id, type: 'shape' }]);
+    setAiTip(`Study notes card added beside your original selection.`);
   };
 
   const handleGenerateDiagram = async (e?: React.FormEvent) => {
@@ -1424,11 +1656,17 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
   };
 
-  // Sync Konva Transformer with all currently selected nodes (supports multi-select!)
+  // Sync Konva Transformer with all unlocked currently selected nodes
   useEffect(() => {
     if (trRef.current && stageRef.current) {
       if (selectedIds.length > 0 && tool === 'select') {
+        const slide = slides[activeSlideIdx];
         const nodes = selectedIds
+          .filter(sel => {
+            const sh = slide?.shapes.find(s => s.id === sel.id);
+            const ln = slide?.lines.find(l => l.id === sel.id);
+            return !(sh?.isLocked || ln?.isLocked);
+          })
           .map(sel => stageRef.current.findOne('#' + sel.id))
           .filter(Boolean);
         trRef.current.nodes(nodes);
@@ -1516,181 +1754,22 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
   // Convert client pointer coordinate relative to current zoom stage position & scale factor
   const getRelativePointerPosition = (stage: any) => {
-    const pointer = stage.getPointerPosition();
+    const pointer = stage?.getPointerPosition?.();
     if (!pointer) return null;
-    const x = (pointer.x - stage.x()) / stage.scaleX();
-    const y = (pointer.y - stage.y()) / stage.scaleY();
+    const world = screenToWorld(pointer, { x: stage.x(), y: stage.y() }, stage.scaleX() || 1);
     if (snapToGrid) {
       return {
-        x: Math.round(x / 20) * 20,
-        y: Math.round(y / 20) * 20,
+        x: Math.round(world.x / 20) * 20,
+        y: Math.round(world.y / 20) * 20,
       };
     }
-    return { x, y };
+    return world;
   };
 
-  // Helper: Compute bounding box of a shape or line in canvas coordinates
-  const getElementBoundingBox = (item: ShapeObj | LineObj, itemType: 'shape' | 'line') => {
-    if (itemType === 'line') {
-      const ln = item as LineObj;
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (let i = 0; i < ln.points.length; i += 2) {
-        const px = ln.points[i];
-        const py = ln.points[i + 1];
-        if (px < minX) minX = px;
-        if (px > maxX) maxX = px;
-        if (py < minY) minY = py;
-        if (py > maxY) maxY = py;
-      }
-      if (!isFinite(minX)) return { x: 0, y: 0, width: 0, height: 0 };
-      const halfSize = (ln.brushSize || 4) / 2;
-      return { 
-        x: minX - halfSize, 
-        y: minY - halfSize, 
-        width: Math.max(halfSize * 2, (maxX - minX) + halfSize * 2), 
-        height: Math.max(halfSize * 2, (maxY - minY) + halfSize * 2) 
-      };
-    }
-    const sh = item as ShapeObj;
-    const sx = sh.scaleX || 1;
-    const sy = sh.scaleY || 1;
-    const halfStroke = (sh.strokeWidth || 2) / 2;
-    
-    if (sh.type === 'circle' || sh.type === 'triangle' || sh.type === 'pentagon' || sh.type === 'polygon' || sh.type === 'star' || sh.type === 'geometry') {
-      const r = (sh.radius || 30) * Math.max(Math.abs(sx), Math.abs(sy));
-      return { x: sh.x - r - halfStroke, y: sh.y - r - halfStroke, width: (r + halfStroke) * 2, height: (r + halfStroke) * 2 };
-    }
-    if (sh.type === 'ellipse') {
-      const rx = (Math.abs(sh.width || 60) / 2) * Math.abs(sx);
-      const ry = (Math.abs(sh.height || 40) / 2) * Math.abs(sy);
-      return { x: sh.x - rx - halfStroke, y: sh.y - ry - halfStroke, width: (rx + halfStroke) * 2, height: (ry + halfStroke) * 2 };
-    }
-    if (sh.type === 'line' || sh.type === 'arrow') {
-      const pts = sh.points || [0, 0, 0, 0];
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (let i = 0; i < pts.length; i += 2) {
-        const px = sh.x + pts[i] * sx;
-        const py = sh.y + pts[i + 1] * sy;
-        if (px < minX) minX = px;
-        if (px > maxX) maxX = px;
-        if (py < minY) minY = py;
-        if (py > maxY) maxY = py;
-      }
-      return { 
-        x: minX - halfStroke, 
-        y: minY - halfStroke, 
-        width: Math.max(halfStroke * 2, (maxX - minX) + halfStroke * 2), 
-        height: Math.max(halfStroke * 2, (maxY - minY) + halfStroke * 2) 
-      };
-    }
-    if (sh.type === 'text') {
-      const approxW = Math.max(60, (sh.text?.length || 5) * ((sh.fontSize || 24) * 0.6)) * Math.abs(sx);
-      const approxH = (sh.fontSize || 24) * 1.3 * Math.abs(sy);
-      return { x: sh.x, y: sh.y, width: approxW, height: approxH };
-    }
-    const rawW = (sh.width ?? (sh.type === 'model_3d' ? 580 : sh.type === 'svg_node' ? 500 : 120)) * sx;
-    const rawH = (sh.height ?? (sh.type === 'model_3d' ? 410 : sh.type === 'svg_node' ? 360 : 90)) * sy;
-    const bx = rawW < 0 ? sh.x + rawW : sh.x;
-    const by = rawH < 0 ? sh.y + rawH : sh.y;
-    return { 
-      x: bx - halfStroke, 
-      y: by - halfStroke, 
-      width: Math.max(halfStroke * 2, Math.abs(rawW) + halfStroke * 2), 
-      height: Math.max(halfStroke * 2, Math.abs(rawH) + halfStroke * 2) 
-    };
-  };
-
-
-  // Geometry hit-testing helpers for precise selection
-  const distToSegmentSquared = (px: number, py: number, x1: number, y1: number, x2: number, y2: number): number => {
-    const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
-    if (l2 === 0) return (px - x1) ** 2 + (py - y1) ** 2;
-    let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
-    t = Math.max(0, Math.min(1, t));
-    return (px - (x1 + t * (x2 - x1))) ** 2 + (py - (y1 + t * (y2 - y1))) ** 2;
-  };
-
-  const doesStrokeHitPoint = (points: number[], px: number, py: number, threshold: number): boolean => {
-    if (!points || points.length < 2) return false;
-    const threshSq = threshold * threshold;
-    if (points.length === 2) {
-      return (points[0] - px) ** 2 + (points[1] - py) ** 2 <= threshSq;
-    }
-    for (let i = 0; i < points.length - 2; i += 2) {
-      if (distToSegmentSquared(px, py, points[i], points[i + 1], points[i + 2], points[i + 3]) <= threshSq) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const isPointInRect = (px: number, py: number, rx: number, ry: number, rw: number, rh: number): boolean => {
-    return px >= rx && px <= rx + rw && py >= ry && py <= ry + rh;
-  };
-
-  const lineIntersectsLine = (x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, x4: number, y4: number): boolean => {
-    const denom = (y4 - y3) * (x2 - x1) - (x4 - x3) * (y2 - y1);
-    if (denom === 0) return false;
-    const ua = ((x4 - x3) * (y1 - y3) - (y4 - y3) * (x1 - x3)) / denom;
-    const ub = ((x2 - x1) * (y1 - y3) - (y2 - y1) * (x1 - x3)) / denom;
-    return ua >= 0 && ua <= 1 && ub >= 0 && ub <= 1;
-  };
-
-  const doesStrokeIntersectMarquee = (points: number[], rx: number, ry: number, rw: number, rh: number, mode: 'intersect' | 'contain'): boolean => {
-    if (!points || points.length < 2) return false;
-    if (mode === 'contain') {
-      for (let i = 0; i < points.length; i += 2) {
-        if (!isPointInRect(points[i], points[i + 1], rx, ry, rw, rh)) return false;
-      }
-      return true;
-    }
-    // Intersect mode
-    for (let i = 0; i < points.length; i += 2) {
-      if (isPointInRect(points[i], points[i + 1], rx, ry, rw, rh)) return true;
-    }
-    for (let i = 0; i < points.length - 2; i += 2) {
-      const x1 = points[i], y1 = points[i + 1], x2 = points[i + 2], y2 = points[i + 3];
-      if (
-        lineIntersectsLine(x1, y1, x2, y2, rx, ry, rx + rw, ry) ||
-        lineIntersectsLine(x1, y1, x2, y2, rx + rw, ry, rx + rw, ry + rh) ||
-        lineIntersectsLine(x1, y1, x2, y2, rx + rw, ry + rh, rx, ry + rh) ||
-        lineIntersectsLine(x1, y1, x2, y2, rx, ry + rh, rx, ry)
-      ) {
-        return true;
-      }
-    }
-    // Also check if marquee box is completely inside stroke bounding box
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (let i = 0; i < points.length; i += 2) {
-      if (points[i] < minX) minX = points[i];
-      if (points[i] > maxX) maxX = points[i];
-      if (points[i + 1] < minY) minY = points[i + 1];
-      if (points[i + 1] > maxY) maxY = points[i + 1];
-    }
-    if (minX <= rx && maxX >= rx + rw && minY <= ry && maxY >= ry + rh) {
-      return true;
-    }
-    return false;
-  };
-
-  // Find topmost item under pointer for selector click
+  // Find topmost item under pointer using exact world-AABB & stroke-segment geometry
   const findObjectAtPosition = (px: number, py: number, currentSlide?: Slide): { id: string; type: 'shape' | 'line' } | null => {
     if (!currentSlide) return null;
-    // Check shapes in reverse order (topmost first)
-    for (let i = currentSlide.shapes.length - 1; i >= 0; i--) {
-      const sh = currentSlide.shapes[i];
-      if (isCloseToShape(sh, px, py, 18)) {
-        return { id: sh.id, type: 'shape' };
-      }
-    }
-    // Check lines in reverse order (topmost first)
-    for (let i = currentSlide.lines.length - 1; i >= 0; i--) {
-      const ln = currentSlide.lines[i];
-      if (ln.tool !== 'eraser' && doesStrokeHitPoint(ln.points, px, py, Math.max(26, (ln.brushSize || 3) + 18))) {
-        return { id: ln.id, type: 'line' };
-      }
-    }
-    return null;
+    return findTopmostElementAtPoint(currentSlide, px, py);
   };
 
   // Formula Pen: convert gathered handwriting strokes into real aligned text in place
@@ -1800,10 +1879,36 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   };
 
   // Synchronous Multi-Object Drag Movement Handlers
-  const handleObjectDragStart = (e: any, objId: string) => {
+  const activeDragSelectionRef = useRef<{ id: string; type: 'shape' | 'line' }[]>([]);
+
+  const handleObjectDragStart = (e: any, objId: string, objType: 'shape' | 'line') => {
     if (tool !== 'select') return;
+    const slide = slides[activeSlideIdx];
+    const obj = objType === 'shape'
+      ? slide?.shapes.find(s => s.id === objId)
+      : slide?.lines.find(l => l.id === objId);
+    if (obj?.isLocked) {
+      e.target.stopDrag?.();
+      return;
+    }
+
+    let dragSelection = selectedIdsRef.current;
+    if (!dragSelection.some(s => s.id === objId)) {
+      dragSelection = slide ? expandSelectionWithGroups(slide, [{ id: objId, type: objType }]) : [{ id: objId, type: objType }];
+      selectedIdsRef.current = dragSelection;
+      setSelectedIds(dragSelection);
+    }
+
+    const movableSelection = dragSelection.filter(sel => {
+      const item = sel.type === 'shape'
+        ? slide?.shapes.find(s => s.id === sel.id)
+        : slide?.lines.find(l => l.id === sel.id);
+      return !item?.isLocked;
+    });
+    activeDragSelectionRef.current = movableSelection;
+
     const map = new Map<string, { x: number; y: number }>();
-    selectedIds.forEach(sel => {
+    movableSelection.forEach(sel => {
       const node = stageRef.current?.findOne('#' + sel.id);
       if (node) {
         map.set(sel.id, { x: node.x(), y: node.y() });
@@ -1818,7 +1923,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const activeStart = dragActiveNodeStartRef.current;
     const dx = e.target.x() - activeStart.x;
     const dy = e.target.y() - activeStart.y;
-    selectedIds.forEach(sel => {
+    activeDragSelectionRef.current.forEach(sel => {
       if (sel.id === objId) return;
       const node = stageRef.current?.findOne('#' + sel.id);
       const startPos = dragStartPosMapRef.current.get(sel.id);
@@ -1829,42 +1934,53 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     trRef.current?.batchDraw?.();
   };
 
-  const handleObjectDragEnd = (e: any, objId: string) => {
+  const handleObjectDragEnd = (e: any, _objId: string) => {
     if (tool !== 'select' || !dragActiveNodeStartRef.current) return;
     const activeStart = dragActiveNodeStartRef.current;
     const dx = e.target.x() - activeStart.x;
     const dy = e.target.y() - activeStart.y;
+    const dragSelection = activeDragSelectionRef.current.length > 0 ? activeDragSelectionRef.current : selectedIdsRef.current;
 
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+    if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
       pushHistory();
       setSlides(prev => {
         const next = cloneSlides(prev);
         const slide = next[activeSlideIdx];
         if (!slide) return prev;
-        const idSet = new Set(selectedIds.map(s => s.id));
+        const idSet = new Set(dragSelection.map(s => s.id));
         slide.shapes.forEach(sh => {
-          if (idSet.has(sh.id)) {
+          if (idSet.has(sh.id) && !sh.isLocked) {
             sh.x += dx;
             sh.y += dy;
           }
         });
         slide.lines.forEach(ln => {
-          if (idSet.has(ln.id)) {
-            ln.points = ln.points.map((p, idx) => idx % 2 === 0 ? p + dx : p + dy);
+          if (idSet.has(ln.id) && !ln.isLocked) {
+            if (typeof ln.x === 'number' || typeof ln.y === 'number') {
+              ln.x = (ln.x || 0) + dx;
+              ln.y = (ln.y || 0) + dy;
+            } else {
+              ln.points = ln.points.map((p, idx) => idx % 2 === 0 ? p + dx : p + dy);
+            }
           }
         });
         return next;
       });
     }
-    // Reset any line nodes position to 0,0 since line points shifted
-    selectedIds.forEach(sel => {
+
+    dragSelection.forEach(sel => {
       if (sel.type === 'line') {
-        const node = stageRef.current?.findOne('#' + sel.id);
-        if (node) node.position({ x: 0, y: 0 });
+        const slide = slides[activeSlideIdx];
+        const ln = slide?.lines.find(l => l.id === sel.id);
+        if (ln && typeof ln.x !== 'number' && typeof ln.y !== 'number') {
+          const node = stageRef.current?.findOne('#' + sel.id);
+          if (node) node.position({ x: 0, y: 0 });
+        }
       }
     });
     dragStartPosMapRef.current.clear();
     dragActiveNodeStartRef.current = null;
+    activeDragSelectionRef.current = [];
   };
 
   // Two-Finger trackpad pan & wheel zoom
@@ -2103,6 +2219,16 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
     
     if (tool === 'select') {
+      // Allow Konva Transformer anchor handles to transform without resetting selection or starting marquee
+      let checkNode = e.target;
+      while (checkNode) {
+        if (checkNode.className === 'Transformer') {
+          isMarqueeSelecting.current = false;
+          return;
+        }
+        checkNode = checkNode.getParent?.();
+      }
+
       const slide = slides[activeSlideIdx];
       let directHitItem: { id: string; type: 'shape' | 'line' } | null = null;
       let targetNode = e.target;
@@ -2123,16 +2249,27 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       }
 
       const hitItem = directHitItem || findObjectAtPosition(pos.x, pos.y, slide);
-      if (hitItem) {
-        const isModifier = e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey;
-        const alreadySelected = selectedIds.some(s => s.id === hitItem.id);
+      if (hitItem && slide) {
+        const isModifier = Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey);
+        const expanded = expandSelectionWithGroups(slide, [hitItem]);
+        const alreadySelected = selectedIdsRef.current.some(s => s.id === hitItem.id);
 
-        if (!alreadySelected) {
-          if (isModifier) {
-            setSelectedIds(prev => [...prev, hitItem]);
+        if (isModifier) {
+          if (alreadySelected) {
+            const removeSet = new Set(expanded.map(g => g.id));
+            const next = selectedIdsRef.current.filter(item => !removeSet.has(item.id));
+            selectedIdsRef.current = next;
+            setSelectedIds(next);
           } else {
-            setSelectedIds([hitItem]);
+            const map = new Map(selectedIdsRef.current.map(item => [item.id, item]));
+            expanded.forEach(item => map.set(item.id, item));
+            const next = Array.from(map.values());
+            selectedIdsRef.current = next;
+            setSelectedIds(next);
           }
+        } else if (!alreadySelected) {
+          selectedIdsRef.current = expanded;
+          setSelectedIds(expanded);
         }
         isMarqueeSelecting.current = false;
         return;
@@ -2150,6 +2287,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       marqueeRectRef.current = initialMarquee;
       setMarqueeRect(initialMarquee);
       if (!e.evt?.shiftKey && !e.evt?.ctrlKey && !e.evt?.metaKey) {
+        selectedIdsRef.current = [];
         setSelectedIds([]);
       }
       return;
@@ -2461,6 +2599,39 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     });
   };
 
+  const finalizeMarqueeSelection = (isModifier: boolean = false) => {
+    if (!isMarqueeSelecting.current) return false;
+    isMarqueeSelecting.current = false;
+    const { x1, y1, x2, y2 } = marqueeRectRef.current;
+    setMarqueeRect({ visible: false, x1: 0, y1: 0, x2: 0, y2: 0 });
+    marqueeRectRef.current = { visible: false, x1: 0, y1: 0, x2: 0, y2: 0 };
+
+    const rw = Math.abs(x2 - x1);
+    const rh = Math.abs(y2 - y1);
+    if (rw > 3 || rh > 3) {
+      const current = slides[activeSlideIdx];
+      if (current) {
+        const rawMatches = findElementsInMarquee(
+          current,
+          { x1, y1, x2, y2 },
+          selectionMode
+        );
+        const matches = expandSelectionWithGroups(current, rawMatches);
+        if (isModifier) {
+          const map = new Map(selectedIdsRef.current.map(i => [i.id, i]));
+          matches.forEach(m => map.set(m.id, m));
+          const merged = Array.from(map.values());
+          selectedIdsRef.current = merged;
+          setSelectedIds(merged);
+        } else {
+          selectedIdsRef.current = matches;
+          setSelectedIds(matches);
+        }
+      }
+    }
+    return true;
+  };
+
   const handleMouseUp = (e?: any) => {
     // Two-finger pinch-pan gesture completion
     if (gestureModeRef.current === 'two_finger_pinch_pan') {
@@ -2473,77 +2644,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
     // Complete rectangular marquee selection
     if (tool === 'select' && isMarqueeSelecting.current) {
-      isMarqueeSelecting.current = false;
-      const endX = marqueeRectRef.current.x2;
-      const endY = marqueeRectRef.current.y2;
-      const startX = marqueeRectRef.current.x1;
-      const startY = marqueeRectRef.current.y1;
-
-      const rx = Math.min(startX, endX);
-      const ry = Math.min(startY, endY);
-      const rw = Math.abs(endX - startX);
-      const rh = Math.abs(endY - startY);
-
-      setMarqueeRect({ visible: false, x1: 0, y1: 0, x2: 0, y2: 0 });
-      marqueeRectRef.current = { visible: false, x1: 0, y1: 0, x2: 0, y2: 0 };
-
-      if (rw > 3 || rh > 3) {
-        const current = slides[activeSlideIdx];
-        if (current) {
-          const matches: { id: string; type: 'shape' | 'line' }[] = [];
-          const checkBox = (box: { x: number; y: number; width: number; height: number }) => {
-            if (selectionMode === 'contain') {
-              return (
-                box.x >= rx &&
-                box.y >= ry &&
-                box.x + box.width <= rx + rw &&
-                box.y + box.height <= ry + rh
-              );
-            }
-            // Intersect mode (default desktop graphics selection behavior)
-            return (
-              box.x <= rx + rw &&
-              box.x + box.width >= rx &&
-              box.y <= ry + rh &&
-              box.y + box.height >= ry
-            );
-          };
-
-          current.shapes.forEach(sh => {
-            const box = getElementBoundingBox(sh, 'shape');
-            if (checkBox(box)) {
-              matches.push({ id: sh.id, type: 'shape' });
-            }
-          });
-          current.lines.forEach(ln => {
-            if (ln.tool !== 'eraser') {
-              const box = getElementBoundingBox(ln, 'line');
-              // Ensure we check both point-level intersection and bounding box intersection
-              if (selectionMode === 'intersect') {
-                if (doesStrokeIntersectMarquee(ln.points, rx, ry, rw, rh, 'intersect') || checkBox(box)) {
-                  matches.push({ id: ln.id, type: 'line' });
-                }
-              } else {
-                // Contain mode: whole stroke must be inside marquee
-                if (doesStrokeIntersectMarquee(ln.points, rx, ry, rw, rh, 'contain')) {
-                  matches.push({ id: ln.id, type: 'line' });
-                }
-              }
-            }
-          });
-
-
-          if (e?.evt?.shiftKey || e?.evt?.ctrlKey || e?.evt?.metaKey) {
-            setSelectedIds(prev => {
-              const map = new Map(prev.map(i => [i.id, i]));
-              matches.forEach(m => map.set(m.id, m));
-              return Array.from(map.values());
-            });
-          } else {
-            setSelectedIds(matches);
-          }
-        }
-      }
+      const isModifier = Boolean(e?.evt?.shiftKey || e?.evt?.ctrlKey || e?.evt?.metaKey);
+      finalizeMarqueeSelection(isModifier);
       return;
     }
 
@@ -2705,28 +2807,39 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
   };
 
-  const handleInteractionStop = () => {
+  const handleInteractionStop = (ev?: any) => {
+    if (isMarqueeSelecting.current) {
+      const isModifier = Boolean(ev?.shiftKey || ev?.ctrlKey || ev?.metaKey);
+      finalizeMarqueeSelection(isModifier);
+    }
     setIsActivelyErasing(false);
     setActiveEraserPos(null);
     gestureModeRef.current = 'idle';
     currentDrawingLineIdRef.current = null;
     isDrawing.current = false;
     hasPushedEraserHistory.current = false;
-    if (isMarqueeSelecting.current) {
-      isMarqueeSelecting.current = false;
-      setMarqueeRect(prev => ({ ...prev, visible: false }));
-    }
+  };
+
+  const handleGlobalStopRef = useRef<(ev?: any) => void>(() => {});
+  handleGlobalStopRef.current = (ev?: any) => {
+    handleInteractionStop(ev);
   };
 
   useEffect(() => {
-    const handleGlobalStop = () => {
-      handleInteractionStop();
+    const onWindowStop = (ev: Event) => {
+      handleGlobalStopRef.current(ev);
     };
-    window.addEventListener('blur', handleGlobalStop);
-    window.addEventListener('pointercancel', handleGlobalStop);
+    window.addEventListener('mouseup', onWindowStop);
+    window.addEventListener('pointerup', onWindowStop);
+    window.addEventListener('touchend', onWindowStop);
+    window.addEventListener('pointercancel', onWindowStop);
+    window.addEventListener('blur', onWindowStop);
     return () => {
-      window.removeEventListener('blur', handleGlobalStop);
-      window.removeEventListener('pointercancel', handleGlobalStop);
+      window.removeEventListener('mouseup', onWindowStop);
+      window.removeEventListener('pointerup', onWindowStop);
+      window.removeEventListener('touchend', onWindowStop);
+      window.removeEventListener('pointercancel', onWindowStop);
+      window.removeEventListener('blur', onWindowStop);
     };
   }, []);
   
@@ -2793,43 +2906,105 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     setAiTip('🧹 Slide canvas cleared (use Undo to restore)');
   };
 
-  // Slide Manager Actions
+  // Slide Manager Actions (support both active slide and thumbnail drawer index)
   const handleAddSlide = () => {
     pushHistory();
-    setSlides(prev => [...prev, { id: `slide_${Date.now()}`, shapes: [], lines: [], stickies: [] }]);
+    const nextNum = slides.length + 1;
+    setSlides(prev => [
+      ...prev,
+      {
+        id: `slide_${Date.now()}`,
+        title: `Slide ${nextNum}`,
+        name: `Slide ${nextNum}`,
+        backgroundColor,
+        backgroundPattern,
+        shapes: [],
+        lines: [],
+        stickies: []
+      }
+    ]);
     setActiveSlideIdx(slides.length);
     setSelectedIds([]);
   };
 
-  const handleDuplicateSlide = () => {
+  const handleDuplicateSlide = (targetIdx?: number) => {
+    const idx = typeof targetIdx === 'number' ? targetIdx : activeSlideIdx;
+    const current = slides[idx];
+    if (!current) return;
     pushHistory();
-    const current = slides[activeSlideIdx];
+    const baseTitle = current.title || current.name || `Slide ${idx + 1}`;
     const duplicated: Slide = {
       id: `slide_${Date.now()}`,
+      title: `${baseTitle} (Copy)`,
+      name: `${baseTitle} (Copy)`,
+      backgroundColor: current.backgroundColor,
+      backgroundPattern: current.backgroundPattern,
       shapes: current.shapes.map(s => ({ ...s, id: `shape_${Date.now()}_${Math.random().toString(36).substr(2, 5)}` })),
       lines: current.lines.map(l => ({ ...l, id: `line_${Date.now()}_${Math.random().toString(36).substr(2, 5)}` })),
-      stickies: []
+      stickies: [...(current.stickies || [])]
     };
     setSlides(prev => {
       const updated = [...prev];
-      updated.splice(activeSlideIdx + 1, 0, duplicated);
+      updated.splice(idx + 1, 0, duplicated);
       return updated;
     });
-    setActiveSlideIdx(activeSlideIdx + 1);
+    setActiveSlideIdx(idx + 1);
     setSelectedIds([]);
   };
 
-  const handleDeleteSlide = () => {
+  const handleDeleteSlide = (targetIdx?: number) => {
     if (slides.length <= 1) {
-      setAiTip('⚠️ Cannot delete the only remaining slide.');
+      setAiTip('Cannot delete the only remaining slide.');
       return;
     }
+    const idx = typeof targetIdx === 'number' ? targetIdx : activeSlideIdx;
     pushHistory();
-    const newIdx = Math.max(0, activeSlideIdx - 1);
-    setSlides(prev => prev.filter((_, idx) => idx !== activeSlideIdx));
-    setActiveSlideIdx(newIdx);
+    setSlides(prev => prev.filter((_, i) => i !== idx));
+    setActiveSlideIdx(prevIdx => {
+      if (prevIdx > idx) return prevIdx - 1;
+      return Math.max(0, Math.min(prevIdx, slides.length - 2));
+    });
     setSelectedIds([]);
-    setAiTip('🗑️ Slide removed (use Undo to restore)');
+    setAiTip('Slide removed (use Undo to restore)');
+  };
+
+  const handleRenameSlide = (idx: number, title: string) => {
+    setSlides(prev =>
+      prev.map((s, i) => (i === idx ? { ...s, title, name: title } : s))
+    );
+  };
+
+  const handleToggleLockSelectedObjects = () => {
+    if (selectedIds.length === 0) return;
+    pushHistory();
+    const idSet = new Set(selectedIds.map(s => s.id));
+    const current = slides[activeSlideIdx];
+    const anyLocked = selectedIds.some(sel => {
+      const sh = current?.shapes.find(s => s.id === sel.id);
+      const ln = current?.lines.find(l => l.id === sel.id);
+      return Boolean(sh?.isLocked || ln?.isLocked);
+    });
+    const nextLockState = !anyLocked;
+    setSlides(prev => {
+      const updated = cloneSlides(prev);
+      const slide = updated[activeSlideIdx];
+      if (!slide) return prev;
+      slide.shapes.forEach(s => { if (idSet.has(s.id)) s.isLocked = nextLockState; });
+      slide.lines.forEach(l => { if (idSet.has(l.id)) l.isLocked = nextLockState; });
+      return updated;
+    });
+    setAiTip(nextLockState ? 'Selected objects locked' : 'Selected objects unlocked');
+  };
+
+  const handleToggleAnimationPlayback = (shapeId: string) => {
+    setSlides(prev => {
+      const updated = cloneSlides(prev);
+      const sh = updated[activeSlideIdx]?.shapes.find(s => s.id === shapeId);
+      if (sh) {
+        sh.isPlaying = sh.isPlaying === false;
+      }
+      return updated;
+    });
   };
 
   // Zoom viewport controls
@@ -3104,26 +3279,103 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   };
 
   const handleSaveDocConfirm = async (fileName: string) => {
-    const res = await saveWhiteboardToCloud(fileName, slides, currentUser);
+    setCloudSaveStatus('saving');
+    setCloudError(null);
+    const res = await saveWhiteboardToCloud(
+      fileName,
+      slides,
+      currentUser,
+      activeCloudDocId || undefined,
+      expectedUpdatedAt
+    );
     if (res.success) {
-      setAiTip(`☁️ Successfully saved "${fileName}" to StudentOS!`);
+      isCloudDirtyRef.current = false;
+      setCloudDocTitle(fileName);
+      if (res.document?.id) setActiveCloudDocId(res.document.id);
+      if (res.document?.updatedAt) setExpectedUpdatedAt(res.document.updatedAt);
+      setCloudSaveStatus('saved');
+      setAiTip(`Saved "${fileName}" to StudentOS Cloud!`);
     } else {
-      setAiTip(`⚠️ Save notice: ${res.error || 'Failed to save to StudentOS'}`);
+      setCloudSaveStatus('failed');
+      setCloudError(res.error || 'Failed to save to StudentOS Cloud');
+      throw new Error(res.error || 'Failed to save to StudentOS Cloud');
     }
   };
 
-  const handleExportWhiteboardPackage = () => {
-    const savedName = exportWhiteboardDocumentFile('Whiteboard Document', slides);
-    setAiTip(`💾 Exported "${savedName}.studentos-whiteboard" to your device!`);
+  const handleRetryCloudSave = async () => {
+    if (!activeCloudDocId) {
+      setSaveDocModalOpen(true);
+      return;
+    }
+    setCloudSaveStatus('saving');
+    setCloudError(null);
+    const res = await saveWhiteboardToCloud(
+      cloudDocTitle || 'Untitled Whiteboard',
+      slides,
+      currentUser,
+      activeCloudDocId,
+      expectedUpdatedAt
+    );
+    if (res.success && res.document) {
+      isCloudDirtyRef.current = false;
+      setActiveCloudDocId(res.document.id || activeCloudDocId);
+      if (res.document.updatedAt) setExpectedUpdatedAt(res.document.updatedAt);
+      setCloudSaveStatus('saved');
+      setAiTip('Cloud sync restored!');
+    } else {
+      setCloudSaveStatus('failed');
+      setCloudError(res.error || 'Cloud sync failed');
+      setAiTip(`Cloud sync error: ${res.error || 'Retry failed'}`);
+    }
   };
 
-  const handleSelectCloudDocument = (loadedSlides: Slide[], title: string) => {
+  const handleCloseWithCloudFlush = async () => {
+    if (activeCloudDocId && isCloudDirtyRef.current) {
+      setCloudSaveStatus('saving');
+      try {
+        const res = await saveWhiteboardToCloud(
+          cloudDocTitle || 'Untitled Whiteboard',
+          slides,
+          currentUser,
+          activeCloudDocId,
+          expectedUpdatedAt
+        );
+        if (res.success) {
+          isCloudDirtyRef.current = false;
+          setCloudSaveStatus('saved');
+        }
+      } catch {}
+    }
+    onClose?.();
+  };
+
+  const handleExportWhiteboardPackage = () => {
+    const savedName = exportWhiteboardDocumentFile(cloudDocTitle || 'Whiteboard Document', slides);
+    setAiTip(`Exported "${savedName}.studentos-whiteboard" to your device!`);
+  };
+
+  const handleSelectCloudDocument = (
+    loadedSlides: Slide[],
+    title: string,
+    meta?: { id: string; updatedAt?: string }
+  ) => {
     pushHistory();
-    setSlides(loadedSlides);
+    const normalizedSlides = loadedSlides.map((sl, i) => ({
+      ...sl,
+      title: sl.title || sl.name || `Slide ${i + 1}`,
+      name: sl.name || sl.title || `Slide ${i + 1}`
+    }));
+    setSlides(normalizedSlides);
     setActiveSlideIdx(0);
     setSelectedIds([]);
-    reconstructImagesForSlides(loadedSlides);
-    setAiTip(`☁️ Loaded "${title}" from StudentOS Cloud!`);
+    if (meta?.id) setActiveCloudDocId(meta.id);
+    setExpectedUpdatedAt(meta?.updatedAt);
+    setCloudDocTitle(title || 'Untitled Whiteboard');
+    isCloudDirtyRef.current = false;
+    setCloudSaveStatus('saved');
+    setCloudError(null);
+    reconstructImagesForSlides(normalizedSlides);
+    setAiTip(`Loaded "${title}" from StudentOS Cloud!`);
   };
 
   const handleLoadDocFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3136,7 +3388,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       const result = validateAndParseWhiteboardFile(rawText);
 
       if (!result.valid || !result.document) {
-        setAiTip(`⚠️ ${result.error || 'Unable to load this Whiteboard file.'}`);
+        setAiTip(`${result.error || 'Unable to load this Whiteboard file.'}`);
         return;
       }
 
@@ -3145,8 +3397,11 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       setSlides(loadedSlides);
       setActiveSlideIdx(0);
       setSelectedIds([]);
+      setCloudDocTitle(result.document.fileName || 'Imported Whiteboard');
+      setActiveCloudDocId(null);
+      setExpectedUpdatedAt(undefined);
       reconstructImagesForSlides(loadedSlides);
-      setAiTip(`📂 Successfully loaded "${result.document.fileName}" (${result.document.slideCount} slides)!`);
+      setAiTip(`Successfully loaded "${result.document.fileName}" (${result.document.slideCount} slides)!`);
     };
     reader.readAsText(file);
     e.target.value = '';
@@ -3167,43 +3422,36 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       link.click();
       document.body.removeChild(link);
     }
-    setAiTip(`🖼️ Exported Slide ${activeSlideIdx + 1} as PNG`);
+    setAiTip(`Exported Slide ${activeSlideIdx + 1} as PNG`);
   };
 
-  const handleExportAllPNG = () => {
+  const handleExportAllPDF = async () => {
     if (!stageRef.current) return;
     if (trRef.current) trRef.current.nodes([]);
-    const dataUrl = stageRef.current.toDataURL({ pixelRatio: 2 });
-    const filename = `whiteboard_slide_${activeSlideIdx + 1}.png`;
-    if (typeof (window as any).downloadAIVoice === 'function') {
-      (window as any).downloadAIVoice(dataUrl, filename);
-    } else {
-      const link = document.createElement('a');
-      link.download = filename;
-      link.href = dataUrl;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+    setAiTip(`Rendering ${slides.length} slide${slides.length > 1 ? 's' : ''} for PDF export...`);
+    try {
+      const slideDataUrls = await Promise.all(
+        slides.map(async (s, idx) => {
+          const dataUrl =
+            idx === activeSlideIdx && stageRef.current
+              ? stageRef.current.toDataURL({ pixelRatio: 2 })
+              : await renderSlideToExportDataUrl(s, s.backgroundColor || backgroundColor, 1280, 800);
+          return {
+            title: s.title || s.name || `Slide ${idx + 1}`,
+            dataUrl
+          };
+        })
+      );
+      printAllSlidesAsPdf(slideDataUrls, cloudDocTitle || 'StudentOS Whiteboard');
+      setAiTip(`PDF export ready for all ${slides.length} slides`);
+    } catch (err) {
+      console.error('PDF export error:', err);
+      setAiTip('Could not render all slides to PDF.');
     }
-    setAiTip(`🖼️ Exported current slide PNG. Total slides: ${slides.length}`);
-  };
-
-  const handleExportAllPDF = () => {
-    if (!stageRef.current) return;
-    if (trRef.current) trRef.current.nodes([]);
-    const currentDataUrl = stageRef.current.toDataURL({ pixelRatio: 2 });
-
-    const slideDataUrls = slides.map((s, idx) => ({
-      title: s.name || `Slide ${idx + 1}`,
-      dataUrl: currentDataUrl
-    }));
-
-    printAllSlidesAsPdf(slideDataUrls, 'StudentOS Whiteboard');
-    setAiTip(`📄 PDF export ready for all ${slides.length} slides`);
   };
 
   const handleExportPDF = () => {
-    handleExportAllPDF();
+    void handleExportAllPDF();
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3264,677 +3512,175 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col font-sans select-none overflow-hidden">
-      
-      {/* 1. MAIN HEADER / BRAND BAR */}
-      <div className="min-h-[3.25rem] py-1.5 bg-slate-900 border-b border-white/10 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-4 z-20 shrink-0">
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          <button 
-            onClick={onClose} 
-            className="px-2.5 sm:px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-[11px] sm:text-xs font-black uppercase tracking-wider transition-all border border-white/5 shadow-md flex items-center gap-1"
-          >
-            <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> <span>Exit</span>
-          </button>
-          <div className="text-white font-black text-xs sm:text-sm tracking-widest uppercase hidden md:flex items-center gap-2">
-            <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse shadow-glow shadow-emerald-500/55" />
-            Class SmartBoard 3.0
-            <span className={`ml-1 px-2 py-0.5 rounded-full text-[9px] font-mono border ${saveState === 'saving' ? 'bg-amber-500/10 text-amber-300 border-amber-500/30' : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'}`}>
-              {saveState === 'saving' ? 'Saving...' : 'Saved'}
-            </span>
-          </div>
-        </div>
-        
-        {/* Grouped Whiteboard Toolbar */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 bg-slate-950 border border-white/10 p-1.5 sm:p-2 rounded-2xl shadow-2xl max-w-full z-30">
-          
-          {/* GROUP 1: DRAW (Pens, Eraser, Shapes, Text) */}
-          <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-white/5">
-            <span className="text-[9px] font-black uppercase tracking-wider text-indigo-400 px-1.5 hidden xl:inline">Draw</span>
-            <button 
-              onClick={() => { setTool('pen'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-              className={`p-1.5 sm:p-2 rounded-lg transition-all ${tool === 'pen' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-              title="Academic Ink Pen"
-            >
-              <Pen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-            <button 
-              onClick={() => { setTool('pencil'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-              className={`p-1.5 sm:p-2 rounded-lg transition-all ${tool === 'pencil' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-              title="Graphite Pencil"
-            >
-              <span className="text-xs font-bold font-mono">✏️</span>
-            </button>
-            <button 
-              onClick={() => { setTool('marker'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-              className={`p-1.5 sm:p-2 rounded-lg transition-all ${tool === 'marker' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-              title="Dry-Erase Marker"
-            >
-              <span className="text-xs font-bold font-mono">🖍️</span>
-            </button>
-            <button 
-              onClick={() => { setTool('highlighter'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-              className={`p-1.5 sm:p-2 rounded-lg transition-all ${tool === 'highlighter' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-              title="Text Highlighter"
-            >
-              <PenTool className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-
-            {/* Eraser Dropdown */}
-            <div className="relative">
-              <button 
-                onClick={() => { setEraserMenuOpen(!eraserMenuOpen); if(!eraserMenuOpen) setTool('eraser'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-                className={`p-1.5 sm:p-2 rounded-lg transition-all flex items-center gap-1 ${tool === 'eraser' || tool === 'object_eraser' ? 'bg-red-600 text-white shadow-md shadow-red-600/20' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-                title="Eraser (Stroke / Object)"
-              >
-                <Eraser className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                <ChevronDown className="w-3 h-3" />
-              </button>
-              {eraserMenuOpen && (
-                <div className="absolute top-full left-0 mt-2 bg-slate-900 border border-white/10 rounded-xl shadow-2xl p-2 flex flex-col gap-1 w-36 z-50 animate-fadeIn">
-                  <button onClick={() => { setTool('eraser'); setEraserMenuOpen(false); }} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${tool === 'eraser' ? 'bg-red-500/20 text-red-300' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>Stroke Eraser</button>
-                  <button onClick={() => { setTool('object_eraser'); setEraserMenuOpen(false); }} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${tool === 'object_eraser' ? 'bg-red-500/20 text-red-300' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>Object Eraser</button>
-                </div>
-              )}
-            </div>
-
-            {/* Shapes Dropdown */}
-            <div className="relative">
-              <button 
-                onClick={() => { setShapesMenuOpen(!shapesMenuOpen); setTool('shape'); setMoreMenuOpen(false); }} 
-                className={`p-1.5 sm:p-2 rounded-lg transition-all flex items-center gap-1 border border-transparent ${tool === 'shape' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-                title="Vector Geometries & Shapes"
-              >
-                <Square className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                <span className="text-[10px] font-black uppercase hidden lg:inline">{shapeType}</span>
-                <ChevronDown className="w-3 h-3" />
-              </button>
-              {shapesMenuOpen && (
-                <div className="absolute top-full left-0 mt-2 bg-slate-900 border border-white/10 rounded-2xl shadow-2xl p-2.5 flex flex-col gap-1 w-44 z-50 animate-fadeIn max-h-64 overflow-y-auto">
-                  <div className="px-2 py-1 text-[9px] font-black text-slate-500 uppercase tracking-widest border-b border-white/5 mb-1">Geometries</div>
-                  <button onClick={() => { setTool('shape'); setShapeType('line'); setShapesMenuOpen(false); }} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white"><Minus className="w-3.5 h-3.5" /> Simple Line</button>
-                  <button onClick={() => { setTool('shape'); setShapeType('arrow'); setShapesMenuOpen(false); }} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white">↗ Arrow</button>
-                  <button onClick={() => { setTool('shape'); setShapeType('rect'); setShapesMenuOpen(false); }} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white"><Square className="w-3.5 h-3.5" /> Rectangle</button>
-                  <button onClick={() => { setTool('shape'); setShapeType('circle'); setShapesMenuOpen(false); }} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white"><CircleIcon className="w-3.5 h-3.5" /> Circle</button>
-                  <button onClick={() => { setTool('shape'); setShapeType('triangle'); setShapesMenuOpen(false); }} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white"><Triangle className="w-3.5 h-3.5" /> Triangle</button>
-                  <div className="px-2 py-1 text-[9px] font-black text-slate-500 uppercase tracking-widest border-b border-white/5 my-1">Math Tools</div>
-                  <button onClick={() => { setTool('shape'); setShapeType('ruler'); setShapesMenuOpen(false); }} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white">📏 Ruler</button>
-                  <button onClick={() => { setTool('shape'); setShapeType('protractor'); setShapesMenuOpen(false); }} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white">🪶 Protractor</button>
-                  <button onClick={() => { setTool('shape'); setShapeType('compass'); setShapesMenuOpen(false); }} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white">🧭 Compass</button>
-                </div>
-              )}
-            </div>
-
-            <button 
-              onClick={() => { setTool('shape'); setShapeType('text'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-              className={`p-1.5 sm:p-2 rounded-lg transition-all ${tool === 'shape' && shapeType === 'text' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-              title="Add Text"
-            >
-              <Type className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          </div>
-
-          <div className="h-5 w-px bg-white/10" />
-
-          {/* GROUP 2: AI TOOLS */}
-          <div className="flex items-center gap-1 bg-purple-950/40 p-1 rounded-xl border border-purple-500/20">
-            <span className="text-[9px] font-black uppercase tracking-wider text-purple-300 px-1.5 hidden xl:inline">AI</span>
-            <button 
-              onClick={() => {
-                setMagicPenModal({ open: true, prompt: '', loading: false, error: null });
-                setShapesMenuOpen(false);
-                setMoreMenuOpen(false);
-              }}
-              className="p-1.5 sm:p-2 rounded-lg transition-all bg-purple-600/30 hover:bg-purple-600 text-purple-200 hover:text-white flex items-center gap-1 px-2.5 font-bold text-xs cursor-pointer"
-              title="Magic Pen — AI Vector Drawing"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-              <span>Magic Pen</span>
-            </button>
-
-            <button 
-              onClick={() => { setTool('formula_pen'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-              className={`p-1.5 sm:p-2 rounded-lg transition-all flex items-center gap-1 px-2 font-bold text-xs ${tool === 'formula_pen' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-300 hover:bg-slate-800'}`}
-              title="Formula Pen — Handwritten equation recognition"
-            >
-              <Sigma className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Formula Pen</span>
-            </button>
-
-            <button 
-              onClick={() => {
-                setAssetDialogInitialQuery('');
-                setAssetDialogInitialCategory('All');
-                setAiAssetDialogOpen(true);
-                setMoreMenuOpen(false);
-              }}
-              className="p-1.5 sm:p-2 rounded-lg transition-all bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 hover:text-white flex items-center gap-1 px-2.5 font-bold text-xs cursor-pointer"
-              title="AI Board — Verified 3D Models & SVG Assets"
-            >
-              <Box className="w-3.5 h-3.5 text-cyan-300" />
-              <span>AI Assets 3D/SVG</span>
-            </button>
-          </div>
-
-          <div className="h-5 w-px bg-white/10" />
-
-          {/* GROUP 3: VIEW & NAVIGATION */}
-          <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-white/5">
-            <span className="text-[9px] font-black uppercase tracking-wider text-cyan-400 px-1.5 hidden xl:inline">View</span>
-            <button 
-              onClick={() => { setTool('select'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-              className={`p-1.5 sm:p-2 rounded-lg transition-all flex items-center gap-1 ${tool === 'select' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-              title="Select / Marquee Box"
-            >
-              <MousePointer2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-            {tool === 'select' && (
-              <button
-                onClick={() => setSelectionMode(prev => prev === 'intersect' ? 'contain' : 'intersect')}
-                className="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-mono font-bold text-indigo-300 hover:bg-indigo-500/20"
-                title="Selection box behavior"
-              >
-                {selectionMode === 'intersect' ? 'Touch' : 'Inside'}
-              </button>
-            )}
-            <button 
-              onClick={() => { setTool('pan'); setShapesMenuOpen(false); setMoreMenuOpen(false); }} 
-              className={`p-1.5 sm:p-2 rounded-lg transition-all ${tool === 'pan' ? 'bg-indigo-600 text-white shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-              title="Pan / Move Canvas"
-            >
-              <Hand className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-            <button 
-              onClick={() => setStageScale(prev => Math.min(4, prev * 1.15))}
-              className="p-1.5 sm:p-2 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer"
-              title="Zoom In"
-            >
-              <ZoomIn className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-            <button 
-              onClick={() => setStageScale(prev => Math.max(0.4, prev / 1.15))}
-              className="p-1.5 sm:p-2 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer"
-              title="Zoom Out"
-            >
-              <ZoomOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          </div>
-
-          <div className="h-5 w-px bg-white/10" />
-
-          {/* GROUP 4: MORE BUTTON */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setMoreMenuOpen(!moreMenuOpen)}
-              className="p-1.5 sm:p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10 font-bold text-xs flex items-center gap-1.5 px-3 cursor-pointer shadow-md"
-              title="More Options & Actions"
-            >
-              <Sliders className="w-3.5 h-3.5 text-amber-400" />
-              <span>More</span>
-              <ChevronDown className="w-3 h-3 text-slate-400" />
-            </button>
-
-            {moreMenuOpen && (
-              <div className="absolute top-full right-0 mt-2 bg-slate-900 border border-white/10 rounded-2xl shadow-2xl p-3 flex flex-col gap-1.5 w-56 z-50 animate-fadeIn text-xs">
-                <div className="px-2 py-1 text-[9px] font-black text-slate-500 uppercase tracking-widest border-b border-white/5">Extra Tools & Actions</div>
-                <button 
-                  onClick={() => { pushHistory(); handleInsertStickyNote('#fef08a'); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 font-bold text-left cursor-pointer"
-                >
-                  <StickyNote className="w-4 h-4" /> Insert Sticky Note
-                </button>
-                <button 
-                  onClick={() => { fileInputRef.current?.click(); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-slate-300 hover:bg-slate-800 font-bold text-left cursor-pointer"
-                >
-                  <ImageIcon className="w-4 h-4 text-indigo-400" /> Upload Image
-                </button>
-                <button 
-                  onClick={() => { setSaveDocModalOpen(true); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-emerald-300 hover:bg-emerald-500/20 font-bold text-left cursor-pointer"
-                >
-                  <Save className="w-4 h-4" /> Save to Cloud
-                </button>
-                <button 
-                  onClick={() => { setCloudBrowserOpen(true); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-sky-300 hover:bg-sky-500/20 font-bold text-left cursor-pointer"
-                >
-                  <FolderOpen className="w-4 h-4" /> Open Cloud File
-                </button>
-                <button 
-                  onClick={() => { handleExportWhiteboardPackage(); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-slate-300 hover:bg-slate-800 font-bold text-left cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-indigo-400" /> Export File (.studentos-whiteboard)
-                </button>
-                <button 
-                  onClick={() => { handleExportPNG(); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-emerald-400 hover:bg-emerald-500/20 font-bold text-left cursor-pointer"
-                >
-                  <Download className="w-4 h-4" /> Export as PNG
-                </button>
-                <button 
-                  onClick={() => { handleExportAllPDF(); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-indigo-300 hover:bg-indigo-500/20 font-bold text-left cursor-pointer"
-                >
-                  <FileText className="w-4 h-4" /> Export as PDF
-                </button>
-                <button 
-                  onClick={() => { setIsPresentationMode(prev => !prev); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-slate-300 hover:bg-slate-800 font-bold text-left cursor-pointer"
-                >
-                  <Maximize2 className="w-4 h-4" /> Toggle Presentation Mode
-                </button>
-                <button 
-                  onClick={() => { setConfirmClearOpen(true); setMoreMenuOpen(false); }}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl text-rose-400 hover:bg-rose-500/20 font-bold text-left cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" /> Clear Canvas
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="h-5 w-px bg-white/10" />
-
-          {/* Undo / Redo */}
-          <div className="flex items-center gap-0.5">
-            <button
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              className="p-1.5 sm:p-2 rounded-lg text-slate-300 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
-              title="Undo"
-            >
-              <Undo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-            <button
-              onClick={handleRedo}
-              disabled={redoStack.length === 0}
-              className="p-1.5 sm:p-2 rounded-lg text-slate-300 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
-              title="Redo"
-            >
-              <Redo2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-       {/* 2. SECONDARY CONTROLS HUD (ZOOM + SLIDES + ACTIVE OBJECT CONFIG) */}
-       {!isPresentationMode && (
-       <div className="bg-slate-900/90 border-b border-white/5 py-1.5 sm:py-2 px-2 sm:px-4 flex flex-wrap items-center justify-between gap-1.5 sm:gap-3 shrink-0 z-10 backdrop-blur-md">
-        
-        {/* Dynamic Multi-Slide Manager */}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-2 bg-slate-950 px-2 sm:px-3 py-1 sm:py-1.5 rounded-2xl border border-white/5 shadow-md">
-          <span className="text-[10px] font-mono text-slate-500 uppercase tracking-widest mr-1 hidden sm:inline">Slides</span>
-          <button 
+      {/* 1. STUDIO TOP BAR */}
+      {!isPresentationMode ? (
+        <WhiteboardStudioTopBar
+          onClose={handleCloseWithCloudFlush}
+          cloudDocTitle={cloudDocTitle}
+          onChangeDocTitle={(nextTitle) => setCloudDocTitle(nextTitle)}
+          cloudSaveStatus={cloudSaveStatus}
+          cloudError={cloudError}
+          activeCloudDocId={activeCloudDocId}
+          onRetryCloudSave={handleRetryCloudSave}
+          canUndo={undoStack.length > 0}
+          canRedo={redoStack.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          stageScale={stageScale}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onResetZoom={handleResetZoom}
+          activeSlideIdx={activeSlideIdx}
+          slideCount={slides.length}
+          onPrevSlide={() => {
+            setActiveSlideIdx((prev) => Math.max(0, prev - 1));
+            setSelectedObj(null);
+          }}
+          onNextSlide={() => {
+            setActiveSlideIdx((prev) => Math.min(slides.length - 1, prev + 1));
+            setSelectedObj(null);
+          }}
+          thumbnailsOpen={thumbnailsOpen}
+          onToggleThumbnails={() => setThumbnailsOpen((prev) => !prev)}
+          onOpenAssets={() => {
+            setAssetDialogInitialQuery('');
+            setAssetDialogInitialCategory('All');
+            setAiAssetDialogOpen(true);
+            setMoreMenuOpen(false);
+          }}
+          onOpenCloudBrowser={() => {
+            setCloudBrowserOpen(true);
+            setMoreMenuOpen(false);
+          }}
+          onOpenSaveModal={() => {
+            setSaveDocModalOpen(true);
+            setMoreMenuOpen(false);
+          }}
+          moreMenuOpen={moreMenuOpen}
+          onToggleMoreMenu={() => setMoreMenuOpen((prev) => !prev)}
+          onCloseMoreMenu={() => setMoreMenuOpen(false)}
+          onInsertStickyNote={() => {
+            pushHistory();
+            handleInsertStickyNote('#fef08a');
+          }}
+          onUploadImageClick={() => fileInputRef.current?.click()}
+          onImportPackageClick={() => loadDocInputRef.current?.click()}
+          onExportPackage={handleExportWhiteboardPackage}
+          onExportPNG={handleExportPNG}
+          onExportPDF={handleExportAllPDF}
+          onTogglePresentation={() => setIsPresentationMode((prev) => !prev)}
+          onRequestClearCanvas={() => setConfirmClearOpen(true)}
+          backgroundPattern={backgroundPattern}
+          onChangeBackgroundPattern={(p) => setBackgroundPattern(p)}
+          backgroundColor={backgroundColor}
+          onChangeBackgroundColor={(c) => setBackgroundColor(c)}
+          snapToGrid={snapToGrid}
+          onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
+          aiShapeAssistant={aiShapeAssistant}
+          onToggleAiShapeAssistant={() => setAiShapeAssistant((prev) => !prev)}
+        />
+      ) : (
+        <div className="fixed top-3 right-3 z-40 flex items-center gap-2 bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-1.5 shadow-xl backdrop-blur-md">
+          <button
+            type="button"
             disabled={activeSlideIdx <= 0}
-            onClick={() => { setActiveSlideIdx(prev => prev - 1); setSelectedObj(null); }}
-            className="p-1 text-slate-400 hover:text-white disabled:text-slate-700 transition-colors"
-            title="Previous Slide"
+            onClick={() => setActiveSlideIdx((p) => Math.max(0, p - 1))}
+            className="px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 rounded-lg disabled:opacity-30 cursor-pointer"
           >
-            <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            Prev
           </button>
-          <span className="text-[11px] sm:text-xs font-bold text-slate-200 font-mono px-1">
+          <span className="text-xs font-mono text-slate-300">
             {activeSlideIdx + 1}/{slides.length}
           </span>
-          <button 
+          <button
+            type="button"
             disabled={activeSlideIdx >= slides.length - 1}
-            onClick={() => { setActiveSlideIdx(prev => prev + 1); setSelectedObj(null); }}
-            className="p-1 text-slate-400 hover:text-white disabled:text-slate-700 transition-colors"
-            title="Next Slide"
+            onClick={() => setActiveSlideIdx((p) => Math.min(slides.length - 1, p + 1))}
+            className="px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 rounded-lg disabled:opacity-30 cursor-pointer"
           >
-            <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            Next
           </button>
-          
-          <div className="h-4 w-px bg-white/10 mx-0.5 sm:mx-1" />
-          
-          <button 
-            onClick={handleAddSlide}
-            className="p-1 sm:px-2.5 bg-indigo-500/10 hover:bg-indigo-600 text-indigo-400 hover:text-white text-[10px] font-black uppercase rounded-lg transition-all flex items-center gap-1 border border-indigo-500/20"
-            title="Add New Blank Slide"
+          <button
+            type="button"
+            onClick={() => setIsPresentationMode(false)}
+            className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg flex items-center gap-1 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" /> <span className="hidden sm:inline">New</span>
-          </button>
-          <button 
-            onClick={handleDuplicateSlide}
-            className="p-1 sm:px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-black uppercase rounded-lg transition-all flex items-center gap-1 border border-white/5"
-            title="Duplicate Current Elements to New Slide"
-          >
-            <Copy className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Duplicate</span>
-          </button>
-          <button 
-            disabled={slides.length <= 1}
-            onClick={handleDeleteSlide}
-            className="p-1 text-red-400 hover:text-red-300 disabled:text-slate-700 transition-colors"
-            title="Delete Current Slide"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Maximize2 className="w-3.5 h-3.5" /> Exit Presentation
           </button>
         </div>
-
-        {/* View Zoom & Navigation Controls */}
-        <div className="flex items-center gap-1 sm:gap-2 bg-slate-950 px-2 sm:px-3 py-1 sm:py-1.5 rounded-2xl border border-white/5 shadow-md font-mono">
-          <span className="text-[10px] text-slate-500 uppercase tracking-widest mr-1 hidden sm:inline">Viewport</span>
-          <button onClick={handleZoomOut} className="p-1 text-slate-400 hover:text-white transition-colors" title="Zoom Out"><ZoomOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>
-          <span className="text-[11px] sm:text-xs text-slate-300 font-bold w-10 sm:w-12 text-center">{Math.round(stageScale * 100)}%</span>
-          <button onClick={handleZoomIn} className="p-1 text-slate-400 hover:text-white transition-colors" title="Zoom In"><ZoomIn className="w-3.5 h-3.5 sm:w-4 sm:h-4" /></button>
-          <button onClick={handleResetZoom} className="p-1 text-indigo-400 hover:text-indigo-300 transition-colors" title="Fit to Canvas (100%)"><Maximize2 className="w-3.5 h-3.5" /></button>
-        </div>
-
-        {/* Board Background Config */}
-        <div className="flex items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-2xl border border-white/5 shadow-md font-mono hidden md:flex">
-          <span className="text-[10px] text-slate-500 uppercase tracking-widest mr-1">Paper</span>
-          <select 
-            value={backgroundPattern} 
-            onChange={(e) => setBackgroundPattern(e.target.value as any)}
-            className="bg-slate-900 border border-white/10 rounded-xl text-xs text-white px-2 py-1 outline-none focus:ring-1 focus:ring-indigo-500"
-          >
-            <option value="plain">Plain</option>
-            <option value="grid">Grid</option>
-            <option value="dot">Dot Grid</option>
-            <option value="graph">Graph Paper</option>
-            <option value="ruled">Ruled Paper</option>
-          </select>
-        </div>
-
-        {/* Selected Object Advanced Properties Config Panel */}
-        {selectedObj ? (
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 bg-indigo-500/10 border border-indigo-500/30 px-2.5 sm:px-4 py-1.5 rounded-2xl animate-fadeIn max-h-64 overflow-y-auto">
-            <span className="text-[10px] text-indigo-300 uppercase tracking-widest font-black font-mono">
-              {selectedIds.length > 1 ? `Selected (${selectedIds.length})` : `Selected: ${selectedObj.type}`}
-            </span>
-
-            {/* Interactive 3D Object Controls when a 3D Educational Model is selected */}
-            {selectedObj.type === 'shape' && currentSlide.shapes.find(s => s.id === selectedObj.id)?.type === 'model_3d' && (() => {
-              const mShape = currentSlide.shapes.find(s => s.id === selectedObj.id)!;
-              return (
-                <div className="flex flex-wrap items-center gap-2 border-l border-indigo-500/30 pl-3 bg-slate-950/80 px-2.5 py-1 rounded-xl">
-                  <span className="text-[9px] font-black uppercase text-sky-400 flex items-center gap-1">
-                    <Box className="w-3 h-3" /> 3D View
-                  </span>
-                  <label className="flex items-center gap-1 text-[9px] text-slate-300 font-mono">
-                    Pitch
-                    <input
-                      type="range"
-                      min="-75"
-                      max="75"
-                      value={mShape.rotX ?? 22}
-                      onChange={(e) => updateSelected3DModel({ rotX: parseInt(e.target.value) })}
-                      className="w-14 accent-sky-400 cursor-pointer"
-                    />
-                  </label>
-                  <label className="flex items-center gap-1 text-[9px] text-slate-300 font-mono">
-                    Yaw
-                    <input
-                      type="range"
-                      min="-180"
-                      max="180"
-                      value={mShape.rotY ?? -32}
-                      onChange={(e) => updateSelected3DModel({ rotY: parseInt(e.target.value) })}
-                      className="w-16 accent-sky-400 cursor-pointer"
-                    />
-                  </label>
-                  <label className="flex items-center gap-1 text-[9px] text-slate-300 font-mono">
-                    Explode
-                    <input
-                      type="range"
-                      min="0"
-                      max="100"
-                      value={Math.round((mShape.explode3D ?? 0) * 100)}
-                      onChange={(e) => updateSelected3DModel({ explode3D: parseInt(e.target.value) / 100 })}
-                      className="w-12 accent-amber-400 cursor-pointer"
-                      title="Explode / Separate 3D Parts"
-                    />
-                  </label>
-                  <button
-                    onClick={() => updateSelected3DModel({ showLabels3D: !(mShape.showLabels3D ?? true) })}
-                    className={`px-2 py-0.5 rounded-lg text-[9px] font-bold border ${mShape.showLabels3D !== false ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-slate-900 text-slate-400 border-white/10'}`}
-                    title="Toggle 3D Part Labels"
-                  >
-                    Labels
-                  </button>
-                  <button
-                    onClick={() => updateSelected3DModel({ rotX: 22, rotY: -32, zoom3D: 1, explode3D: 0, showLabels3D: true })}
-                    className="p-1 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg border border-white/10"
-                    title="Reset 3D Orientation"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })()}
-            
-            {/* Color modifier */}
-            <div className="flex items-center gap-1">
-              {[ '#ffffff', '#ef4444', '#3b82f6', '#10b981', '#eab308' ].map(col => (
-                <button 
-                  key={col}
-                  onClick={() => handleModifyObjectColor(col)}
-                  className="w-4.5 h-4.5 rounded-full border border-white/20 hover:scale-110 transition-transform shadow-sm"
-                  style={{ backgroundColor: col }}
-                  title="Change Stroke Color"
-                />
-              ))}
-            </div>
-
-            {/* Fill modifier (Shapes only) */}
-            {selectedIds.some(s => s.type === 'shape') && (
-              <div className="flex items-center gap-1 border-l border-white/10 pl-3">
-                <span className="text-[8px] text-slate-400 mr-1 uppercase font-mono">Fill</span>
-                <button 
-                  onClick={() => handleModifyObjectFill('transparent')}
-                  className="w-4.5 h-4.5 rounded-full border border-white/20 text-slate-400 text-[8px] font-bold hover:scale-110 transition-transform bg-slate-900"
-                  title="Transparent Fill"
-                >
-                  ∅
-                </button>
-                {[ '#ef444430', '#3b82f630', '#10b98130', '#eab30830', '#ffffff20' ].map(fillCol => (
-                  <button 
-                    key={fillCol}
-                    onClick={() => handleModifyObjectFill(fillCol)}
-                    className="w-4.5 h-4.5 rounded-full border border-white/20 hover:scale-110 transition-transform shadow-sm"
-                    style={{ backgroundColor: fillCol }}
-                    title="Soft Translucent Fill"
-                  />
-                ))}
-              </div>
-            )}
-
-            {/* Thickness Modifier */}
-            <div className="flex items-center gap-2 border-l border-white/10 pl-3">
-              <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-              <input 
-                type="range"
-                min="1"
-                max="24"
-                onChange={(e) => handleModifyObjectThickness(parseInt(e.target.value))}
-                className="w-16 accent-indigo-500 cursor-pointer"
-                title="Change Border Thickness"
-              />
-            </div>
-
-            {/* Order/Layering & Group modifiers */}
-            <div className="flex items-center gap-1.5 border-l border-white/10 pl-3">
-              <button 
-                onClick={() => handleModifyObjectLayer('front')} 
-                className="p-1 bg-slate-850 hover:bg-slate-700 text-slate-200 rounded-lg border border-white/5" 
-                title="Bring Layer to Front"
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
-              <button 
-                onClick={() => handleModifyObjectLayer('back')} 
-                className="p-1 bg-slate-850 hover:bg-slate-700 text-slate-200 rounded-lg border border-white/5" 
-                title="Send Layer to Back"
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
-              </button>
-              {selectedIds.length >= 2 && (
-                <button
-                  onClick={handleGroupSelectedObjects}
-                  className="p-1 px-2 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 rounded-lg border border-indigo-500/30 text-[10px] font-bold flex items-center gap-1"
-                  title="Group Selected Objects (Ctrl+G)"
-                >
-                  <Layers className="w-3 h-3" /> Group
-                </button>
-              )}
-              {selectedIds.some(sel => {
-                const sh = currentSlide.shapes.find(s => s.id === sel.id);
-                const ln = currentSlide.lines.find(l => l.id === sel.id);
-                return Boolean(sh?.groupId || ln?.groupId);
-              }) && (
-                <button
-                  onClick={handleUngroupSelectedObjects}
-                  className="p-1 px-2 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg border border-amber-500/30 text-[10px] font-bold"
-                  title="Ungroup Objects (Ctrl+Shift+G)"
-                >
-                  Ungroup
-                </button>
-              )}
-            </div>
-
-            {/* Duplicate & Edit Label controls */}
-            <div className="flex items-center gap-1.5 border-l border-white/10 pl-3">
-              {selectedObj.type === 'shape' && (
-                <button 
-                  onClick={handleEditSelectedObjectLabel} 
-                  className="p-1 px-2 bg-slate-800 hover:bg-slate-700 text-indigo-300 rounded-lg border border-white/10 text-[10px] font-bold flex items-center gap-1" 
-                  title="Edit Label / Text"
-                >
-                  <Type className="w-3 h-3" /> Label
-                </button>
-              )}
-              <button 
-                onClick={handleDuplicateSelectedObject} 
-                className="p-1 px-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-white/10 text-[10px] font-bold flex items-center gap-1" 
-                title="Duplicate Selected (Ctrl+D)"
-              >
-                <Copy className="w-3 h-3" /> Duplicate
-              </button>
-            </div>
-
-            {/* Selected Object → 3D Infographic & Classroom Visual Actions */}
-            <div className="flex items-center gap-1.5 border-l border-indigo-500/30 pl-3">
-              {selectedObj.type === 'shape' && (() => {
-                const targetSh = currentSlide.shapes.find(s => s.id === selectedObj.id);
-                if (targetSh?.type === 'model_3d' && targetSh.scene3D) {
-                  return (
-                    <button
-                      onClick={() => {
-                        setInteractive3DScene(targetSh.scene3D as any);
-                        setActive3DShapeId(targetSh.id);
-                      }}
-                      className="p-1 px-3 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-[10px] font-black uppercase rounded-lg shadow-lg transition-all flex items-center gap-1.5 cursor-pointer animate-pulse"
-                      title="Open Interactive Three.js WebGL 3D Studio (Orbit, Explode, Inspect)"
-                    >
-                      <Rotate3d className="w-3.5 h-3.5 text-cyan-300" /> Orbit 3D Studio
-                    </button>
-                  );
-                }
-                return null;
-              })()}
-
-
-              <button
-                onClick={() => handleSelectedObjectAIAction('explain')}
-                disabled={isRunningSelectionAI}
-                className="p-1 px-2 bg-slate-800 hover:bg-slate-700 text-indigo-200 border border-white/10 text-[10px] font-bold rounded-lg transition-all flex items-center gap-1 disabled:opacity-50"
-                title="Explain Selected Concept for Students"
-              >
-                <Eye className="w-3 h-3" /> Explain
-              </button>
-              <button
-                onClick={() => handleSelectedObjectAIAction('label_parts')}
-                disabled={isRunningSelectionAI}
-                className="p-1 px-2 bg-slate-800 hover:bg-slate-700 text-amber-200 border border-white/10 text-[10px] font-bold rounded-lg transition-all flex items-center gap-1 disabled:opacity-50"
-                title="Identify & Label Key Parts"
-              >
-                <Tag className="w-3 h-3" /> Labels
-              </button>
-              <button
-                onClick={() => handleSelectedObjectAIAction('quiz')}
-                disabled={isRunningSelectionAI}
-                className="p-1 px-2 bg-slate-800 hover:bg-slate-700 text-purple-200 border border-white/10 text-[10px] font-bold rounded-lg transition-all flex items-center gap-1 disabled:opacity-50"
-                title="Generate Quick Classroom Quiz from Selection"
-              >
-                <HelpCircle className="w-3 h-3" /> Quiz
-              </button>
-            </div>
-
-            {/* Action buttons */}
-            <button 
-              onClick={handleDeleteSelectedObject} 
-              className="p-1 px-2.5 bg-red-600 hover:bg-red-500 text-white text-[10px] font-black uppercase rounded-lg border border-red-500/30 shadow-md transition-all flex items-center gap-1"
-              title="Delete Selected (Del)"
-            >
-              <Trash2 className="w-3 h-3" /> Remove
-            </button>
-          </div>
-        ) : (tool === 'eraser' || tool === 'object_eraser') ? (
-          /* Fixed 24px Eraser: User cannot adjust eraser size */
-          <div className="flex items-center gap-2 bg-slate-950 border border-red-500/30 px-3 py-1.5 rounded-xl text-red-300 text-xs font-mono font-bold shadow-inner">
-            <Eraser className="w-3.5 h-3.5 text-red-400" />
-            <span>Fixed {ERASER_SIZE}px Precision Eraser</span>
-          </div>
-        ) : (
-          /* General Stroke Thickness Controls for Pens and Shapes */
-          <div className="flex flex-wrap items-center gap-2 sm:gap-4">
-            <div className="flex items-center gap-1.5 bg-slate-950 border border-white/5 p-1 rounded-full">
-              {[ '#ffffff', '#ef4444', '#3b82f6', '#10b981', '#eab308', '#a855f7', '#f97316', '#ec4899' ].map(c => (
-                <button 
-                  key={c} 
-                  onClick={() => setBrushColor(c)} 
-                  className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full border-2 transition-all ${brushColor === c ? 'border-white scale-110 shadow-md' : 'border-transparent hover:scale-105'}`} 
-                  style={{ backgroundColor: c }} 
-                />
-              ))}
-              <input
-                type="color"
-                value={brushColor.slice(0, 7)}
-                onChange={(e) => setBrushColor(e.target.value)}
-                className="w-5 h-5 rounded-full bg-transparent border-0 cursor-pointer"
-                title="Custom Ink Color"
-              />
-            </div>
-            
-            <div className="flex items-center gap-2 bg-slate-950 border border-white/5 px-2.5 py-1 rounded-xl">
-              <Sliders className="w-3.5 h-3.5 text-slate-500" />
-              <input 
-                type="range" 
-                min="1" 
-                max="24" 
-                value={brushSize} 
-                onChange={(e) => setBrushSize(parseInt(e.target.value))} 
-                className="w-16 sm:w-20 accent-indigo-500 cursor-pointer" 
-                title="Brush Thickness"
-              />
-              <span className="text-[10px] font-mono text-slate-400 w-6 text-center">{brushSize}px</span>
-            </div>
-          </div>
-        )}
-      </div>
       )}
-      
-      {/* 3. DYNAMIC CANVAS DRAWING CONTAINER STAGE */}
-      <div 
-        ref={containerRef}
-        className="flex-1 relative overflow-hidden select-none touch-none" 
-        style={{ 
-          touchAction: 'none',
-          cursor: tool === 'pan' ? 'grab' : tool === 'select' ? 'default' : (tool === 'eraser' || tool === 'object_eraser') ? 'cell' : 'crosshair',
-          backgroundColor,
-          backgroundImage: 
-             backgroundPattern === 'grid' ? 'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px)' :
-             backgroundPattern === 'dot' ? 'radial-gradient(circle, rgba(255,255,255,0.15) 1px, transparent 1px)' :
-             backgroundPattern === 'graph' ? 'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to right, rgba(255,255,255,0.1) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.1) 1px, transparent 1px)' :
-             backgroundPattern === 'ruled' ? 'linear-gradient(to bottom, transparent 24px, rgba(255,255,255,0.05) 25px)' : 'none',
-          backgroundSize: 
-             backgroundPattern === 'grid' ? '20px 20px' :
-             backgroundPattern === 'dot' ? '20px 20px' :
-             backgroundPattern === 'graph' ? '10px 10px, 10px 10px, 50px 50px, 50px 50px' :
-             backgroundPattern === 'ruled' ? '100% 25px' : 'auto',
-          backgroundPosition: `${stagePos.x}px ${stagePos.y}px`
-        }}
-      >
+
+      {/* 2. STUDIO WORKSPACE (LEFT RAIL + DOMINANT CANVAS + SLIDE DRAWER) */}
+      <div className="flex-1 flex min-h-0 relative overflow-hidden">
+        {!isPresentationMode && (
+          <WhiteboardToolRail
+            tool={tool}
+            shapeType={shapeType}
+            selectionMode={selectionMode}
+            brushColor={brushColor}
+            brushSize={brushSize}
+            onSelectTool={(t) => {
+              setTool(t);
+              setMoreMenuOpen(false);
+            }}
+            onSelectShape={(s) => setShapeType(s)}
+            onToggleSelectionMode={() =>
+              setSelectionMode((prev) => (prev === 'intersect' ? 'contain' : 'intersect'))
+            }
+            onChangeBrushColor={(c) => setBrushColor(c)}
+            onChangeBrushSize={(sz) => setBrushSize(sz)}
+            onOpenMagicPen={() => {
+              setMagicPenModal({ open: true, prompt: '', loading: false, error: null });
+              setMoreMenuOpen(false);
+            }}
+            onOpenAiDiagram={() => {
+              setAiPromptOpen(true);
+              setMoreMenuOpen(false);
+            }}
+          />
+        )}
+
+        {/* 3. DYNAMIC CANVAS DRAWING CONTAINER STAGE */}
+        <div
+          ref={containerRef}
+          onClick={() => {
+            if (moreMenuOpen) setMoreMenuOpen(false);
+          }}
+          className="flex-1 relative overflow-hidden select-none touch-none"
+          style={{
+            touchAction: 'none',
+            cursor:
+              tool === 'pan'
+                ? 'grab'
+                : tool === 'select'
+                ? 'default'
+                : tool === 'eraser' || tool === 'object_eraser'
+                ? 'cell'
+                : 'crosshair',
+            backgroundColor,
+            backgroundImage:
+              backgroundPattern === 'grid'
+                ? 'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px)'
+                : backgroundPattern === 'dot'
+                ? 'radial-gradient(circle, rgba(255,255,255,0.15) 1px, transparent 1px)'
+                : backgroundPattern === 'graph'
+                ? 'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to right, rgba(255,255,255,0.1) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.1) 1px, transparent 1px)'
+                : backgroundPattern === 'ruled'
+                ? 'linear-gradient(to bottom, transparent 24px, rgba(255,255,255,0.05) 25px)'
+                : 'none',
+            backgroundSize:
+              backgroundPattern === 'grid'
+                ? '20px 20px'
+                : backgroundPattern === 'dot'
+                ? '20px 20px'
+                : backgroundPattern === 'graph'
+                ? '10px 10px, 10px 10px, 50px 50px, 50px 50px'
+                : backgroundPattern === 'ruled'
+                ? '100% 25px'
+                : 'auto',
+            backgroundPosition: `${stagePos.x}px ${stagePos.y}px`
+          }}
+        >
         <Stage
           width={canvasSize.width}
           height={canvasSize.height}
@@ -3963,32 +3709,39 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         >
           <Layer>
             {/* Vector Shapes rendering */}
-            {currentSlide.shapes.map((shape) => (
+            {currentSlide.shapes.map((shape) => {
+              const lb = getShapeLocalBounds(shape);
+              const isSelected = selectedIds.some(item => item.id === shape.id);
+              return (
               <Group 
                 key={shape.id}
                 id={shape.id}
                 name="object"
                 x={shape.x} 
                 y={shape.y} 
-                draggable={tool === 'select' && !(shape as any).isLocked}
-                onDragStart={(e) => handleObjectDragStart(e, shape.id)}
+                draggable={tool === 'select' && !shape.isLocked}
+                onDragStart={(e) => handleObjectDragStart(e, shape.id, 'shape')}
                 onDragMove={(e) => handleObjectDragMove(e, shape.id)}
                 onDragEnd={(e) => handleObjectDragEnd(e, shape.id)}
                 onTransformEnd={(e) => {
                   const node = e.target;
-                  shape.x = node.x();
-                  shape.y = node.y();
-                  // For shapes we should scale their properties or just store scaleX/scaleY on the shape object.
-                  // Since the shape doesn't have scale property explicitly, we can add it or just let konva keep it 
-                  // as long as the component doesn't remount without it. Wait, React Konva will lose scale on remount 
-                  // if not tied to state. But wait, `shape.scaleX` works if we map it!
-                  (shape as any).scaleX = node.scaleX();
-                  (shape as any).scaleY = node.scaleY();
-                  (shape as any).rotation = node.rotation();
+                  pushHistory();
+                  setSlides(prev => {
+                    const next = cloneSlides(prev);
+                    const target = next[activeSlideIdx]?.shapes.find(s => s.id === shape.id);
+                    if (target) {
+                      target.x = node.x();
+                      target.y = node.y();
+                      target.scaleX = node.scaleX();
+                      target.scaleY = node.scaleY();
+                      target.rotation = node.rotation();
+                    }
+                    return next;
+                  });
                 }}
-                scaleX={(shape as any).scaleX || 1}
-                scaleY={(shape as any).scaleY || 1}
-                rotation={(shape as any).rotation || 0}
+                scaleX={shape.scaleX || 1}
+                scaleY={shape.scaleY || 1}
+                rotation={shape.rotation || 0}
                 onMouseEnter={(e) => { 
                   if (tool === 'object_eraser') {
                     const container = e.target.getStage()?.container();
@@ -4002,16 +3755,17 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                   setTimeout(() => handleEditSelectedObjectLabel(), 50);
                 }}
               >
-                {/* Visual Highlight indicator if selected */}
-                {selectedIds.some(item => item.id === shape.id) && (
+                {/* Visual Highlight indicator using accurate local bounding box */}
+                {isSelected && (
                   <Rect 
-                    x={shape.type === 'circle' ? -(shape.radius || 20) - 4 : -4}
-                    y={shape.type === 'circle' ? -(shape.radius || 20) - 4 : -4}
-                    width={shape.type === 'circle' ? ((shape.radius || 20) * 2) + 8 : (shape.width || 40) + 8}
-                    height={shape.type === 'circle' ? ((shape.radius || 20) * 2) + 8 : (shape.height || 40) + 8}
-                    stroke={shape.groupId ? "#10b981" : "#4f46e5"}
+                    x={lb.x - 4}
+                    y={lb.y - 4}
+                    width={lb.width + 8}
+                    height={lb.height + 8}
+                    stroke={shape.isLocked ? '#f59e0b' : shape.groupId ? '#10b981' : '#6366f1'}
                     strokeWidth={1.5}
                     dash={[4, 2]}
+                    listening={false}
                   />
                 )}
 
@@ -4051,13 +3805,23 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                   />
                 )}
                 {shape.type === 'triangle' && (
-                  <RegularPolygon 
-                    sides={3} 
-                    radius={shape.radius || 0} 
-                    fill={shape.fill} 
-                    stroke={shape.stroke} 
-                    strokeWidth={shape.strokeWidth} 
-                  />
+                  Array.isArray(shape.points) && shape.points.length >= 6 ? (
+                    <Line
+                      points={shape.points}
+                      closed={true}
+                      fill={shape.fill}
+                      stroke={shape.stroke}
+                      strokeWidth={shape.strokeWidth}
+                    />
+                  ) : (
+                    <RegularPolygon 
+                      sides={3} 
+                      radius={shape.radius || 0} 
+                      fill={shape.fill} 
+                      stroke={shape.stroke} 
+                      strokeWidth={shape.strokeWidth} 
+                    />
+                  )
                 )}
                 {shape.type === 'pentagon' && (
                   <RegularPolygon 
@@ -4069,13 +3833,23 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                   />
                 )}
                 {shape.type === 'polygon' && (
-                  <RegularPolygon 
-                    sides={6} 
-                    radius={shape.radius || 0} 
-                    fill={shape.fill} 
-                    stroke={shape.stroke} 
-                    strokeWidth={shape.strokeWidth} 
-                  />
+                  Array.isArray(shape.points) && shape.points.length >= 6 ? (
+                    <Line
+                      points={shape.points}
+                      closed={true}
+                      fill={shape.fill}
+                      stroke={shape.stroke}
+                      strokeWidth={shape.strokeWidth}
+                    />
+                  ) : (
+                    <RegularPolygon 
+                      sides={6} 
+                      radius={shape.radius || 0} 
+                      fill={shape.fill} 
+                      stroke={shape.stroke} 
+                      strokeWidth={shape.strokeWidth} 
+                    />
+                  )
                 )}
                 {shape.type === 'star' && (
                   <Star 
@@ -4238,27 +4012,36 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                     <Circle radius={5} x={0} y={0} fill="#818cf8" />
                   </Group>
                 )}
-                {(shape.type === 'svg_node' || shape.type === 'mermaid' || shape.type === 'model_3d') && shape.imageObj && (
+                {(shape.type === 'svg_node' || shape.type === 'mermaid' || shape.type === 'model_3d') && shape.isAnimated && shape.animationSvg ? (
+                  <Rect
+                    width={shape.width || 540}
+                    height={shape.height || 360}
+                    fill="rgba(15, 23, 42, 0.01)"
+                    stroke={isSelected ? '#38bdf8' : 'rgba(56, 189, 248, 0.25)'}
+                    strokeWidth={1}
+                  />
+                ) : (shape.type === 'svg_node' || shape.type === 'mermaid' || shape.type === 'model_3d') && shape.imageObj ? (
                   <KonvaImage
                     image={shape.imageObj}
                     width={shape.width || 450}
                     height={shape.height || 300}
                   />
-                )}
+                ) : null}
                 {shape.text && shape.type !== 'text' && shape.type !== 'svg_node' && shape.type !== 'mermaid' && shape.type !== 'model_3d' && (
                   <Text
                     text={shape.text}
-                    x={shape.type === 'rect' || shape.type === 'square' ? (shape.width || 0) / 2 - 40 : -40}
-                    y={shape.type === 'rect' || shape.type === 'square' ? (shape.height || 0) / 2 - 8 : -8}
-                    width={80}
+                    x={shape.type === 'rect' || shape.type === 'square' ? Math.min(0, shape.width || 0) + 10 : -50}
+                    y={shape.type === 'rect' || shape.type === 'square' ? Math.min(0, shape.height || 0) + Math.max(8, Math.abs(shape.height || 0) / 2 - 12) : -8}
+                    width={shape.type === 'rect' || shape.type === 'square' ? Math.max(60, Math.abs(shape.width || 0) - 20) : 100}
                     align="center"
-                    fontSize={13}
+                    fontSize={12}
                     fontStyle="bold"
                     fill={shape.stroke || '#ffffff'}
                   />
                 )}
               </Group>
-            ))}
+              );
+            })}
             
             {/* Fine Inks Rendering */}
             {currentSlide.lines.map((line) => (
@@ -4266,26 +4049,38 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                 key={line.id}
                 id={line.id}
                 name="object"
+                x={line.x || 0}
+                y={line.y || 0}
                 points={line.points}
                 stroke={line.color}
                 strokeWidth={line.brushSize}
                 hitStrokeWidth={Math.max(28, (line.brushSize || 3) + 16)}
-                tension={(line as any).tension ?? 0.4}
+                tension={line.tension ?? 0.4}
                 lineCap="round"
                 lineJoin="round"
-                draggable={tool === 'select' && !(line as any).isLocked}
-                onDragStart={(e) => handleObjectDragStart(e, line.id)}
+                draggable={tool === 'select' && !line.isLocked}
+                onDragStart={(e) => handleObjectDragStart(e, line.id, 'line')}
                 onDragMove={(e) => handleObjectDragMove(e, line.id)}
                 onDragEnd={(e) => handleObjectDragEnd(e, line.id)}
                 onTransformEnd={(e) => {
                   const node = e.target;
-                  (line as any).scaleX = node.scaleX();
-                  (line as any).scaleY = node.scaleY();
-                  (line as any).rotation = node.rotation();
+                  pushHistory();
+                  setSlides(prev => {
+                    const next = cloneSlides(prev);
+                    const target = next[activeSlideIdx]?.lines.find(l => l.id === line.id);
+                    if (target) {
+                      target.x = node.x();
+                      target.y = node.y();
+                      target.scaleX = node.scaleX();
+                      target.scaleY = node.scaleY();
+                      target.rotation = node.rotation();
+                    }
+                    return next;
+                  });
                 }}
-                scaleX={(line as any).scaleX || 1}
-                scaleY={(line as any).scaleY || 1}
-                rotation={(line as any).rotation || 0}
+                scaleX={line.scaleX || 1}
+                scaleY={line.scaleY || 1}
+                rotation={line.rotation || 0}
                 onMouseEnter={(e) => { 
                   if (tool === 'object_eraser') {
                     const container = e.target.getStage()?.container();
@@ -4345,48 +4140,34 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           </Layer>
         </Stage>
 
+        {/* Live Looping Animated SVG Overlay Layer */}
+        <AnimatedSvgOverlay
+          shapes={currentSlide.shapes}
+          stagePos={stagePos}
+          stageScale={stageScale}
+        />
+
         {/* Magic Pen Active Drawing Indicator Overlay */}
         {isMagicPenDrawing && (
-          <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-indigo-950/95 border border-indigo-400/50 text-cyan-200 px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 text-xs sm:text-sm font-bold z-50 backdrop-blur-md animate-pulse">
-            <Sparkles className="w-4 h-4 text-cyan-400 animate-spin" style={{ animationDuration: '3s' }} />
-            <span>Magic Pen is drawing "{isMagicPenDrawing}"...</span>
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-slate-900/95 border border-indigo-500/40 text-sky-200 px-5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-3 text-xs sm:text-sm font-semibold z-40 backdrop-blur-md">
+            <Sparkles className="w-4 h-4 text-sky-400 animate-spin" style={{ animationDuration: '3s' }} />
+            <span>Magic Pen is drawing "{isMagicPenDrawing}"…</span>
           </div>
         )}
 
-        {/* AI Shape Predictive Toast Notification */}
+        {/* AI Toast Notification */}
         {aiTip && (
-          <div className="absolute top-4 right-4 bg-slate-900/95 border border-indigo-500/30 text-indigo-200 px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2 text-xs font-medium z-50 backdrop-blur-md">
-            <span className="text-indigo-400">✨</span>
+          <div className="absolute top-4 right-4 bg-slate-900/95 border border-slate-700 text-slate-100 px-4 py-2.5 rounded-xl shadow-2xl flex items-center gap-2.5 text-xs font-medium z-40 backdrop-blur-md">
+            <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span>{aiTip}</span>
-          </div>
-        )}
-
-        {/* Contextual Selected Object AI Insight Card (Explain / Quiz / Notes) */}
-        {aiInsightCard && (
-          <div className="absolute bottom-14 right-4 w-80 sm:w-96 max-h-[55vh] overflow-y-auto bg-slate-900/95 border border-indigo-500/40 rounded-2xl p-4 shadow-2xl z-50 backdrop-blur-md animate-fadeIn">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2 mb-2.5">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-400" />
-                <h4 className="text-xs font-black uppercase tracking-wider text-indigo-300">{aiInsightCard.title}</h4>
-              </div>
-              <button
-                onClick={() => setAiInsightCard(null)}
-                className="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded bg-white/5"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed font-sans">
-              {aiInsightCard.content}
-            </div>
           </div>
         )}
 
         {/* Subtle Empty State Hint */}
         {currentSlide.lines.length === 0 && currentSlide.shapes.length === 0 && (
-          <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-slate-900/80 border border-white/10 text-[11px] text-slate-400 backdrop-blur-md flex items-center gap-2">
-            <span>✏️ Ready to draw on Slide {activeSlideIdx + 1}</span>
-            <span className="hidden sm:inline text-slate-500">• Select Marquee, Pen, Shapes, AI SVG & 3D Models</span>
+          <div className="pointer-events-none absolute bottom-16 md:bottom-4 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-slate-900/85 border border-slate-800 text-[11px] text-slate-300 backdrop-blur-md flex items-center gap-2">
+            <span>Slide {activeSlideIdx + 1} ready</span>
+            <span className="hidden sm:inline text-slate-500">• Draw, insert 3D/SVG assets, or drag marquee to analyze</span>
           </div>
         )}
 
@@ -4558,6 +4339,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           onClose={() => setSaveDocModalOpen(false)}
           onSave={handleSaveDocConfirm}
           slideCount={slides.length}
+          initialFileName={cloudDocTitle}
         />
 
         {/* Cloud Whiteboards Browser Modal */}
@@ -4568,17 +4350,143 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           currentUser={currentUser}
         />
 
+        {/* Contextual Selection AI Studio Modal */}
+        <SelectionAIModal
+          isOpen={selectionModalOpen}
+          activeTab={selectionModalTab}
+          onChangeTab={(tab) => {
+            setSelectionModalTab(tab);
+            if (tab !== 'ask') {
+              const hasTabData =
+                (tab === 'animate' && selectionAnimateResult) ||
+                (tab === 'mindmap' && selectionMindMapResult) ||
+                (tab === 'notes' && selectionNotesResult);
+              if (!hasTabData && !selectionLoading) {
+                runSelectionAIAction(tab);
+              }
+            }
+          }}
+          onClose={() => setSelectionModalOpen(false)}
+          snapshotDataUrl={selectionSnapshotUrl}
+          selectedCount={selectedIds.length}
+          loading={selectionLoading}
+          error={selectionError}
+          askQuestion={selectionAskQuestion}
+          onChangeAskQuestion={setSelectionAskQuestion}
+          onRunAction={(tab, customPrompt) => runSelectionAIAction(tab, customPrompt)}
+          askResult={selectionAskResult}
+          animateResult={selectionAnimateResult}
+          mindMapResult={selectionMindMapResult}
+          notesResult={selectionNotesResult}
+          onInsertAnimation={handleInsertAnimatedDiagram}
+          onInsertMindMap={handleInsertMindMapFromSelection}
+          onInsertNotes={handleInsertNotesFromSelection}
+        />
+
+        {/* AI Diagram / Mermaid / SVG Prompt Modal */}
+        {aiPromptOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl p-6 text-slate-100">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-base font-bold text-white">AI Diagram & Flowchart Generator</h3>
+                <button
+                  type="button"
+                  onClick={() => setAiPromptOpen(false)}
+                  className="text-slate-400 hover:text-white p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleGenerateDiagram} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Diagram Mode
+                  </label>
+                  <select
+                    value={aiToolType}
+                    onChange={(e) => setAiToolType(e.target.value as any)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="auto">Auto Detect (SVG / Mermaid / 3D)</option>
+                    <option value="svg">Educational SVG Diagram</option>
+                    <option value="mermaid">Flowchart / Timeline (Mermaid)</option>
+                    <option value="diagram">Editable Shapes Diagram</option>
+                    <option value="3d">Verified 3D Model</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Topic or Diagram Description
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={aiPromptQuery}
+                    onChange={(e) => setAiPromptQuery(e.target.value)}
+                    placeholder="e.g. photosynthesis light reaction flowchart or labeled heart"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setAiPromptOpen(false)}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isGeneratingDiagram || !aiPromptQuery.trim()}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+                  >
+                    {isGeneratingDiagram ? 'Generating…' : 'Generate Diagram'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Confirm Clear Slide Modal */}
+        {confirmClearOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm shadow-2xl p-5 text-slate-100 space-y-4">
+              <h3 className="text-base font-bold text-white">Clear Current Slide?</h3>
+              <p className="text-xs text-slate-300">
+                This removes all strokes and shapes on Slide {activeSlideIdx + 1}. You can restore them with Undo.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearCanvas}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white"
+                >
+                  Clear Slide
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Magic Pen AI Vector Drawing Modal */}
         {magicPenModal.open && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-            <div className="bg-slate-900 border border-purple-500/40 rounded-2xl w-full max-w-md shadow-2xl p-6 text-slate-100 relative animate-in fade-in zoom-in-95 duration-200">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl p-6 text-slate-100 relative">
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-xl bg-purple-600/20 border border-purple-500/40 flex items-center justify-center text-purple-400">
-                  <Sparkles className="w-5 h-5 animate-pulse text-amber-300" />
+                <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-sky-300">
+                  <Sparkles className="w-5 h-5 text-sky-300" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-white">Magic Pen AI Vector Drawing</h3>
-                  <p className="text-xs text-slate-400">Type what you want drawn on the whiteboard canvas</p>
+                  <h3 className="text-base font-bold text-white">Magic Pen Vector Drawing</h3>
+                  <p className="text-xs text-slate-400">Describe what you want drawn directly on the canvas</p>
                 </div>
               </div>
 
@@ -4593,14 +4501,14 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                       value={magicPenModal.prompt}
                       onChange={(e) => setMagicPenModal(prev => ({ ...prev, prompt: e.target.value }))}
                       placeholder="e.g. draw a simple plant cell with nucleus and cell wall"
-                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       autoFocus
                       disabled={magicPenModal.loading}
                     />
                   </div>
 
                   {magicPenModal.error && (
-                    <div className="p-3 rounded-xl bg-red-950/60 border border-red-800/60 text-red-300 text-xs">
+                    <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-800/60 text-rose-300 text-xs">
                       {magicPenModal.error}
                     </div>
                   )}
@@ -4617,16 +4525,16 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                     <button
                       type="submit"
                       disabled={magicPenModal.loading || !magicPenModal.prompt.trim()}
-                      className="px-5 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-lg hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 flex items-center gap-2"
+                      className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg disabled:opacity-50 flex items-center gap-2"
                     >
                       {magicPenModal.loading ? (
                         <>
                           <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                          <span>Drawing with AI...</span>
+                          <span>Drawing with AI…</span>
                         </>
                       ) : (
                         <>
-                          <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                          <Sparkles className="w-3.5 h-3.5 text-sky-300" />
                           <span>Generate Drawing</span>
                         </>
                       )}
@@ -4637,7 +4545,74 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             </div>
           </div>
         )}
+
+        {/* Hidden File Inputs */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleImageUpload}
+          className="hidden"
+        />
+        <input
+          ref={loadDocInputRef}
+          type="file"
+          accept=".studentos-whiteboard,.json"
+          onChange={handleLoadDocFile}
+          className="hidden"
+        />
+        </div>
+
+        {/* Slide Thumbnails Panel */}
+        {!isPresentationMode && (
+          <SlideThumbnailsPanel
+            isOpen={thumbnailsOpen}
+            slides={slides}
+            currentSlideIndex={activeSlideIdx}
+            backgroundColor={backgroundColor}
+            onSelectSlide={(idx) => {
+              setActiveSlideIdx(idx);
+              setSelectedIds([]);
+            }}
+            onAddSlide={handleAddSlide}
+            onDuplicateSlide={(idx) => handleDuplicateSlide(idx)}
+            onDeleteSlide={(idx) => handleDeleteSlide(idx)}
+            onRenameSlide={handleRenameSlide}
+            onClose={() => setThumbnailsOpen(false)}
+            isDarkTheme={backgroundColor !== '#ffffff'}
+          />
+        )}
       </div>
+
+      {/* Floating Contextual Selection Bar */}
+      {!isPresentationMode && (
+        <WhiteboardSelectionBar
+          selectedIds={selectedIds}
+          shapes={currentSlide.shapes}
+          lines={currentSlide.lines}
+          isRunningAI={isRunningSelectionAI}
+          onOpenSelectionAI={openSelectionAIStudio}
+          onUpdate3DModel={updateSelected3DModel}
+          onOpenOrbit3DStudio={(sh) => {
+            if (sh.scene3D) {
+              setInteractive3DScene(sh.scene3D as any);
+              setActive3DShapeId(sh.id);
+            }
+          }}
+          onToggleAnimationPlayback={handleToggleAnimationPlayback}
+          onModifyColor={handleModifyObjectColor}
+          onModifyFill={handleModifyObjectFill}
+          onModifyThickness={handleModifyObjectThickness}
+          onModifyLayer={handleModifyObjectLayer}
+          onGroup={handleGroupSelectedObjects}
+          onUngroup={handleUngroupSelectedObjects}
+          onToggleLock={handleToggleLockSelectedObjects}
+          onEditLabel={handleEditSelectedObjectLabel}
+          onDuplicate={handleDuplicateSelectedObject}
+          onDelete={handleDeleteSelectedObject}
+        />
+      )}
     </div>
   );
 };
+

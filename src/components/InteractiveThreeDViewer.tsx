@@ -7,8 +7,9 @@
  * dynamic spatial label projections, exploded view, and part inspection.
  */
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   Rotate3d,
   Maximize2,
@@ -17,18 +18,14 @@ import {
   ZoomOut,
   RotateCcw,
   Layers,
-  Sparkles,
   Info,
-  Check,
   X,
   Play,
   Pause,
   Grid,
   Box,
   Eye,
-  Camera,
-  Activity,
-  Compass
+  Camera
 } from 'lucide-react';
 
 export interface Educational3DPart {
@@ -92,6 +89,28 @@ interface InteractiveThreeDViewerProps {
   className?: string;
 }
 
+function disposeObjectResources(root: THREE.Object3D | null) {
+  if (!root) return;
+  root.traverse((obj: any) => {
+    if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+      obj.geometry.dispose();
+    }
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m: any) => {
+        if (!m) return;
+        for (const key of Object.keys(m)) {
+          const val = m[key];
+          if (val && typeof val === 'object' && typeof val.dispose === 'function' && val.isTexture) {
+            val.dispose();
+          }
+        }
+        if (typeof m.dispose === 'function') m.dispose();
+      });
+    }
+  });
+}
+
 export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = ({
   scene,
   width = '100%',
@@ -109,6 +128,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
   const meshGroupRef = useRef<THREE.Group | null>(null);
   const gridHelperRef = useRef<THREE.GridHelper | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const raycasterRef = useRef<THREE.Raycaster>(new THREE.Raycaster());
 
   // Interaction State
   const [isAutoSpin, setIsAutoSpin] = useState(autoSpinDefault);
@@ -118,17 +138,44 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
   const [explodeFactor, setExplodeFactor] = useState(0);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [copiedNote, setCopiedNote] = useState(false);
   const [labelPositions, setLabelPositions] = useState<{ id: string; label: string; x: number; y: number; visible: boolean }[]>([]);
 
   // Orbit / Interaction refs
   const isPointerDown = useRef(false);
+  const pointerDownClient = useRef({ x: 0, y: 0 });
+  const pointerMoved = useRef(false);
   const pointerStart = useRef({ x: 0, y: 0 });
   const rotationEuler = useRef({ x: 0.35, y: -0.55 });
   const cameraDistance = useRef(320);
   const panOffset = useRef({ x: 0, y: 0 });
   const isRightClick = useRef(false);
   const partMeshEntries = useRef<{ part: Educational3DPart; mesh: THREE.Mesh; basePos: THREE.Vector3 }[]>([]);
+  const selectedPartIdRef = useRef<string | null>(null);
+  const isAutoSpinRef = useRef(isAutoSpin);
+  const showLabelsRef = useRef(showLabels);
+
+  useEffect(() => {
+    selectedPartIdRef.current = selectedPartId;
+    partMeshEntries.current.forEach(({ part, mesh }) => {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (!mat) return;
+      if (part.id === selectedPartId) {
+        mat.emissive = new THREE.Color('#4f46e5');
+        mat.emissiveIntensity = 0.48;
+      } else {
+        mat.emissive = part.emissive ? new THREE.Color(part.emissive) : new THREE.Color(0x000000);
+        mat.emissiveIntensity = part.emissive ? 0.35 : 0;
+      }
+    });
+  }, [selectedPartId]);
+
+  useEffect(() => {
+    isAutoSpinRef.current = isAutoSpin;
+  }, [isAutoSpin]);
+
+  useEffect(() => {
+    showLabelsRef.current = showLabels;
+  }, [showLabels]);
 
   // Build the Three.js 3D Scene
   useEffect(() => {
@@ -140,18 +187,29 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
     // 1. Create Scene & Camera
     const threeScene = new THREE.Scene();
     threeScene.background = new THREE.Color('#090d16');
-    threeScene.fog = new THREE.FogExp2('#090d16', 0.0016);
+    threeScene.fog = new THREE.FogExp2('#090d16', 0.0014);
     sceneRef.current = threeScene;
 
-    const camera = new THREE.PerspectiveCamera(45, initialWidth / initialHeight, 1, 3000);
+    const camera = new THREE.PerspectiveCamera(45, initialWidth / Math.max(1, initialHeight), 1, 3000);
     camera.position.set(0, 35, cameraDistance.current);
     cameraRef.current = camera;
 
-    // 2. WebGL Renderer
+    // 2. Software GL detection & WebGL Renderer
+    let isSoftwareGl = false;
+    try {
+      const probeCanvas = document.createElement('canvas');
+      const probeGl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+      if (probeGl) {
+        const dbg = probeGl.getExtension('WEBGL_debug_renderer_info');
+        const unmasked = dbg ? String(probeGl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+        isSoftwareGl = /swiftshader|llvmpipe|softpipe|software/i.test(unmasked);
+      }
+    } catch {}
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: !isSoftwareGl,
         alpha: true,
         preserveDrawingBuffer: true,
         powerPreference: 'high-performance'
@@ -161,8 +219,10 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
     }
 
     renderer.setSize(initialWidth, initialHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     rendererRef.current = renderer;
 
@@ -171,26 +231,39 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
     }
     container.appendChild(renderer.domElement);
 
-    // 3. Lighting Setup
-    const ambientLight = new THREE.AmbientLight(0xffffff, 1.4);
+    // PMREM studio environment for physically accurate PBR reflections
+    let pmremGenerator: THREE.PMREMGenerator | null = null;
+    let envRenderTarget: THREE.WebGLRenderTarget | null = null;
+    let roomEnv: RoomEnvironment | null = null;
+    try {
+      pmremGenerator = new THREE.PMREMGenerator(renderer);
+      pmremGenerator.compileEquirectangularShader();
+      roomEnv = new RoomEnvironment();
+      envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+      threeScene.environment = envRenderTarget.texture;
+    } catch {}
+
+    // 3. 3-Point Studio Lighting Setup
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
     threeScene.add(ambientLight);
 
-    const mainDirLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    const mainDirLight = new THREE.DirectionalLight(0xffffff, 1.9);
     mainDirLight.position.set(220, 380, 260);
-    mainDirLight.castShadow = true;
+    mainDirLight.castShadow = !isSoftwareGl;
     threeScene.add(mainDirLight);
 
-    const fillLight = new THREE.DirectionalLight(0x38bdf8, 1.0);
+    const fillLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
     fillLight.position.set(-220, 120, -180);
     threeScene.add(fillLight);
 
-    const rimLight = new THREE.PointLight(0xa855f7, 1.6, 900);
-    rimLight.position.set(0, 180, 0);
+    const rimLight = new THREE.PointLight(0xa855f7, 1.35, 900);
+    rimLight.position.set(0, 180, -140);
     threeScene.add(rimLight);
 
     // 4. Floor Grid
     const grid = new THREE.GridHelper(450, 22, 0x334155, 0x1e293b);
     grid.position.y = -95;
+    grid.visible = showGrid;
     gridHelperRef.current = grid;
     threeScene.add(grid);
 
@@ -281,18 +354,18 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
 
       const material = new THREE.MeshStandardMaterial({
         color: new THREE.Color(hexColor),
-        roughness: isGlass ? 0.12 : 0.32,
-        metalness: isGlass ? 0.08 : 0.2,
+        roughness: isGlass ? 0.12 : 0.3,
+        metalness: isGlass ? 0.08 : 0.22,
         transparent: isGlass || opacity < 1,
         opacity: isGlass ? Math.min(0.45, opacity) : opacity,
         wireframe: isWire,
-        emissive: part.emissive ? new THREE.Color(part.emissive) : undefined,
+        emissive: part.emissive ? new THREE.Color(part.emissive) : new THREE.Color(0x000000),
         emissiveIntensity: part.emissive ? 0.35 : 0
       });
 
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = !isSoftwareGl;
       mesh.position.set(posX, posY, posZ);
 
       if (Array.isArray(part.rotation)) {
@@ -301,7 +374,6 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
         mesh.rotation.z = ((part.rotation[2] || 0) * Math.PI) / 180;
       }
 
-      // Clean schematic outlines for architectural & biological boundaries
       if (
         part.shape === 'box' ||
         part.shape === 'pyramid' ||
@@ -312,7 +384,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
         const edges = new THREE.EdgesGeometry(geometry);
         const line = new THREE.LineSegments(
           edges,
-          new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 })
+          new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 })
         );
         mesh.add(line);
       }
@@ -348,7 +420,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
         color: new THREE.Color(conn.color || '#38bdf8'),
         roughness: 0.3,
         emissive: new THREE.Color(conn.color || '#38bdf8'),
-        emissiveIntensity: 0.3
+        emissiveIntensity: 0.25
       });
 
       const cyl = new THREE.Mesh(cylGeo, connMat);
@@ -367,14 +439,13 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
 
     const animate = (time: number) => {
       animFrameRef.current = requestAnimationFrame(animate);
-      const delta = (time - lastTime) / 1000;
+      const delta = Math.min(0.1, (time - lastTime) / 1000);
       lastTime = time;
 
-      if (isAutoSpin && !isPointerDown.current) {
+      if (isAutoSpinRef.current && !isPointerDown.current) {
         rotationEuler.current.y += delta * 0.45;
       }
 
-      // Apply rotation Euler & Pan
       meshGroup.rotation.x = rotationEuler.current.x;
       meshGroup.rotation.y = rotationEuler.current.y;
       camera.position.x = panOffset.current.x;
@@ -383,8 +454,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
 
       renderer.render(threeScene, camera);
 
-      // Project part labels into 2D screen coordinates
-      if (showLabels && container && camera) {
+      if (showLabelsRef.current && container && camera) {
         const w = container.clientWidth;
         const h = container.clientHeight;
         const projected: { id: string; label: string; x: number; y: number; visible: boolean }[] = [];
@@ -392,7 +462,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
         partMeshEntries.current.forEach((entry) => {
           const worldPos = new THREE.Vector3();
           entry.mesh.getWorldPosition(worldPos);
-          worldPos.y += 18; // offset label slightly above part
+          worldPos.y += 18;
 
           const screenVec = worldPos.clone().project(camera);
           const isVisible = screenVec.z < 1;
@@ -418,7 +488,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
     const handleResize = () => {
       if (!container || !renderer || !camera) return;
       const w = container.clientWidth;
-      const h = container.clientHeight;
+      const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -430,6 +500,10 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       resizeObserver.disconnect();
+      disposeObjectResources(threeScene);
+      if (envRenderTarget) envRenderTarget.dispose();
+      if (roomEnv && typeof (roomEnv as any).dispose === 'function') (roomEnv as any).dispose();
+      if (pmremGenerator) pmremGenerator.dispose();
       if (renderer) {
         renderer.dispose();
         if (container.contains(renderer.domElement)) {
@@ -462,37 +536,62 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
     }
   }, [showGrid]);
 
-  // Pointer Interaction Handlers
+  // Pointer Interaction & 3D Mesh Raycasting
   const handlePointerDown = (e: React.PointerEvent) => {
     if (!interactive) return;
     isPointerDown.current = true;
+    pointerMoved.current = false;
+    pointerDownClient.current = { x: e.clientX, y: e.clientY };
     isRightClick.current = e.button === 2;
     pointerStart.current = { x: e.clientX, y: e.clientY };
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {}
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     if (!isPointerDown.current || !interactive) return;
+    const totalMove = Math.hypot(e.clientX - pointerDownClient.current.x, e.clientY - pointerDownClient.current.y);
+    if (totalMove > 5) pointerMoved.current = true;
+
     const dx = e.clientX - pointerStart.current.x;
     const dy = e.clientY - pointerStart.current.y;
     pointerStart.current = { x: e.clientX, y: e.clientY };
 
     if (isRightClick.current || e.shiftKey) {
-      // Pan
       panOffset.current.x -= dx * 0.35;
       panOffset.current.y += dy * 0.35;
     } else {
-      // Orbit
       rotationEuler.current.y += dx * 0.008;
       rotationEuler.current.x = Math.max(-1.4, Math.min(1.4, rotationEuler.current.x + dy * 0.008));
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    const wasClick = isPointerDown.current && !pointerMoved.current && !isRightClick.current;
     isPointerDown.current = false;
     try {
       (e.target as HTMLElement).releasePointerCapture(e.pointerId);
     } catch {}
+
+    if (wasClick && interactive && mountRef.current && cameraRef.current) {
+      const rect = mountRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const ndc = new THREE.Vector2(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        raycasterRef.current.setFromCamera(ndc, cameraRef.current);
+        const meshes = partMeshEntries.current.map((entry) => entry.mesh);
+        const hits = raycasterRef.current.intersectObjects(meshes, false);
+        if (hits.length > 0) {
+          const hitPartId = String(hits[0].object?.userData?.partId || '');
+          if (hitPartId) {
+            setSelectedPartId((prev) => (prev === hitPartId ? null : hitPartId));
+          }
+        }
+      }
+    }
   };
 
   const handleWheel = (e: React.WheelEvent) => {
@@ -526,16 +625,16 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
       style={{ width, height: isFullscreen ? '100vh' : height }}
     >
       {/* Top Header Bar */}
-      <div className="flex items-center justify-between px-4 py-2.5 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 z-10 shrink-0">
+      <div className="flex items-center justify-between px-4 py-2.5 bg-slate-900 border-b border-slate-800 z-10 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 shrink-0">
-            <Rotate3d className="w-4 h-4 animate-spin-slow" />
+            <Rotate3d className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-100 truncate flex items-center gap-2">
               {scene.title || 'Interactive 3D Model'}
               {scene.subject && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-indigo-300 font-medium border border-slate-700">
+                <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-indigo-300 font-medium border border-slate-700">
                   {scene.subject}
                 </span>
               )}
@@ -551,7 +650,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           <button
             onClick={() => setIsAutoSpin(!isAutoSpin)}
             title={isAutoSpin ? 'Pause auto-rotation' : 'Start auto-rotation'}
-            className={`p-1.5 rounded-lg text-xs font-medium transition-colors ${
+            className={`p-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               isAutoSpin
                 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -563,7 +662,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           <button
             onClick={() => setShowLabels(!showLabels)}
             title="Toggle part labels"
-            className={`p-1.5 rounded-lg text-xs font-medium transition-colors ${
+            className={`p-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               showLabels
                 ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30'
                 : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
@@ -575,7 +674,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           <button
             onClick={() => setWireframeMode(!wireframeMode)}
             title="Toggle wireframe rendering"
-            className={`p-1.5 rounded-lg text-xs font-medium transition-colors ${
+            className={`p-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               wireframeMode
                 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
                 : 'bg-slate-800 text-slate-400 hover:bg-slate-700'
@@ -587,7 +686,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           <button
             onClick={() => setShowGrid(!showGrid)}
             title="Toggle reference floor grid"
-            className={`p-1.5 rounded-lg text-xs font-medium transition-colors ${
+            className={`p-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               showGrid
                 ? 'bg-slate-700 text-slate-200'
                 : 'bg-slate-800 text-slate-500 hover:bg-slate-700'
@@ -599,7 +698,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           <button
             onClick={handleResetCamera}
             title="Reset 3D camera position"
-            className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors"
+            className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -607,7 +706,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           <button
             onClick={handleTakeSnapshot}
             title="Export snapshot image"
-            className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors"
+            className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors cursor-pointer"
           >
             <Camera className="w-3.5 h-3.5" />
           </button>
@@ -615,7 +714,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           <button
             onClick={() => setIsFullscreen(!isFullscreen)}
             title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-            className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors"
+            className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors cursor-pointer"
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
@@ -624,7 +723,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
             <button
               onClick={onClose}
               title="Close 3D Viewer"
-              className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 border border-rose-500/30 transition-colors"
+              className="p-2 rounded-lg bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 border border-rose-500/30 transition-colors cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -643,7 +742,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
         onContextMenu={(e) => e.preventDefault()}
         className="relative flex-1 w-full h-full cursor-grab active:cursor-grabbing touch-none overflow-hidden"
       >
-        {/* Spatial 3D Pin Labels Overlay */}
+        {/* Spatial 3D Pin Labels Overlay (no backdrop-blur over WebGL) */}
         {showLabels && (
           <div className="absolute inset-0 pointer-events-none overflow-hidden">
             {labelPositions.map((pos) => {
@@ -653,20 +752,21 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
                 <div
                   key={pos.id}
                   style={{
-                    transform: `translate(${pos.x}px, ${pos.y}px) translate(-50%, -100%)`,
-                    transition: 'transform 0.05s ease-out'
+                    transform: `translate(${pos.x}px, ${pos.y}px) translate(-50%, -100%)`
                   }}
                   className="absolute pointer-events-auto cursor-pointer"
                   onClick={() => setSelectedPartId(isSelected ? null : pos.id)}
                 >
                   <div
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wide backdrop-blur-md shadow-lg transition-all border ${
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-wide shadow-lg transition-all border ${
                       isSelected
-                        ? 'bg-indigo-600 text-white border-indigo-400 scale-110 ring-2 ring-indigo-400/50'
-                        : 'bg-slate-900/85 text-slate-200 border-slate-700/80 hover:bg-slate-800 hover:border-indigo-500 hover:scale-105'
+                        ? 'bg-indigo-600 text-white border-indigo-400 scale-105 ring-2 ring-indigo-400/50'
+                        : 'bg-slate-900/95 text-slate-200 border-slate-700 hover:bg-slate-800 hover:border-indigo-500'
                     }`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-amber-300' : 'bg-indigo-400'}`}
+                    />
                     <span>{pos.label}</span>
                   </div>
                 </div>
@@ -676,8 +776,8 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
         )}
       </div>
 
-      {/* Exploded View & Zoom Floating Toolbar */}
-      <div className="absolute bottom-4 left-4 flex items-center gap-3 px-3.5 py-2 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-800 shadow-xl z-20">
+      {/* Exploded View & Zoom Floating Toolbar (solid background, no backdrop-blur over WebGL) */}
+      <div className="absolute bottom-14 left-4 flex items-center gap-3 px-3.5 py-2 rounded-xl bg-slate-900/95 border border-slate-800 shadow-xl z-20">
         <div className="flex items-center gap-2">
           <Layers className="w-3.5 h-3.5 text-indigo-400" />
           <span className="text-[11px] font-medium text-slate-300">Explode:</span>
@@ -690,6 +790,9 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
             onChange={(e) => setExplodeFactor(parseFloat(e.target.value))}
             className="w-20 accent-indigo-500 cursor-pointer h-1.5 bg-slate-700 rounded-lg"
           />
+          <span className="text-[10px] font-mono tabular-nums text-slate-400 w-7">
+            {Math.round(explodeFactor * 100)}%
+          </span>
         </div>
 
         <div className="h-4 w-px bg-slate-800" />
@@ -700,7 +803,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
               cameraDistance.current = Math.max(120, cameraDistance.current - 40);
             }}
             title="Zoom in"
-            className="p-1 rounded bg-slate-800 text-slate-300 hover:bg-slate-700"
+            className="p-1.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer"
           >
             <ZoomIn className="w-3 h-3" />
           </button>
@@ -709,7 +812,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
               cameraDistance.current = Math.min(650, cameraDistance.current + 40);
             }}
             title="Zoom out"
-            className="p-1 rounded bg-slate-800 text-slate-300 hover:bg-slate-700"
+            className="p-1.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer"
           >
             <ZoomOut className="w-3 h-3" />
           </button>
@@ -717,12 +820,12 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
       </div>
 
       {/* Part Inspector / Educational Notes Bottom Drawer */}
-      <div className="px-4 py-3 bg-slate-900/95 border-t border-slate-800 z-10 shrink-0">
+      <div className="px-4 py-3 bg-slate-900 border-t border-slate-800 z-10 shrink-0">
         {selectedPart ? (
-          <div className="flex items-start justify-between gap-4 animate-fadeIn">
+          <div className="flex items-start justify-between gap-4">
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 mb-1">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: selectedPart.color }} />
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: selectedPart.color }} />
                 <h4 className="text-xs font-bold text-slate-100 truncate">{selectedPart.label}</h4>
                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 uppercase font-mono">
                   {selectedPart.shape}
@@ -734,7 +837,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
             </div>
             <button
               onClick={() => setSelectedPartId(null)}
-              className="text-xs text-slate-400 hover:text-slate-200 underline shrink-0"
+              className="text-xs text-slate-400 hover:text-slate-200 underline shrink-0 cursor-pointer"
             >
               Deselect
             </button>
@@ -744,7 +847,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
             <div className="flex items-center gap-2 truncate">
               <Info className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
               <span className="truncate">
-                {scene.summary || 'Click on any part or label to inspect structural details. Drag to orbit, wheel to zoom.'}
+                {scene.summary || 'Click any 3D mesh or label to inspect structural details. Drag to orbit, wheel to zoom.'}
               </span>
             </div>
             {scene.formulas && scene.formulas.length > 0 && (
