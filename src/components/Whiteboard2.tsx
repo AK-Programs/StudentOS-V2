@@ -519,6 +519,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const [activeCloudDocId, setActiveCloudDocId] = useState<string | null>(null);
   const [cloudDocTitle, setCloudDocTitle] = useState<string>('Untitled Whiteboard');
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | undefined>(undefined);
+  const expectedUpdatedAtRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    expectedUpdatedAtRef.current = expectedUpdatedAt;
+  }, [expectedUpdatedAt]);
   const [cloudSaveStatus, setCloudSaveStatus] = useState<CloudSaveStatus>('idle');
   const [cloudError, setCloudError] = useState<string | null>(null);
   const saveSeqRef = useRef(0);
@@ -1065,13 +1069,16 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           slides,
           currentUser,
           activeCloudDocId,
-          expectedUpdatedAt
+          expectedUpdatedAtRef.current
         );
         if (currentSeq !== saveSeqRef.current) return;
         if (res.success && res.document) {
           isCloudDirtyRef.current = false;
           setActiveCloudDocId(res.document.id || activeCloudDocId);
-          if (res.document.updatedAt) setExpectedUpdatedAt(res.document.updatedAt);
+          if (res.document.updatedAt) {
+            expectedUpdatedAtRef.current = res.document.updatedAt;
+            setExpectedUpdatedAt(res.document.updatedAt);
+          }
           setCloudSaveStatus('saved');
           setCloudError(null);
         } else {
@@ -1495,10 +1502,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const handleInsertMindMapFromSelection = (spec: MindMapSpec) => {
     const slide = slides[activeSlideIdx];
     const box = slide ? getSelectionCombinedAABB(slide, selectedIds) : null;
-    const originX = box ? Math.round(box.x + box.width + 80) : 180;
-    const originY = box ? Math.round(box.y) : 120;
+    const originX = box ? Math.round(box.x + box.width + 50) : 180;
+    const originY = box ? Math.round(box.y + Math.max(80, box.height / 2)) : 240;
 
-    const generated = buildEditableMindMapShapes(spec, originX, originY);
+    const generated = buildEditableMindMapShapes(spec, originX, originY, 'beside_right');
     if (!generated || generated.length === 0) return;
     pushHistory();
     setSlides(prev => {
@@ -1509,7 +1516,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     setSelectionModalOpen(false);
     setTool('select');
     setSelectedIds(generated.map(g => ({ id: g.id, type: 'shape' as const })));
-    setAiTip(`Mind map inserted (${generated.length} editable nodes) while keeping original items.`);
+    setAiTip(`Mind map inserted (${generated.length} editable nodes) beside your original selection.`);
   };
 
   const handleInsertNotesFromSelection = (
@@ -1519,7 +1526,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   ) => {
     const slide = slides[activeSlideIdx];
     const box = slide ? getSelectionCombinedAABB(slide, selectedIds) : null;
-    const insertX = box ? Math.round(box.x + box.width + 60) : 160;
+    const insertX = box ? Math.round(box.x + box.width + 50) : 160;
     const insertY = box ? Math.round(box.y) : 120;
 
     const formattedBody =
@@ -1536,12 +1543,13 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       type: 'rect',
       x: insertX,
       y: insertY,
-      width: 340,
-      height: Math.min(440, Math.max(200, 120 + sections.length * 65)),
-      stroke: '#f59e0b',
-      strokeWidth: 2,
-      fill: '#1e293b',
-      text: formattedBody.slice(0, 750)
+      width: 520,
+      height: Math.min(680, Math.max(340, 160 + sections.length * 80)),
+      stroke: '#818cf8',
+      strokeWidth: 2.5,
+      fill: '#0f172a',
+      text: formattedBody,
+      fontSize: 14
     };
     pushHistory();
     setSlides(prev => {
@@ -2040,28 +2048,14 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         });
         slide.lines.forEach(ln => {
           if (idSet.has(ln.id) && !ln.isLocked) {
-            if (typeof ln.x === 'number' || typeof ln.y === 'number') {
-              ln.x = (ln.x || 0) + dx;
-              ln.y = (ln.y || 0) + dy;
-            } else {
-              ln.points = ln.points.map((p, idx) => idx % 2 === 0 ? p + dx : p + dy);
-            }
+            ln.x = (ln.x || 0) + dx;
+            ln.y = (ln.y || 0) + dy;
           }
         });
         return next;
       });
     }
 
-    dragSelection.forEach(sel => {
-      if (sel.type === 'line') {
-        const slide = slides[activeSlideIdx];
-        const ln = slide?.lines.find(l => l.id === sel.id);
-        if (ln && typeof ln.x !== 'number' && typeof ln.y !== 'number') {
-          const node = stageRef.current?.findOne('#' + sel.id);
-          if (node) node.position({ x: 0, y: 0 });
-        }
-      }
-    });
     dragStartPosMapRef.current.clear();
     dragActiveNodeStartRef.current = null;
     activeDragSelectionRef.current = [];
@@ -2438,7 +2432,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         tool,
         color: colorStr,
         brushSize: sizeVal,
-        points: [pos.x, pos.y, pos.x, pos.y],
+        x: 0,
+        y: 0,
+        points: [pos.x - 0.25, pos.y, pos.x + 0.25, pos.y],
       };
 
       setSlides(prev => {
@@ -2447,19 +2443,53 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         return updated;
       });
     } else if (tool === 'shape') {
+      const isMathInstrument =
+        shapeType === 'ruler-15' ||
+        shapeType === 'ruler-30' ||
+        shapeType === 'protractor' ||
+        shapeType === 'compass' ||
+        shapeType === 'setsquare-45' ||
+        shapeType === 'setsquare-30-60' ||
+        shapeType === 'ruler' ||
+        shapeType === 'setsquare' ||
+        shapeType === 'divider' ||
+        shapeType === 'angle-meter';
+
+      const defaultDim = isMathInstrument
+        ? shapeType === 'ruler-30'
+          ? { width: 400, height: 40, radius: 200 }
+          : shapeType === 'ruler' || shapeType === 'ruler-15'
+          ? { width: 240, height: 40, radius: 120 }
+          : shapeType === 'protractor'
+          ? { width: 240, height: 126, radius: 120 }
+          : shapeType === 'compass'
+          ? { width: 64, height: 128, radius: 64 }
+          : shapeType === 'setsquare' || shapeType === 'setsquare-45'
+          ? { width: 150, height: 150, radius: 75 }
+          : shapeType === 'setsquare-30-60'
+          ? { width: 92, height: 160, radius: 80 }
+          : shapeType === 'divider'
+          ? { width: 68, height: 145, radius: 70 }
+          : { width: 130, height: 95, radius: 65 }
+        : { width: 0, height: 0, radius: 0 };
+
       const effectiveFill =
         shapeType === 'line' || shapeType === 'arrow' ? 'transparent' : shapeFill;
+      const newShapeId = Date.now().toString();
       const newShape: ShapeObj = {
-        id: Date.now().toString(),
+        id: newShapeId,
         type: shapeType,
         x: pos.x,
         y: pos.y,
         stroke: normalizeHexColor(brushColor),
         strokeWidth: brushSize,
         fill: effectiveFill,
-        width: 0,
-        height: 0,
-        radius: 0,
+        width: defaultDim.width,
+        height: defaultDim.height,
+        radius: defaultDim.radius,
+        scaleX: 1,
+        scaleY: 1,
+        rotation: 0,
         points: [0, 0, 0, 0]
       };
 
@@ -2468,6 +2498,12 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         updated[activeSlideIdx].shapes.push(newShape);
         return updated;
       });
+
+      if (isMathInstrument) {
+        setTool('select');
+        setSelectedIds([{ id: newShapeId, type: 'shape' }]);
+        setAiTip(`📐 Math instrument placed! Move, rotate, or resize to measure and guide lines.`);
+      }
     }
   };
 
@@ -2653,31 +2689,20 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       if (tool === 'pen' || tool === 'pencil' || tool === 'marker' || tool === 'highlighter' || tool === 'formula_pen') {
         const lastLine = currentSlide.lines[currentSlide.lines.length - 1];
         if (lastLine) {
-          lastLine.points = lastLine.points.concat([point.x, point.y]);
+          if (
+            lastLine.points.length === 4 &&
+            Math.abs(lastLine.points[2] - lastLine.points[0] - 0.5) < 0.02 &&
+            lastLine.points[1] === lastLine.points[3]
+          ) {
+            lastLine.points = [lastLine.points[0] + 0.25, lastLine.points[1], point.x, point.y];
+          } else {
+            lastLine.points = lastLine.points.concat([point.x, point.y]);
+          }
         }
       } else if (tool === 'shape') {
         const lastShape = currentSlide.shapes[currentSlide.shapes.length - 1];
         if (lastShape) {
-          if (lastShape.type === 'rect') {
-            lastShape.width = point.x - lastShape.x;
-            lastShape.height = point.y - lastShape.y;
-          } else if (lastShape.type === 'square') {
-            const size = Math.max(Math.abs(point.x - lastShape.x), Math.abs(point.y - lastShape.y));
-            lastShape.width = (point.x < lastShape.x ? -1 : 1) * size;
-            lastShape.height = (point.y < lastShape.y ? -1 : 1) * size;
-          } else if (lastShape.type === 'ellipse') {
-            lastShape.width = point.x - lastShape.x;
-            lastShape.height = point.y - lastShape.y;
-          } else if (lastShape.type === 'circle') {
-            lastShape.radius = Math.sqrt(Math.pow(point.x - lastShape.x, 2) + Math.pow(point.y - lastShape.y, 2));
-          } else if (lastShape.type === 'line' || lastShape.type === 'arrow') {
-            lastShape.points = [0, 0, point.x - lastShape.x, point.y - lastShape.y];
-          } else if (
-            lastShape.type === 'triangle' || 
-            lastShape.type === 'polygon' || 
-            lastShape.type === 'pentagon' || 
-            lastShape.type === 'star' || 
-            lastShape.type === 'geometry' ||
+          const isMathInst =
             lastShape.type === 'ruler-15' ||
             lastShape.type === 'ruler-30' ||
             lastShape.type === 'protractor' ||
@@ -2685,9 +2710,34 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             lastShape.type === 'setsquare-45' ||
             lastShape.type === 'setsquare-30-60' ||
             lastShape.type === 'ruler' ||
-            lastShape.type === 'setsquare'
-          ) {
-            lastShape.radius = Math.sqrt(Math.pow(point.x - lastShape.x, 2) + Math.pow(point.y - lastShape.y, 2));
+            lastShape.type === 'setsquare' ||
+            lastShape.type === 'divider' ||
+            lastShape.type === 'angle-meter';
+
+          if (!isMathInst) {
+            if (lastShape.type === 'rect') {
+              lastShape.width = point.x - lastShape.x;
+              lastShape.height = point.y - lastShape.y;
+            } else if (lastShape.type === 'square') {
+              const size = Math.max(Math.abs(point.x - lastShape.x), Math.abs(point.y - lastShape.y));
+              lastShape.width = (point.x < lastShape.x ? -1 : 1) * size;
+              lastShape.height = (point.y < lastShape.y ? -1 : 1) * size;
+            } else if (lastShape.type === 'ellipse') {
+              lastShape.width = point.x - lastShape.x;
+              lastShape.height = point.y - lastShape.y;
+            } else if (lastShape.type === 'circle') {
+              lastShape.radius = Math.sqrt(Math.pow(point.x - lastShape.x, 2) + Math.pow(point.y - lastShape.y, 2));
+            } else if (lastShape.type === 'line' || lastShape.type === 'arrow') {
+              lastShape.points = [0, 0, point.x - lastShape.x, point.y - lastShape.y];
+            } else if (
+              lastShape.type === 'triangle' || 
+              lastShape.type === 'polygon' || 
+              lastShape.type === 'pentagon' || 
+              lastShape.type === 'star' || 
+              lastShape.type === 'geometry'
+            ) {
+              lastShape.radius = Math.sqrt(Math.pow(point.x - lastShape.x, 2) + Math.pow(point.y - lastShape.y, 2));
+            }
           }
         }
       }
@@ -2767,7 +2817,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       const currentSlide = slides[activeSlideIdx];
       const lastLine = currentSlide.lines[currentSlide.lines.length - 1];
       
-      if (lastLine && lastLine.points.length >= 10) {
+      if (lastLine && lastLine.points.length >= 14) {
         const pts = lastLine.points;
         let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
         let sumX = 0, sumY = 0;
@@ -2796,11 +2846,19 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         
         const startEndDist = Math.sqrt(Math.pow(endX - startX, 2) + Math.pow(endY - startY, 2));
         const diag = Math.sqrt(width * width + height * height);
-        const isClosed = startEndDist < diag * 0.45; // Generous closure threshold
+
+        let pathLen = 0;
+        for (let i = 2; i < pts.length; i += 2) {
+          pathLen += Math.sqrt(Math.pow(pts[i] - pts[i - 2], 2) + Math.pow(pts[i + 1] - pts[i - 1], 2));
+        }
+        const straightLen = Math.sqrt(Math.pow(endX - startX, 2) + Math.pow(endY - startY, 2));
+
+        // Strict closure: only consider closed when ends meet cleanly and dimensions are substantial
+        const isClosed = startEndDist < Math.min(30, diag * 0.20) && diag >= 45 && width >= 25 && height >= 25;
 
         let recognized: 'circle' | 'square' | 'rect' | 'triangle' | 'line' | null = null;
 
-        if (isClosed && diag > 25) {
+        if (isClosed) {
           // Circularity metrics
           let sumRadius = 0;
           for (let i = 0; i < pts.length; i += 2) {
@@ -2814,27 +2872,44 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             variance += Math.pow(r - avgRadius, 2);
           }
           const stdDev = Math.sqrt(variance / count);
-          const circularity = stdDev / avgRadius;
+          const circularity = avgRadius > 0 ? stdDev / avgRadius : 1;
+          const aspectDiff = Math.abs(width - height) / Math.max(width, height);
 
-          if (circularity < 0.22) {
+          // Circle recognition: must have low radial variance and balanced aspect ratio
+          if (circularity < 0.22 && aspectDiff < 0.28) {
             recognized = 'circle';
-          } else {
-            // Check aspect ratio for square vs rectangle
-            const ratioDiff = Math.abs(width - height) / Math.max(width, height);
-            if (ratioDiff < 0.2) {
-              recognized = 'square';
-            } else {
-              recognized = 'rect';
+          } else if (circularity >= 0.24) {
+            // Check for true rectangle / square:
+            // 1. Path length must approximately match box perimeter (2 * (w + h))
+            const boxPerimeter = 2 * (width + height);
+            const perimeterRatio = boxPerimeter > 0 ? pathLen / boxPerimeter : 0;
+
+            // 2. Points adherence to 4 edges of the bounding box
+            const marginX = Math.max(8, width * 0.16);
+            const marginY = Math.max(8, height * 0.16);
+            let edgePointsCount = 0;
+            for (let i = 0; i < pts.length; i += 2) {
+              const px = pts[i];
+              const py = pts[i + 1];
+              if (
+                Math.abs(px - minX) <= marginX ||
+                Math.abs(px - maxX) <= marginX ||
+                Math.abs(py - minY) <= marginY ||
+                Math.abs(py - maxY) <= marginY
+              ) {
+                edgePointsCount++;
+              }
+            }
+            const edgeAdherence = edgePointsCount / count;
+
+            // Only recognize as rectangle / square if points genuinely track the rectangular perimeter
+            if (perimeterRatio >= 0.86 && perimeterRatio <= 1.25 && edgeAdherence >= 0.82) {
+              recognized = aspectDiff < 0.18 ? 'square' : 'rect';
             }
           }
-        } else if (diag > 40) {
-          // Straight line check
-          let pathLen = 0;
-          for (let i = 2; i < pts.length; i += 2) {
-            pathLen += Math.sqrt(Math.pow(pts[i] - pts[i - 2], 2) + Math.pow(pts[i + 1] - pts[i - 1], 2));
-          }
-          const straightLen = Math.sqrt(Math.pow(endX - startX, 2) + Math.pow(endY - startY, 2));
-          if (straightLen / pathLen > 0.82) {
+        } else if (diag >= 60 && pts.length >= 6) {
+          // Straight line check: must be long enough and very straight (ratio > 0.94)
+          if (straightLen / pathLen > 0.94) {
             recognized = 'line';
           }
         }
@@ -2991,6 +3066,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
   const handleClearCanvas = () => {
     pushHistory();
+    // Save snapshot to recovery so accidentally cleared boards can be recovered
+    saveWhiteboardRecoverySnapshot(slides);
     setSlides(prev => {
       const updated = cloneSlides(prev);
       updated[activeSlideIdx].lines = [];
@@ -2999,7 +3076,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     });
     setSelectedIds([]);
     setConfirmClearOpen(false);
-    setAiTip('🧹 Slide canvas cleared (use Undo to restore)');
+    setAiTip('🧹 Slide canvas cleared (snapshot saved; use Undo to restore)');
   };
 
   // Slide Manager Actions (support both active slide and thumbnail drawer index)
@@ -3382,13 +3459,16 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       slides,
       currentUser,
       activeCloudDocId || undefined,
-      expectedUpdatedAt
+      expectedUpdatedAtRef.current
     );
     if (res.success) {
       isCloudDirtyRef.current = false;
       setCloudDocTitle(fileName);
       if (res.document?.id) setActiveCloudDocId(res.document.id);
-      if (res.document?.updatedAt) setExpectedUpdatedAt(res.document.updatedAt);
+      if (res.document?.updatedAt) {
+        expectedUpdatedAtRef.current = res.document.updatedAt;
+        setExpectedUpdatedAt(res.document.updatedAt);
+      }
       setCloudSaveStatus('saved');
       setAiTip(`Saved "${fileName}" to StudentOS Cloud!`);
     } else {
@@ -3410,12 +3490,15 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       slides,
       currentUser,
       activeCloudDocId,
-      expectedUpdatedAt
+      expectedUpdatedAtRef.current
     );
     if (res.success && res.document) {
       isCloudDirtyRef.current = false;
       setActiveCloudDocId(res.document.id || activeCloudDocId);
-      if (res.document.updatedAt) setExpectedUpdatedAt(res.document.updatedAt);
+      if (res.document.updatedAt) {
+        expectedUpdatedAtRef.current = res.document.updatedAt;
+        setExpectedUpdatedAt(res.document.updatedAt);
+      }
       setCloudSaveStatus('saved');
       setAiTip('Cloud sync restored!');
     } else {
@@ -3434,7 +3517,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           slides,
           currentUser,
           activeCloudDocId,
-          expectedUpdatedAt
+          expectedUpdatedAtRef.current
         );
         if (res.success) {
           isCloudDirtyRef.current = false;
@@ -3465,6 +3548,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     setActiveSlideIdx(0);
     setSelectedIds([]);
     if (meta?.id) setActiveCloudDocId(meta.id);
+    expectedUpdatedAtRef.current = meta?.updatedAt;
     setExpectedUpdatedAt(meta?.updatedAt);
     setCloudDocTitle(title || 'Untitled Whiteboard');
     isCloudDirtyRef.current = false;

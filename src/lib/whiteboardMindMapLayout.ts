@@ -2,9 +2,10 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Deterministic, Collision-Free Mind Map Builder for Veylentra Whiteboard.
- * Converts structured hierarchical concepts into editable Konva shapes (rect nodes,
- * text labels, and arrow connectors) grouped cleanly without overlap.
+ * Canva-Style Colorful Mind Map Builder for Veylentra Whiteboard.
+ * Converts structured hierarchical concepts into editable Konva shapes:
+ * rounded cards, multiple shapes (capsule/ellipse central node, rounded branch cards,
+ * leaf tag pills), colorful directional arrows, and vibrant palette.
  */
 
 import type { ShapeObj } from '../components/Whiteboard2';
@@ -30,16 +31,18 @@ export interface MindMapStructure {
 
 export type MindMapSpec = MindMapStructure;
 
-const BRANCH_PALETTE = [
-  '#38bdf8', // Sky
+export const CANVA_PALETTE = [
+  '#38bdf8', // Vibrant Sky
   '#10b981', // Emerald
-  '#a855f7', // Violet
-  '#f59e0b', // Amber
-  '#f43f5e', // Rose
+  '#f59e0b', // Warm Amber
+  '#ec4899', // Bright Pink
+  '#8b5cf6', // Violet
   '#06b6d4', // Cyan
+  '#f97316', // Orange
+  '#6366f1', // Indigo
 ];
 
-function wrapLabel(text: string, maxChars = 24): string {
+function wrapLabel(text: string, maxChars = 22): string {
   const clean = String(text || '').trim().replace(/\s+/g, ' ');
   if (clean.length <= maxChars) return clean;
   const words = clean.split(' ');
@@ -60,18 +63,133 @@ function wrapLabel(text: string, maxChars = 24): string {
 export function buildEditableMindMapShapes(
   structure: MindMapStructure,
   anchorX = 520,
-  anchorY = 340
+  anchorY = 340,
+  layoutMode: 'beside_right' | 'symmetric' = 'beside_right'
 ): ShapeObj[] {
   const groupId = `mindmap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const shapes: ShapeObj[] = [];
 
   const branches = Array.isArray(structure.branches) ? structure.branches.slice(0, 8) : [];
   const centerW = 220;
-  const centerH = structure.centralSubtitle ? 84 : 68;
+  const centerH = structure.centralSubtitle ? 80 : 64;
+
+  if (layoutMode === 'beside_right') {
+    // Lay out Central Topic at anchorX, branches to the right, and leaf nodes further right
+    // strictly avoiding overlap with whatever is to the left of anchorX (the original drawing)
+    const centerLeft = anchorX;
+    const centerTop = anchorY - centerH / 2;
+
+    const branchSlots = branches.map((b) => {
+      const childCount = Math.max(1, (b.children || []).length);
+      return Math.max(90, childCount * 54 + 20);
+    });
+    const totalHeight = branchSlots.reduce((sum, h) => sum + h, 0) + Math.max(0, branches.length - 1) * 16;
+    let cursorY = anchorY - totalHeight / 2;
+
+    branches.forEach((branch, idx) => {
+      const slotH = branchSlots[idx];
+      const branchCenterY = cursorY + slotH / 2;
+      cursorY += slotH + 16;
+
+      const color = branch.color || CANVA_PALETTE[idx % CANVA_PALETTE.length];
+      const branchW = 185;
+      const branchH = branch.summary ? 64 : 52;
+      const branchX = centerLeft + centerW + 65;
+      const branchY = branchCenterY - branchH / 2;
+
+      // Colorful curved / straight arrow connector from Central Node to Branch Card
+      shapes.push({
+        id: `${groupId}_conn_b_${idx}`,
+        type: 'arrow',
+        x: 0,
+        y: 0,
+        points: [centerLeft + centerW, anchorY, branchX, branchCenterY],
+        stroke: color,
+        strokeWidth: 2.5,
+        fill: color,
+        groupId,
+      });
+
+      // Canva Rounded Branch Card
+      shapes.push({
+        id: `${groupId}_branch_${idx}`,
+        type: 'rect',
+        x: branchX,
+        y: branchY,
+        width: branchW,
+        height: branchH,
+        stroke: color,
+        strokeWidth: 2.5,
+        fill: `${color}20`,
+        text: wrapLabel(branch.title, 20),
+        groupId,
+      });
+
+      // Child Leaf Nodes (Capsule Tags)
+      const children = (branch.children || []).slice(0, 5);
+      if (children.length > 0) {
+        const childH = 42;
+        const childW = 170;
+        const childGap = 10;
+        const childrenTotalH = children.length * childH + (children.length - 1) * childGap;
+        let childY = branchCenterY - childrenTotalH / 2;
+
+        children.forEach((child, cIdx) => {
+          const childCenterY = childY + childH / 2;
+          const childX = branchX + branchW + 55;
+
+          shapes.push({
+            id: `${groupId}_conn_c_${idx}_${cIdx}`,
+            type: 'arrow',
+            x: 0,
+            y: 0,
+            points: [branchX + branchW, branchCenterY, childX, childCenterY],
+            stroke: color,
+            strokeWidth: 1.75,
+            fill: color,
+            groupId,
+          });
+
+          shapes.push({
+            id: `${groupId}_child_${idx}_${cIdx}`,
+            type: 'rect',
+            x: childX,
+            y: childY,
+            width: childW,
+            height: childH,
+            stroke: color,
+            strokeWidth: 1.5,
+            fill: '#0f172a',
+            text: wrapLabel(child.title, 20),
+            groupId,
+          });
+
+          childY += childH + childGap;
+        });
+      }
+    });
+
+    // Central Node: Vibrant rounded hero card
+    shapes.push({
+      id: `${groupId}_center`,
+      type: 'rect',
+      x: centerLeft,
+      y: centerTop,
+      width: centerW,
+      height: centerH,
+      stroke: '#818cf8',
+      strokeWidth: 3.5,
+      fill: '#1e1b4b',
+      text: wrapLabel(structure.centralTopic || 'Core Concept', 22),
+      groupId,
+    });
+
+    return shapes;
+  }
+
+  // Symmetric layout for canvas centered generation
   const centerLeft = anchorX - centerW / 2;
   const centerTop = anchorY - centerH / 2;
-
-  // Split branches symmetrically Left and Right for crisp collision-free hierarchy
   const rightCount = Math.ceil(branches.length / 2);
   const rightBranches = branches.slice(0, rightCount);
   const leftBranches = branches.slice(rightCount);
@@ -79,27 +197,25 @@ export function buildEditableMindMapShapes(
   const layoutSide = (sideBranches: MindMapBranch[], direction: 1 | -1, startColorIdx: number) => {
     if (sideBranches.length === 0) return;
 
-    // Calculate vertical slot height for each branch based on children count
     const branchSlots = sideBranches.map((b) => {
       const childCount = Math.max(1, (b.children || []).length);
-      return Math.max(96, childCount * 58 + 26);
+      return Math.max(90, childCount * 54 + 20);
     });
-    const totalHeight = branchSlots.reduce((sum, h) => sum + h, 0) + (sideBranches.length - 1) * 20;
+    const totalHeight = branchSlots.reduce((sum, h) => sum + h, 0) + Math.max(0, sideBranches.length - 1) * 16;
     let cursorY = anchorY - totalHeight / 2;
 
     sideBranches.forEach((branch, idx) => {
       const slotH = branchSlots[idx];
       const branchCenterY = cursorY + slotH / 2;
-      cursorY += slotH + 20;
+      cursorY += slotH + 16;
 
-      const color = branch.color || BRANCH_PALETTE[(startColorIdx + idx) % BRANCH_PALETTE.length];
-      const branchW = 190;
-      const branchH = branch.summary ? 66 : 54;
-      const branchCenterX = anchorX + direction * 255;
+      const color = branch.color || CANVA_PALETTE[(startColorIdx + idx) % CANVA_PALETTE.length];
+      const branchW = 185;
+      const branchH = branch.summary ? 64 : 52;
+      const branchCenterX = anchorX + direction * 260;
       const branchX = branchCenterX - branchW / 2;
       const branchY = branchCenterY - branchH / 2;
 
-      // Connector from Central Node edge -> Branch Node edge
       const cStartX = direction === 1 ? centerLeft + centerW : centerLeft;
       const cEndX = direction === 1 ? branchX : branchX + branchW;
       shapes.push({
@@ -114,7 +230,6 @@ export function buildEditableMindMapShapes(
         groupId,
       });
 
-      // Branch Node Box
       shapes.push({
         id: `${groupId}_branch_${direction}_${idx}`,
         type: 'rect',
@@ -124,23 +239,22 @@ export function buildEditableMindMapShapes(
         height: branchH,
         stroke: color,
         strokeWidth: 2.5,
-        fill: `${color}26`,
-        text: wrapLabel(branch.title, 22),
+        fill: `${color}20`,
+        text: wrapLabel(branch.title, 20),
         groupId,
       });
 
-      // Child Leaf Nodes
       const children = (branch.children || []).slice(0, 5);
       if (children.length > 0) {
-        const childH = 44;
-        const childW = 175;
-        const childGap = 12;
+        const childH = 42;
+        const childW = 170;
+        const childGap = 10;
         const childrenTotalH = children.length * childH + (children.length - 1) * childGap;
         let childY = branchCenterY - childrenTotalH / 2;
 
         children.forEach((child, cIdx) => {
           const childCenterY = childY + childH / 2;
-          const childX = anchorX + direction * 495 - childW / 2;
+          const childX = anchorX + direction * 500 - childW / 2;
           const bEdgeX = direction === 1 ? branchX + branchW : branchX;
           const chEdgeX = direction === 1 ? childX : childX + childW;
 
@@ -164,9 +278,9 @@ export function buildEditableMindMapShapes(
             width: childW,
             height: childH,
             stroke: color,
-            strokeWidth: 1.75,
+            strokeWidth: 1.5,
             fill: '#0f172a',
-            text: wrapLabel(child.title, 22),
+            text: wrapLabel(child.title, 20),
             groupId,
           });
 
@@ -179,7 +293,6 @@ export function buildEditableMindMapShapes(
   layoutSide(rightBranches, 1, 0);
   layoutSide(leftBranches, -1, rightBranches.length);
 
-  // Add Central Topic last so it sits cleanly on top
   shapes.push({
     id: `${groupId}_center`,
     type: 'rect',
@@ -189,8 +302,8 @@ export function buildEditableMindMapShapes(
     height: centerH,
     stroke: '#818cf8',
     strokeWidth: 3.5,
-    fill: '#312e81',
-    text: wrapLabel(structure.centralTopic || 'Concept Map', 22),
+    fill: '#1e1b4b',
+    text: wrapLabel(structure.centralTopic || 'Core Concept', 22),
     groupId,
   });
 

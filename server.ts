@@ -4313,7 +4313,7 @@ Schema:
 
     const targets: string[] = [];
     if (getZaiApiKey()) targets.push(`zai/${ZAI_SECONDARY_MODEL_ID}`);
-    if (getGroqApiKey()) targets.push('groq/llama-3.3-70b-versatile', 'groq/llama-3.1-8b-instant');
+    if (getGroqApiKey()) targets.push('groq/llama-3.1-8b-instant', 'groq/llama-3.3-70b-versatile');
 
     if (targets.length === 0) {
       return res.status(500).json({
@@ -4329,8 +4329,8 @@ Schema:
           systemInstruction,
           prompt: fullPrompt,
           jsonMode: true,
-          temperature: 0.25,
-          maxTokens: override.startsWith('zai/') ? 16384 : 8192,
+          temperature: 0.2,
+          maxTokens: 2048,
           taskType: 'tool',
           endpointName: 'MagicDraw',
           modelOverride: override

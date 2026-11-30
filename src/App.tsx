@@ -8430,7 +8430,7 @@ CRITICAL WEB GROUNDING DIRECTIVE:
           <WinterThemeLayer currentUser={currentUser} />
           
           {/* Sidebar Overlay (Closes sidebar on outside click for Mobile/Tablet) */}
-          {sidebarOpen && (
+          {sidebarOpen && activeTab !== 'whiteboard' && (
             <div 
               className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs md:hidden"
               onClick={() => setSidebarOpen(false)}
@@ -8438,6 +8438,7 @@ CRITICAL WEB GROUNDING DIRECTIVE:
           )}
 
           {/* Main Workspace Sidebar */}
+          {activeTab !== 'whiteboard' && (
           <aside
             aria-label="Primary Workspace Navigation"
             className={`fixed top-0 left-0 h-dvh bg-slate-900/95 dark:bg-slate-950/95 backdrop-blur-xl border-r border-white/10 z-50 flex flex-col justify-between transition-all duration-300 motion-reduce:transition-none safe-area-pt safe-area-pb ${
@@ -9353,11 +9354,12 @@ CRITICAL WEB GROUNDING DIRECTIVE:
               )}
             </div>
           </aside>
+          )}
 
           {/* Main workspace frame */}
-          <div className={`flex-1 flex flex-col min-h-screen min-w-0 max-w-full transition-all duration-300 ${sidebarOpen ? 'md:ml-64' : 'md:ml-20'}`}>
+          <div className={`flex-1 flex flex-col min-h-screen min-w-0 max-w-full transition-all duration-300 ${activeTab === 'whiteboard' ? 'm-0 p-0' : (sidebarOpen ? 'md:ml-64' : 'md:ml-20')}`}>
             {/* BEAUTIFUL DEMO MODE BANNER */}
-            {isDemoMode && (
+            {isDemoMode && activeTab !== 'whiteboard' && (
               <div className="bg-gradient-to-r from-red-600 via-amber-600 to-indigo-600 text-white py-2 px-4 shadow-lg z-50 flex flex-col sm:flex-row items-center justify-between gap-3 border-b border-white/10 shrink-0">
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-black bg-white/20 px-2 py-0.5 rounded animate-pulse">🚨 DEMO ACTIVE</span>
@@ -9388,48 +9390,52 @@ CRITICAL WEB GROUNDING DIRECTIVE:
             )}
             
             {/* Live Broadcast Banner */}
-            <LiveBroadcastBanner currentUser={currentUser} effectiveRole={effectiveRole} />
+            {activeTab !== 'whiteboard' && (
+              <LiveBroadcastBanner currentUser={currentUser} effectiveRole={effectiveRole} />
+            )}
 
             {/* Global Workspace Header bar */}
-            <DashboardTopBar
-              activeTab={activeTab}
-              studyHubSubTab={studyHubSubTab}
-              sidebarOpen={sidebarOpen}
-              onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
-              effectiveRole={effectiveRole}
-              currentUser={currentUser}
-              clock={clock}
-              ttsEnabled={ttsEnabled}
-              onToggleTts={() => setTtsEnabled(!ttsEnabled)}
-              onOpenSoundSettings={() => setIsSoundSettingsModalOpen(true)}
-              onOpenVoiceAssistant={() => {
-                if (currentUser) {
-                  setByteOrionModalMode('select');
-                  setIsByteOrionModalOpen(true);
+            {activeTab !== 'whiteboard' && (
+              <DashboardTopBar
+                activeTab={activeTab}
+                studyHubSubTab={studyHubSubTab}
+                sidebarOpen={sidebarOpen}
+                onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+                effectiveRole={effectiveRole}
+                currentUser={currentUser}
+                clock={clock}
+                ttsEnabled={ttsEnabled}
+                onToggleTts={() => setTtsEnabled(!ttsEnabled)}
+                onOpenSoundSettings={() => setIsSoundSettingsModalOpen(true)}
+                onOpenVoiceAssistant={() => {
+                  if (currentUser) {
+                    setByteOrionModalMode('select');
+                    setIsByteOrionModalOpen(true);
+                  }
+                }}
+                fontSize={fontSize}
+                onCycleFontSize={() =>
+                  setFontSize((prev) =>
+                    prev === 'standard' ? 'large' : prev === 'large' ? 'huge' : 'standard'
+                  )
                 }
-              }}
-              fontSize={fontSize}
-              onCycleFontSize={() =>
-                setFontSize((prev) =>
-                  prev === 'standard' ? 'large' : prev === 'large' ? 'huge' : 'standard'
-                )
-              }
-              highContrast={highContrast}
-              onToggleHighContrast={() => setHighContrast(!highContrast)}
-              presentationMode={presentationMode}
-              hasPinConfigured={hasPinConfigured}
-              onOpenSecurityCenter={() => setSecurityMenuOpen(true)}
-              onOpenBroadcast={() => setIsBroadcastModalOpen(true)}
-              unreadNotificationsCount={notifications.filter((n) => !n.isRead).length}
-              showNotifCenter={showNotifCenter}
-              onToggleNotifCenter={() => setShowNotifCenter(!showNotifCenter)}
-              onCloseNotifCenter={() => setShowNotifCenter(false)}
-              onNavigateTab={(tab) => handleTabSelect(tab)}
-              whatsNewUnreadCount={whatsNewUnreadCount}
-            />
+                highContrast={highContrast}
+                onToggleHighContrast={() => setHighContrast(!highContrast)}
+                presentationMode={presentationMode}
+                hasPinConfigured={hasPinConfigured}
+                onOpenSecurityCenter={() => setSecurityMenuOpen(true)}
+                onOpenBroadcast={() => setIsBroadcastModalOpen(true)}
+                unreadNotificationsCount={notifications.filter((n) => !n.isRead).length}
+                showNotifCenter={showNotifCenter}
+                onToggleNotifCenter={() => setShowNotifCenter(!showNotifCenter)}
+                onCloseNotifCenter={() => setShowNotifCenter(false)}
+                onNavigateTab={(tab) => handleTabSelect(tab)}
+                whatsNewUnreadCount={whatsNewUnreadCount}
+              />
+            )}
 
             {/* Base View Layout Wrapper */}
-            <main className={`flex-1 p-2 sm:p-6 md:p-8 pb-24 sm:pb-12 max-w-7xl w-full mx-auto space-y-4 sm:space-y-8 min-w-0 ${fontSize === 'large' ? 'text-lg' : fontSize === 'huge' ? 'text-xl' : 'text-sm'}`}>
+            <main className={activeTab === 'whiteboard' ? 'w-full h-screen p-0 m-0 overflow-hidden' : `flex-1 p-2 sm:p-6 md:p-8 pb-24 sm:pb-12 max-w-7xl w-full mx-auto space-y-4 sm:space-y-8 min-w-0 ${fontSize === 'large' ? 'text-lg' : fontSize === 'huge' ? 'text-xl' : 'text-sm'}`}>
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activeTab}
