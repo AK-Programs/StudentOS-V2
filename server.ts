@@ -4257,7 +4257,7 @@ function repairTruncatedStrokesJson(raw: string): any {
 
 // Procedural fallbacks removed as per requirements. Every prompt now goes to the AI model.
 
-// Magic Pen / Magic Draw Endpoint — Strictly uses Z.ai GLM-4.5-Flash (no silent fallback)
+// Magic Pen / Magic Draw Endpoint — Groq or Z.ai only (no Ministral, Gemini, or NVIDIA)
 app.post('/api/ai/magic-draw', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
@@ -4268,7 +4268,7 @@ app.post('/api/ai/magic-draw', async (req, res) => {
 
     const systemInstruction = `You are an expert vector illustrator for an educational whiteboard.
 Generate an accurate, recognizable, and COMPLETELY FINISHED vector drawing for the user's requested prompt: "${String(userPrompt).trim()}".
-Coordinates MUST be inside a 900x600 design box (x: 40 to 860, y: 40 to 560).
+Coordinates MUST stay inside a 900x600 design box (x: 40 to 860, y: 40 to 560).
 
 STRICT ACCURACY RULES:
 1. ALWAYS DRAW THE EXACT RECOGNIZABLE SUBJECT requested. Compose complex objects using layered shapes (curves, polygons, triangles, rectangles, circles, ellipses, lines, arrows) and concise labels.
@@ -4293,85 +4293,272 @@ Schema:
 }`;
 
     const fullPrompt = `Generate complete detailed vector drawing JSON strokes for: "${String(userPrompt).trim()}"`;
-    const aiOut = await generateAICompletionWithTelemetry({
-      systemInstruction,
-      prompt: fullPrompt,
-      jsonMode: true,
-      temperature: 0.25,
-      maxTokens: 16384,
-      taskType: 'tool',
-      endpointName: 'MagicDraw',
-      modelOverride: `zai/${ZAI_SECONDARY_MODEL_ID}`
-    });
 
-    const rawText = aiOut.text || '';
-    let parsed: any = null;
-    if (rawText) {
+    const parseStrokesJson = (rawText: string) => {
+      if (!rawText) return null;
+      let cleaned = rawText.trim();
+      const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      if (fenced?.[1]) cleaned = fenced[1].trim();
+      const objMatch = cleaned.match(/\{[\s\S]*"strokes"[\s\S]*\}/);
+      if (objMatch) cleaned = objMatch[0];
       try {
-        let cleaned = rawText.trim();
-        if (cleaned.startsWith('```json')) {
-          cleaned = cleaned.replace(/^```json/, '').replace(/```$/, '').trim();
-        } else if (cleaned.startsWith('```')) {
-          cleaned = cleaned.replace(/^```/, '').replace(/```$/, '').trim();
-        }
-        parsed = JSON.parse(cleaned);
+        const parsed = JSON.parse(cleaned);
+        if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 1) return parsed;
       } catch {
-        parsed = repairTruncatedStrokesJson(rawText);
+        const repaired = repairTruncatedStrokesJson(rawText);
+        if (repaired && Array.isArray(repaired.strokes) && repaired.strokes.length >= 1) return repaired;
       }
-    }
+      return null;
+    };
 
-    if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 2) {
-      return res.status(200).json({
-        success: true,
-        title: parsed.title || String(userPrompt).trim(),
-        strokes: parsed.strokes,
-        providerUsed: aiOut.telemetry.providerUsed,
-        modelUsed: aiOut.telemetry.modelUsed
+    const targets: string[] = [];
+    if (getZaiApiKey()) targets.push(`zai/${ZAI_SECONDARY_MODEL_ID}`);
+    if (getGroqApiKey()) targets.push('groq/llama-3.3-70b-versatile', 'groq/llama-3.1-8b-instant');
+
+    if (targets.length === 0) {
+      return res.status(500).json({
+        success: false,
+        error: 'Magic Pen requires GROQ_API_KEY or ZAI_API_KEY to be configured on the server.'
       });
     }
 
-    return res.status(422).json({
+    const errors: string[] = [];
+    for (const override of targets) {
+      try {
+        const aiOut = await generateAICompletionWithTelemetry({
+          systemInstruction,
+          prompt: fullPrompt,
+          jsonMode: true,
+          temperature: 0.25,
+          maxTokens: override.startsWith('zai/') ? 16384 : 8192,
+          taskType: 'tool',
+          endpointName: 'MagicDraw',
+          modelOverride: override
+        });
+        const parsed = parseStrokesJson(aiOut.text || '');
+        if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 1) {
+          return res.status(200).json({
+            success: true,
+            title: parsed.title || String(userPrompt).trim(),
+            strokes: parsed.strokes,
+            providerUsed: aiOut.telemetry.providerUsed,
+            modelUsed: aiOut.telemetry.modelUsed
+          });
+        }
+        errors.push(`${override}: invalid or empty stroke JSON`);
+      } catch (err: any) {
+        errors.push(`${override}: ${err?.message || 'failed'}`);
+      }
+    }
+
+    return res.status(502).json({
       success: false,
-      error: 'Magic Pen (Z.ai GLM-4.5-Flash) could not produce valid vector strokes for that prompt. Try being more specific.',
-      providerUsed: aiOut.telemetry.providerUsed,
-      modelUsed: aiOut.telemetry.modelUsed
+      error: `Magic Pen failed: ${errors.join(' | ')}`
     });
   } catch (err: any) {
     console.error('[Magic Draw Error]', err);
     const status = Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 502;
     return res.status(status).json({
       success: false,
-      error: err?.message || 'Magic Pen generation failed on Z.ai GLM-4.5-Flash.',
-      providerUsed: 'zai',
-      modelUsed: ZAI_SECONDARY_MODEL_ID
+      error: err?.message || 'Magic Pen generation failed.'
     });
   }
 });
 
 // Whiteboard Selection Contextual AI Endpoint (Ask, Animate, Mind Map, Notes)
+// Vision order: 1. qwen/qwen3.8-27b on Groq -> 2. glm-4.6v-flash -> 3. glm-ocr layout_parsing
 app.post('/api/ai/whiteboard-selection', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
     const body = req.body || {};
+
+    const extractGlmOcrText = (payload: any): string => {
+      if (!payload) return '';
+      if (typeof payload === 'string') return payload.trim();
+      const parts: string[] = [];
+      if (typeof payload.md_results === 'string' && payload.md_results.trim()) parts.push(payload.md_results.trim());
+      if (typeof payload.markdown === 'string' && payload.markdown.trim()) parts.push(payload.markdown.trim());
+      if (typeof payload.text === 'string' && payload.text.trim()) parts.push(payload.text.trim());
+      if (Array.isArray(payload.layout_details)) {
+        for (const item of payload.layout_details) {
+          if (Array.isArray(item)) {
+            for (const sub of item) {
+              const t = String(sub?.content || sub?.text || '').trim();
+              if (t) parts.push(t);
+            }
+          } else {
+            const t = String(item?.content || item?.text || '').trim();
+            if (t) parts.push(t);
+          }
+        }
+      }
+      if (Array.isArray(payload.pages)) {
+        for (const p of payload.pages) {
+          const t = String(p?.md_results || p?.markdown || p?.content || p?.text || '').trim();
+          if (t) parts.push(t);
+        }
+      }
+      if (payload.data && payload.data !== payload) {
+        const nested = extractGlmOcrText(payload.data);
+        if (nested) parts.push(nested);
+      }
+      return Array.from(new Set(parts)).join('\n').trim();
+    };
+
+    const callTextFallback = async (
+      systemInstruction: string,
+      prompt: string,
+      jsonMode: boolean,
+      maxTokens: number,
+      temperature: number,
+      taskType: string
+    ) => {
+      const textTargets: string[] = [];
+      if (getGroqApiKey()) textTargets.push('groq/llama-3.3-70b-versatile');
+      if (getZaiApiKey()) textTargets.push(`zai/${ZAI_SECONDARY_MODEL_ID}`);
+      if (textTargets.length === 0) {
+        throw Object.assign(new Error('No Groq or Z.ai API key configured on the server.'), { status: 500 });
+      }
+      const errs: string[] = [];
+      for (const target of textTargets) {
+        try {
+          const r = await generateAICompletionWithTelemetry({
+            systemInstruction,
+            prompt,
+            jsonMode,
+            maxTokens,
+            temperature,
+            taskType,
+            endpointName: `WhiteboardSelection_${body.action || 'ask'}`,
+            modelOverride: target
+          });
+          if (r.text && r.text.trim()) {
+            return { text: r.text, providerUsed: r.telemetry.providerUsed, modelUsed: r.telemetry.modelUsed };
+          }
+        } catch (e: any) {
+          errs.push(`${target}: ${e?.message || 'failed'}`);
+        }
+      }
+      throw new Error(errs.join(' | ') || 'Text completion failed.');
+    };
+
     const out = await executeWhiteboardSelectionAction(body, {
       callAI: async ({ prompt, systemInstruction, imageDataUrl, jsonMode, maxTokens, temperature, taskType }) => {
         const hasImg = Boolean(imageDataUrl && imageDataUrl.startsWith('data:image/'));
-        const resAI = await generateAICompletionWithTelemetry({
-          systemInstruction,
-          prompt,
-          jsonMode: Boolean(jsonMode),
-          maxTokens: maxTokens || 4096,
-          temperature: typeof temperature === 'number' ? temperature : 0.25,
-          taskType: taskType || 'general',
-          endpointName: `WhiteboardSelection_${body.action || 'ask'}`,
-          modelOverride: hasImg ? `zai/${ZAI_VISION_MODEL_ID}` : `zai/${ZAI_SECONDARY_MODEL_ID}`,
-          images: hasImg ? [{ name: 'selection.png', mimeType: 'image/png', data: imageDataUrl! }] : undefined
-        });
-        return {
-          text: resAI.text,
-          providerUsed: resAI.telemetry.providerUsed,
-          modelUsed: resAI.telemetry.modelUsed
-        };
+        const effTokens = maxTokens || 4096;
+        const effTemp = typeof temperature === 'number' ? temperature : 0.25;
+        const effTask = taskType || 'general';
+
+        if (!hasImg) {
+          return await callTextFallback(systemInstruction, prompt, Boolean(jsonMode), effTokens, effTemp, effTask);
+        }
+
+        const visionErrors: string[] = [];
+
+        // 1. qwen/qwen3.8-27b on Groq
+        if (getGroqApiKey()) {
+          try {
+            const qwenRes = await generateAICompletionWithTelemetry({
+              systemInstruction,
+              prompt,
+              jsonMode: false,
+              maxTokens: effTokens,
+              temperature: effTemp,
+              taskType: effTask,
+              endpointName: `WhiteboardSelection_${body.action || 'ask'}_qwen`,
+              modelOverride: 'groq/qwen/qwen3.8-27b',
+              images: [{ name: 'selection.png', mimeType: 'image/png', data: imageDataUrl! }]
+            });
+            if (qwenRes.text && qwenRes.text.trim()) {
+              return {
+                text: qwenRes.text,
+                providerUsed: qwenRes.telemetry.providerUsed,
+                modelUsed: qwenRes.telemetry.modelUsed
+              };
+            }
+            visionErrors.push('groq/qwen/qwen3.8-27b: empty response');
+          } catch (qErr: any) {
+            visionErrors.push(`groq/qwen/qwen3.8-27b: ${qErr?.message || 'failed'}`);
+          }
+        } else {
+          visionErrors.push('groq/qwen/qwen3.8-27b: GROQ_API_KEY not configured');
+        }
+
+        // 2. glm-4.6v-flash on Z.ai
+        const zaiKey = getZaiApiKey();
+        if (zaiKey) {
+          try {
+            const glmRes = await generateAICompletionWithTelemetry({
+              systemInstruction,
+              prompt,
+              jsonMode: false,
+              maxTokens: effTokens,
+              temperature: effTemp,
+              taskType: effTask,
+              endpointName: `WhiteboardSelection_${body.action || 'ask'}_glm46v`,
+              modelOverride: `zai/${ZAI_VISION_MODEL_ID}`,
+              images: [{ name: 'selection.png', mimeType: 'image/png', data: imageDataUrl! }]
+            });
+            if (glmRes.text && glmRes.text.trim()) {
+              return {
+                text: glmRes.text,
+                providerUsed: glmRes.telemetry.providerUsed,
+                modelUsed: glmRes.telemetry.modelUsed
+              };
+            }
+            visionErrors.push(`${ZAI_VISION_MODEL_ID}: empty response`);
+          } catch (zErr: any) {
+            visionErrors.push(`${ZAI_VISION_MODEL_ID}: ${zErr?.message || 'failed'}`);
+          }
+
+          // 3. glm-ocr at POST https://api.z.ai/api/paas/v4/layout_parsing with model glm-ocr
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 45000);
+            const ocrResp = await fetch('https://api.z.ai/api/paas/v4/layout_parsing', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${zaiKey}`,
+                'Content-Type': 'application/json',
+                Accept: 'application/json'
+              },
+              body: JSON.stringify({
+                model: ZAI_OCR_MODEL_ID,
+                file: imageDataUrl!
+              }),
+              signal: controller.signal
+            });
+            clearTimeout(timer);
+
+            if (ocrResp.ok) {
+              const ocrJson = await ocrResp.json().catch(() => null);
+              const ocrText = extractGlmOcrText(ocrJson);
+              const augmentedPrompt = `${prompt}\n\n[GLM-OCR Visual Extraction from Selection Image]:\n${ocrText || '(No text blocks detected by GLM-OCR; use the structured canvas object metadata above.)'}`;
+              const synth = await callTextFallback(
+                systemInstruction,
+                augmentedPrompt,
+                Boolean(jsonMode),
+                effTokens,
+                effTemp,
+                effTask
+              );
+              return {
+                text: synth.text,
+                providerUsed: 'zai',
+                modelUsed: `${ZAI_OCR_MODEL_ID}+${synth.modelUsed || ZAI_SECONDARY_MODEL_ID}`
+              };
+            } else {
+              const errBody = await ocrResp.text().catch(() => '');
+              visionErrors.push(`glm-ocr HTTP ${ocrResp.status}: ${errBody.slice(0, 180) || ocrResp.statusText}`);
+            }
+          } catch (ocrErr: any) {
+            visionErrors.push(`glm-ocr: ${ocrErr?.message || 'failed'}`);
+          }
+        } else {
+          visionErrors.push('ZAI_API_KEY not configured for glm-4.6v-flash / glm-ocr');
+        }
+
+        throw Object.assign(new Error(`All vision models failed (${visionErrors.join(' | ')})`), { status: 502 });
       },
       runSearch: async (query: string) => {
         const resSearch = await performControlledWebSearch(query);

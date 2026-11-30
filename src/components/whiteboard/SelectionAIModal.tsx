@@ -306,6 +306,21 @@ export const SelectionAIModal: React.FC<SelectionAIModalProps> = ({
                   <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-indigo-300 font-bold uppercase tracking-wider border-b border-slate-800 pb-2">
                       <span>AI Analysis {askResult.detectedSubject ? `· ${askResult.detectedSubject}` : ''}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onInsertNotes(
+                            askQuestion.trim() || `Explanation${askResult.detectedSubject ? ` (${askResult.detectedSubject})` : ''}`,
+                            askResult.answerMarkdown,
+                            []
+                          );
+                          onClose();
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold normal-case flex items-center gap-1 cursor-pointer"
+                      >
+                        <PlusCircle className="w-3 h-3" />
+                        <span>Add Beside Drawing</span>
+                      </button>
                     </div>
                     <SafeMarkdownLines text={askResult.answerMarkdown} />
                   </div>

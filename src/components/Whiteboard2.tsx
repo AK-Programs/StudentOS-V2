@@ -584,6 +584,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const [shapeType, setShapeType] = useState<WhiteboardShapeType>('rect');
   const [brushColor, setBrushColor] = useState('#ffffff');
   const [brushSize, setBrushSize] = useState(4);
+  const [shapeFill, setShapeFill] = useState<string>('transparent');
+  const [eraserSize, setEraserSize] = useState<number>(ERASER_SIZE);
   
   const [backgroundColor, setBackgroundColor] = useState<string>('#0f172a');
   const [backgroundPattern, setBackgroundPattern] = useState<'plain' | 'grid' | 'dot' | 'graph' | 'ruled'>('plain');
@@ -827,14 +829,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         return;
       }
 
-      setMagicPenModal({ open: false, prompt: '', loading: false, error: null });
-      setIsMagicPenDrawing(promptText);
-
-      pushHistory();
       type DrawItem = { kind: 'line'; data: LineObj } | { kind: 'shape'; data: ShapeObj };
       const drawItems: DrawItem[] = [];
 
-      // Transform 900x600 virtual space to center cleanly in current visible viewport
       const viewCenterX = (-stagePos.x + canvasSize.width / 2) / stageScale;
       const viewCenterY = (-stagePos.y + canvasSize.height / 2) / stageScale;
       const offsetX = viewCenterX - 450;
@@ -846,33 +843,40 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       rawStrokes.forEach((stroke: any, idx: number) => {
         const id = 'magic_' + Math.random().toString(36).substring(2, 9) + '_' + idx;
         const color = stroke.color || '#38bdf8';
-        const size = stroke.size || stroke.brushSize || 3;
+        const size = Number(stroke.size || stroke.brushSize) || 3;
+        const rawType = String(stroke.type || '').toLowerCase();
+        const fallbackPts =
+          Array.isArray(stroke.points)
+            ? stroke.points
+            : (typeof stroke.x1 === 'number' && typeof stroke.y1 === 'number' && typeof stroke.x2 === 'number' && typeof stroke.y2 === 'number')
+            ? [stroke.x1, stroke.y1, stroke.x2, stroke.y2]
+            : null;
 
-        if (stroke.type === 'line' && Array.isArray(stroke.points) && stroke.points.length >= 4) {
+        if ((rawType === 'line' || rawType === 'polyline') && Array.isArray(fallbackPts) && fallbackPts.length >= 4) {
           drawItems.push({
             kind: 'line',
             data: {
               id,
-              points: mapPts(stroke.points),
+              points: mapPts(fallbackPts),
               color,
               brushSize: size,
               tool: 'pen',
               tension: 0.3
             }
           });
-        } else if (stroke.type === 'curve' && Array.isArray(stroke.points) && stroke.points.length >= 4) {
+        } else if ((rawType === 'curve' || rawType === 'path' || rawType === 'freehand' || rawType === 'stroke') && Array.isArray(fallbackPts) && fallbackPts.length >= 4) {
           drawItems.push({
             kind: 'line',
             data: {
               id,
-              points: mapPts(stroke.points),
+              points: mapPts(fallbackPts),
               color,
               brushSize: size,
               tool: 'pen',
               tension: 0.5
             }
           });
-        } else if (stroke.type === 'arrow' && Array.isArray(stroke.points) && stroke.points.length >= 4) {
+        } else if (rawType === 'arrow' && Array.isArray(fallbackPts) && fallbackPts.length >= 4) {
           drawItems.push({
             kind: 'shape',
             data: {
@@ -880,29 +884,43 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               type: 'arrow',
               x: 0,
               y: 0,
-              points: mapPts(stroke.points),
+              points: mapPts(fallbackPts),
               stroke: color,
               strokeWidth: size
             }
           });
-        } else if ((stroke.type === 'polygon' || stroke.type === 'triangle') && Array.isArray(stroke.points) && stroke.points.length >= 6) {
+        } else if ((rawType === 'polygon' || rawType === 'triangle') && Array.isArray(fallbackPts) && fallbackPts.length >= 6) {
           drawItems.push({
             kind: 'shape',
             data: {
               id,
-              type: stroke.type === 'triangle' ? 'triangle' : 'polygon',
+              type: rawType === 'triangle' ? 'triangle' : 'polygon',
               x: 0,
               y: 0,
-              points: mapPts(stroke.points),
+              points: mapPts(fallbackPts),
               stroke: color,
               strokeWidth: size,
               fill: stroke.fill || 'transparent'
             }
           });
-        } else if (stroke.type === 'circle') {
+        } else if (rawType === 'triangle' || rawType === 'pentagon' || rawType === 'star') {
+          drawItems.push({
+            kind: 'shape',
+            data: {
+              id,
+              type: rawType as any,
+              x: toWorldX(stroke.x ?? 450),
+              y: toWorldY(stroke.y ?? 300),
+              radius: Math.min(240, Math.max(12, Number(stroke.radius) || 40)),
+              stroke: color,
+              strokeWidth: size,
+              fill: stroke.fill || 'transparent'
+            }
+          });
+        } else if (rawType === 'circle') {
           const cx = toWorldX(stroke.x ?? 450);
           const cy = toWorldY(stroke.y ?? 300);
-          const radius = Math.min(280, Math.max(8, stroke.radius ?? 45));
+          const radius = Math.min(280, Math.max(8, Number(stroke.radius) || 45));
           drawItems.push({
             kind: 'shape',
             data: {
@@ -916,7 +934,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               fill: stroke.fill || 'transparent'
             }
           });
-        } else if (stroke.type === 'ellipse') {
+        } else if (rawType === 'ellipse' || rawType === 'oval') {
           const cx = toWorldX(stroke.x ?? 450);
           const cy = toWorldY(stroke.y ?? 300);
           const rx = Math.min(300, stroke.radiusX ?? (stroke.width ? stroke.width / 2 : (stroke.radius ?? 50)));
@@ -935,24 +953,24 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               fill: stroke.fill || 'transparent'
             }
           });
-        } else if (stroke.type === 'rect') {
+        } else if (rawType === 'rect' || rawType === 'rectangle' || rawType === 'square') {
           drawItems.push({
             kind: 'shape',
             data: {
               id,
-              type: 'rect',
+              type: rawType === 'square' ? 'square' : 'rect',
               x: toWorldX(stroke.x ?? 350),
               y: toWorldY(stroke.y ?? 240),
-              width: Math.max(12, stroke.width ?? 120),
-              height: Math.max(12, stroke.height ?? 80),
+              width: Math.max(12, Number(stroke.width ?? stroke.size) || 120),
+              height: Math.max(12, Number(stroke.height ?? stroke.size) || 80),
               stroke: color,
               strokeWidth: size,
               fill: stroke.fill || 'transparent'
             }
           });
-        } else if (stroke.type === 'label' || stroke.type === 'text') {
-          const rawSize = stroke.size || 13;
-          const cappedSize = Math.max(11, Math.min(18, rawSize));
+        } else if (rawType === 'label' || rawType === 'text') {
+          const rawSize = Number(stroke.size || stroke.fontSize) || 13;
+          const cappedSize = Math.max(11, Math.min(20, rawSize));
           drawItems.push({
             kind: 'shape',
             data: {
@@ -960,7 +978,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               type: 'text',
               x: toWorldX(stroke.x ?? 350),
               y: toWorldY(stroke.y ?? 240),
-              text: stroke.text || '',
+              text: String(stroke.text || ''),
               stroke: color,
               strokeWidth: 1,
               fill: color,
@@ -970,29 +988,45 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         }
       });
 
+      if (drawItems.length === 0) {
+        setIsMagicPenDrawing(null);
+        setMagicPenModal({
+          open: true,
+          prompt: promptText,
+          error: 'Magic Pen received an empty or unsupported drawing structure. Try a more specific prompt.',
+          loading: false
+        });
+        return;
+      }
+
+      setMagicPenModal({ open: false, prompt: '', loading: false, error: null });
+      setIsMagicPenDrawing(promptText);
+      pushHistory();
+
+      const targetSlideIdx = activeSlideIdx;
       let step = 0;
-      const strokeDelay = Math.max(10, Math.min(35, Math.floor(800 / Math.max(1, drawItems.length))));
+      const strokeDelay = Math.max(10, Math.min(35, Math.floor(700 / Math.max(1, drawItems.length))));
       const animInterval = setInterval(() => {
         if (step >= drawItems.length) {
           clearInterval(animInterval);
           setIsMagicPenDrawing(null);
-          soundService.playAchievementSound();
+          try { soundService.playAchievementSound(); } catch {}
           return;
         }
         const item = drawItems[step];
+        step++;
+        if (!item) return;
         setSlides(prev => {
           const next = [...prev];
-          const sl = next[activeSlideIdx];
-          if (sl) {
-            if (item.kind === 'line') {
-              sl.lines = [...sl.lines, item.data];
-            } else {
-              sl.shapes = [...sl.shapes, item.data];
-            }
-          }
+          const sl = next[targetSlideIdx];
+          if (!sl) return prev;
+          next[targetSlideIdx] = {
+            ...sl,
+            lines: item.kind === 'line' ? [...sl.lines, item.data] : sl.lines,
+            shapes: item.kind === 'shape' ? [...sl.shapes, item.data] : sl.shapes
+          };
           return next;
         });
-        step++;
       }, strokeDelay);
     } catch (err: any) {
       console.error('Magic Pen drawing error:', err);
@@ -1282,6 +1316,52 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     return { imageDataUrl, summary };
   };
 
+  const buildStructuredSelectionSummary = () => {
+    const slide = slides[activeSlideIdx];
+    const bounds = slide ? getSelectionCombinedAABB(slide, selectedIds) : null;
+    const texts: string[] = [];
+    const shapeTypes: string[] = [];
+    const svgTitles: string[] = [];
+    const scene3DTitles: string[] = [];
+    const scene3DParts: string[] = [];
+    let strokeCount = 0;
+
+    if (slide) {
+      selectedIds.forEach((sel) => {
+        if (sel.type === 'shape') {
+          const sh = slide.shapes.find((s) => s.id === sel.id);
+          if (sh) {
+            shapeTypes.push(sh.type);
+            if (sh.text) texts.push(sh.text);
+            if ((sh.type === 'svg_node' || sh.type === 'mermaid') && sh.text) {
+              svgTitles.push(sh.text);
+            }
+            if (sh.type === 'model_3d' && sh.scene3D) {
+              scene3DTitles.push(sh.scene3D.title);
+              sh.scene3D.parts?.forEach((p) => {
+                if (p.label) scene3DParts.push(p.label);
+              });
+            }
+          }
+        } else {
+          strokeCount++;
+        }
+      });
+    }
+
+    return {
+      itemCount: selectedIds.length,
+      bounds: bounds || undefined,
+      texts: Array.from(new Set(texts)).slice(0, 30),
+      shapeTypes: Array.from(new Set(shapeTypes)),
+      strokeCount,
+      svgTitles: Array.from(new Set(svgTitles)),
+      scene3DTitles: Array.from(new Set(scene3DTitles)),
+      scene3DParts: Array.from(new Set(scene3DParts)).slice(0, 20),
+      description: getSelectedObjectsDescription()
+    };
+  };
+
   const runSelectionAIAction = async (
     tab: SelectionActionTab,
     customPrompt?: string,
@@ -1289,7 +1369,11 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     overrideSummary?: string
   ) => {
     const snapshot = overrideSnapshot !== undefined ? overrideSnapshot : selectionSnapshotUrl;
-    const summary = overrideSummary !== undefined ? overrideSummary : selectionSummaryText;
+    const summaryText = overrideSummary !== undefined ? overrideSummary : selectionSummaryText;
+    const structuredSummary = buildStructuredSelectionSummary();
+    if (!structuredSummary.description && summaryText) {
+      structuredSummary.description = summaryText;
+    }
 
     setSelectionLoading(true);
     setSelectionError(null);
@@ -1303,7 +1387,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           action: tab,
           question: customPrompt || selectionAskQuestion || undefined,
           imageDataUrl: snapshot || undefined,
-          selectionSummary: summary || 'Selected whiteboard drawing',
+          selectionSummary: structuredSummary,
           actorRole: currentUser?.role || 'student'
         })
       });
@@ -1729,7 +1813,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   };
 
   const eraseAt = (px: number, py: number) => {
-    const radius = ERASER_SIZE;
+    const radius = eraserSize;
     setSlides(prev => {
       const current = prev[activeSlideIdx];
       if (!current) return prev;
@@ -2101,7 +2185,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
         const current = slides[activeSlideIdx];
         if (current) {
-          const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, cx, cy, ERASER_SIZE);
+          const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, cx, cy, eraserSize);
           if (hasModified) {
             pushHistory();
             hasPushedEraserHistory.current = true;
@@ -2129,7 +2213,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
           const current = slides[activeSlideIdx];
           if (current) {
-            const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, ERASER_SIZE);
+            const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, eraserSize);
             if (hasModified) {
               pushHistory();
               hasPushedEraserHistory.current = true;
@@ -2158,7 +2242,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
         const current = slides[activeSlideIdx];
         if (current) {
-          const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, ERASER_SIZE);
+          const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, eraserSize);
           if (hasModified) {
             pushHistory();
             hasPushedEraserHistory.current = true;
@@ -2185,7 +2269,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       setActiveEraserPos({ x: pos.x, y: pos.y });
 
       const current = slides[activeSlideIdx];
-      const radius = ERASER_SIZE;
+      const radius = eraserSize;
       const willHitLine = current?.lines.some(l => l.tool !== 'eraser' && doesCircleIntersectStroke(l.points, pos.x, pos.y, radius));
       const willHitShape = current?.shapes.some(s => isCloseToShape(s, pos.x, pos.y, radius));
       if (willHitLine || willHitShape) {
@@ -2204,7 +2288,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
       const current = slides[activeSlideIdx];
       if (current) {
-        const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, ERASER_SIZE);
+        const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, eraserSize);
         if (hasModified) {
           pushHistory();
           hasPushedEraserHistory.current = true;
@@ -2308,28 +2392,38 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     pushHistory();
     isDrawing.current = true;
     
+    const normalizeHexColor = (hex: string, alphaHex?: string) => {
+      let clean = String(hex || '#ffffff').trim();
+      if (clean.startsWith('#') && clean.length === 4) {
+        clean = '#' + clean[1] + clean[1] + clean[2] + clean[2] + clean[3] + clean[3];
+      } else if (clean.startsWith('#') && clean.length === 9) {
+        clean = clean.slice(0, 7);
+      }
+      return alphaHex && clean.startsWith('#') && clean.length === 7 ? clean + alphaHex : clean;
+    };
+
     if (tool === 'pen' || tool === 'pencil' || tool === 'marker' || tool === 'highlighter' || tool === 'formula_pen') {
-      let colorStr = brushColor;
+      let colorStr = normalizeHexColor(brushColor);
       let sizeVal = brushSize;
-      
+
       if (tool === 'pencil') {
-        colorStr = brushColor + 'a0'; 
+        colorStr = normalizeHexColor(brushColor, 'a0');
         sizeVal = Math.max(1, Math.round(brushSize * 0.5));
       } else if (tool === 'marker') {
-        colorStr = brushColor;
+        colorStr = normalizeHexColor(brushColor);
         sizeVal = brushSize * 2.2;
       } else if (tool === 'highlighter') {
-        colorStr = brushColor + '40'; 
+        colorStr = normalizeHexColor(brushColor, '40');
         sizeVal = brushSize * 4.0;
       } else if (tool === 'formula_pen') {
-        colorStr = brushColor;
+        colorStr = normalizeHexColor(brushColor);
         sizeVal = Math.max(2, brushSize);
         if (formulaConvertTimeoutRef.current) {
           clearTimeout(formulaConvertTimeoutRef.current);
           formulaConvertTimeoutRef.current = null;
         }
       }
-      
+
       const newLineId = Date.now().toString();
       currentDrawingLineIdRef.current = newLineId;
       lastStrokeStartTimeRef.current = Date.now();
@@ -2346,27 +2440,29 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         brushSize: sizeVal,
         points: [pos.x, pos.y, pos.x, pos.y],
       };
-      
+
       setSlides(prev => {
         const updated = cloneSlides(prev);
         updated[activeSlideIdx].lines.push(newLine);
         return updated;
       });
     } else if (tool === 'shape') {
+      const effectiveFill =
+        shapeType === 'line' || shapeType === 'arrow' ? 'transparent' : shapeFill;
       const newShape: ShapeObj = {
         id: Date.now().toString(),
         type: shapeType,
         x: pos.x,
         y: pos.y,
-        stroke: brushColor,
+        stroke: normalizeHexColor(brushColor),
         strokeWidth: brushSize,
-        fill: 'transparent',
+        fill: effectiveFill,
         width: 0,
         height: 0,
         radius: 0,
         points: [0, 0, 0, 0]
       };
-      
+
       setSlides(prev => {
         const updated = cloneSlides(prev);
         updated[activeSlideIdx].shapes.push(newShape);
@@ -2439,7 +2535,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
         const current = slides[activeSlideIdx];
         if (current) {
-          const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, cx, cy, ERASER_SIZE);
+          const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, cx, cy, eraserSize);
           if (hasModified) {
             if (!hasPushedEraserHistory.current) {
               pushHistory();
@@ -2466,7 +2562,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           setActiveEraserPos(point);
           const current = slides[activeSlideIdx];
           if (current) {
-            const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, point.x, point.y, ERASER_SIZE);
+            const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, point.x, point.y, eraserSize);
             if (hasModified) {
               if (!hasPushedEraserHistory.current) {
                 pushHistory();
@@ -2516,7 +2612,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       setIsActivelyErasing(true);
       setActiveEraserPos(point);
       const current = slides[activeSlideIdx];
-      const radius = ERASER_SIZE;
+      const radius = eraserSize;
       const willHitLine = current?.lines.some(l => l.tool !== 'eraser' && doesCircleIntersectStroke(l.points, point.x, point.y, radius));
       const willHitShape = current?.shapes.some(s => isCloseToShape(s, point.x, point.y, radius));
       if ((willHitLine || willHitShape) && !hasPushedEraserHistory.current) {
@@ -2532,7 +2628,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       setActiveEraserPos(point);
       const current = slides[activeSlideIdx];
       if (current) {
-        const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, point.x, point.y, ERASER_SIZE);
+        const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, point.x, point.y, eraserSize);
         if (hasModified) {
           if (!hasPushedEraserHistory.current) {
             pushHistory();
@@ -3619,6 +3715,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             selectionMode={selectionMode}
             brushColor={brushColor}
             brushSize={brushSize}
+            shapeFill={shapeFill}
+            eraserSize={eraserSize}
             onSelectTool={(t) => {
               setTool(t);
               setMoreMenuOpen(false);
@@ -3629,12 +3727,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             }
             onChangeBrushColor={(c) => setBrushColor(c)}
             onChangeBrushSize={(sz) => setBrushSize(sz)}
+            onChangeShapeFill={(f) => setShapeFill(f)}
+            onChangeEraserSize={(sz) => setEraserSize(sz)}
             onOpenMagicPen={() => {
               setMagicPenModal({ open: true, prompt: '', loading: false, error: null });
-              setMoreMenuOpen(false);
-            }}
-            onOpenAiDiagram={() => {
-              setAiPromptOpen(true);
               setMoreMenuOpen(false);
             }}
           />
@@ -4091,12 +4187,12 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                 onTap={(e) => handleObjectClick(e, line.id, 'line')}
               />
             ))}
-            {/* Fixed 24px Circular Eraser hover brush outline */}
+            {/* Active Circular Eraser hover brush outline */}
             {isActivelyErasing && activeEraserPos && (
               <Circle 
                 x={activeEraserPos.x}
                 y={activeEraserPos.y}
-                radius={ERASER_SIZE}
+                radius={eraserSize}
                 fill={tool === 'object_eraser' ? "rgba(239, 68, 68, 0.25)" : "rgba(148, 163, 184, 0.25)"}
                 stroke={tool === 'object_eraser' ? "#ef4444" : "#94a3b8"}
                 strokeWidth={1.5}

@@ -141,7 +141,17 @@ export function sanitizeAnimatedSvg(rawSvg: string): SanitizedAnimatedSvgResult 
 }
 
 function buildSelectionContextText(req: SelectionAIRequest): string {
-  const s = req.selectionSummary || {};
+  const rawSummary = req.selectionSummary as any;
+  if (typeof rawSummary === 'string') {
+    return [
+      `Selected items description: ${rawSummary}`,
+      req.subject ? `Subject context: ${req.subject}` : '',
+      req.imageDataUrl
+        ? 'Visual snapshot attached: YES (inspect the cropped drawing image directly).'
+        : 'Visual snapshot attached: NO (only structured metadata above is available — do NOT pretend to see pixels you cannot see).'
+    ].filter(Boolean).join('\n');
+  }
+  const s = rawSummary || {};
   const parts: string[] = [];
   parts.push(`Selected objects count: ${s.itemCount ?? 'unknown'}`);
   if (s.bounds) {
@@ -156,7 +166,7 @@ function buildSelectionContextText(req: SelectionAIRequest): string {
     parts.push(`Freehand strokes included: ${s.strokeCount}`);
   }
   if (s.texts && s.texts.length > 0) {
-    parts.push(`Extracted text/labels on board: ${s.texts.map(t => `"${t}"`).join(' | ')}`);
+    parts.push(`Extracted text/labels on board: ${s.texts.map((t: string) => `"${t}"`).join(' | ')}`);
   }
   if (s.svgTitles && s.svgTitles.length > 0) {
     parts.push(`Diagram titles: ${s.svgTitles.join(', ')}`);
@@ -166,6 +176,9 @@ function buildSelectionContextText(req: SelectionAIRequest): string {
   }
   if (s.scene3DParts && s.scene3DParts.length > 0) {
     parts.push(`3D model anatomical/structural parts: ${s.scene3DParts.slice(0, 20).join(', ')}`);
+  }
+  if (s.description) {
+    parts.push(`Selection summary: ${s.description}`);
   }
   if (req.subject) {
     parts.push(`Subject context: ${req.subject}`);

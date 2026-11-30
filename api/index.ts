@@ -487,6 +487,7 @@ async function callGroqCompletion(
     const maxComp = getGroqMaxCompletionTokens(candidateModel, options.maxTokens);
 
     try {
+      const allowJson = Boolean(options.jsonMode && !hasImages);
       const resp = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
         method: 'POST',
         headers: {
@@ -499,7 +500,7 @@ async function callGroqCompletion(
           messages,
           temperature: 0.6,
           max_completion_tokens: maxComp,
-          ...(options.jsonMode ? { response_format: { type: 'json_object' } } : {})
+          ...(allowJson ? { response_format: { type: 'json_object' } } : {})
         }),
         signal: controller.signal
       });
@@ -2288,38 +2289,60 @@ Schema:
     };
 
     try {
-      const resResult = await callRoutedCompletion(
-        fullPrompt,
-        systemInstruction,
-        [],
-        {
-          taskType: 'tool',
-          modelOverride: `zai/${ZAI_SECONDARY_MODEL_ID}`,
-          jsonMode: true,
-          maxTokens: 16384,
-          requestId
-        }
-      );
-
-      const rawText = resResult?.text || '';
-      const parsed = parseStrokesFromText(rawText);
-
-      if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 2) {
-        return sendJson(res, 200, {
-          success: true,
-          title: parsed.title || String(userPrompt).trim(),
-          strokes: parsed.strokes,
-          providerUsed: resResult?.providerUsed || 'zai',
-          modelUsed: resResult?.modelUsed || ZAI_SECONDARY_MODEL_ID,
+      const magicTargets: Array<{ override: string; maxTokens: number }> = [];
+      if (getZaiApiKey()) magicTargets.push({ override: `zai/${ZAI_SECONDARY_MODEL_ID}`, maxTokens: 16384 });
+      if (getGroqApiKey()) {
+        magicTargets.push(
+          { override: 'groq/llama-3.3-70b-versatile', maxTokens: 8192 },
+          { override: 'groq/llama-3.1-8b-instant', maxTokens: 4096 }
+        );
+      }
+      if (magicTargets.length === 0) {
+        return sendJson(res, 500, {
+          success: false,
+          error: 'Magic Pen requires GROQ_API_KEY or ZAI_API_KEY to be configured on the server.',
           requestId
         });
       }
 
-      return sendJson(res, 422, {
+      const magicErrors: string[] = [];
+      for (const target of magicTargets) {
+        try {
+          const resResult = await callRoutedCompletion(
+            fullPrompt,
+            systemInstruction,
+            [],
+            {
+              taskType: 'tool',
+              modelOverride: target.override,
+              jsonMode: true,
+              maxTokens: target.maxTokens,
+              requestId
+            }
+          );
+
+          const rawText = resResult?.text || '';
+          const parsed = parseStrokesFromText(rawText);
+
+          if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 1) {
+            return sendJson(res, 200, {
+              success: true,
+              title: parsed.title || String(userPrompt).trim(),
+              strokes: parsed.strokes,
+              providerUsed: resResult?.providerUsed,
+              modelUsed: resResult?.modelUsed,
+              requestId
+            });
+          }
+          magicErrors.push(`${target.override}: returned invalid or empty strokes JSON`);
+        } catch (mErr: any) {
+          magicErrors.push(`${target.override}: ${mErr?.message || 'failed'}`);
+        }
+      }
+
+      return sendJson(res, 502, {
         success: false,
-        error: 'Magic Pen (Z.ai GLM-4.5-Flash) could not produce valid vector strokes for that prompt.',
-        providerUsed: resResult?.providerUsed || 'zai',
-        modelUsed: resResult?.modelUsed || ZAI_SECONDARY_MODEL_ID,
+        error: `Magic Pen failed: ${magicErrors.join(' | ')}`,
         requestId
       });
     } catch (mErr: any) {
@@ -2327,9 +2350,7 @@ Schema:
       const status = Number(mErr?.status) >= 400 && Number(mErr?.status) < 600 ? Number(mErr.status) : 502;
       return sendJson(res, status, {
         success: false,
-        error: mErr?.message || 'Magic Pen generation failed on Z.ai GLM-4.5-Flash.',
-        providerUsed: 'zai',
-        modelUsed: ZAI_SECONDARY_MODEL_ID,
+        error: mErr?.message || 'Magic Pen generation failed.',
         requestId
       });
     }
@@ -3473,18 +3494,25 @@ Format beautifully in Markdown.`;
         return sendJson(res, 400, { success: false, error: 'Unsupported selection AI action.', requestId });
       }
       const hasImg = Boolean(body?.imageDataUrl && String(body.imageDataUrl).startsWith('data:image/'));
-      const s = body?.selectionSummary || {};
-      const ctxParts = [
-        `Selected objects count: ${s.itemCount ?? 'unknown'}`,
-        s.bounds ? `Bounding box: x=${Math.round(s.bounds.x)}, y=${Math.round(s.bounds.y)}, w=${Math.round(s.bounds.width)}, h=${Math.round(s.bounds.height)}` : '',
-        Array.isArray(s.shapeTypes) && s.shapeTypes.length ? `Shapes: ${s.shapeTypes.join(', ')}` : '',
-        typeof s.strokeCount === 'number' && s.strokeCount > 0 ? `Freehand strokes: ${s.strokeCount}` : '',
-        Array.isArray(s.texts) && s.texts.length ? `Text/labels: ${s.texts.join(' | ')}` : '',
-        Array.isArray(s.svgTitles) && s.svgTitles.length ? `Diagrams: ${s.svgTitles.join(', ')}` : '',
-        Array.isArray(s.scene3DTitles) && s.scene3DTitles.length ? `3D models: ${s.scene3DTitles.join(', ')}` : '',
-        Array.isArray(s.scene3DParts) && s.scene3DParts.length ? `3D parts: ${s.scene3DParts.slice(0, 20).join(', ')}` : '',
-        hasImg ? 'Visual snapshot attached: YES.' : 'Visual snapshot attached: NO (use structured metadata only; never invent unseen pixels).'
-      ].filter(Boolean).join('\n');
+      const s = body?.selectionSummary;
+      const ctxParts =
+        typeof s === 'string'
+          ? [
+              `Selection description: ${s}`,
+              hasImg ? 'Visual snapshot attached: YES.' : 'Visual snapshot attached: NO (use structured metadata only; never invent unseen pixels).'
+            ].join('\n')
+          : [
+              `Selected objects count: ${s?.itemCount ?? 'unknown'}`,
+              s?.bounds ? `Bounding box: x=${Math.round(s.bounds.x)}, y=${Math.round(s.bounds.y)}, w=${Math.round(s.bounds.width)}, h=${Math.round(s.bounds.height)}` : '',
+              Array.isArray(s?.shapeTypes) && s.shapeTypes.length ? `Shapes: ${s.shapeTypes.join(', ')}` : '',
+              typeof s?.strokeCount === 'number' && s.strokeCount > 0 ? `Freehand strokes: ${s.strokeCount}` : '',
+              Array.isArray(s?.texts) && s.texts.length ? `Text/labels: ${s.texts.join(' | ')}` : '',
+              Array.isArray(s?.svgTitles) && s.svgTitles.length ? `Diagrams: ${s.svgTitles.join(', ')}` : '',
+              Array.isArray(s?.scene3DTitles) && s.scene3DTitles.length ? `3D models: ${s.scene3DTitles.join(', ')}` : '',
+              Array.isArray(s?.scene3DParts) && s.scene3DParts.length ? `3D parts: ${s.scene3DParts.slice(0, 20).join(', ')}` : '',
+              s?.description ? `Summary: ${s.description}` : '',
+              hasImg ? 'Visual snapshot attached: YES.' : 'Visual snapshot attached: NO (use structured metadata only; never invent unseen pixels).'
+            ].filter(Boolean).join('\n');
 
       const parseJsonObj = (raw: string) => {
         let c = String(raw || '').trim();
@@ -3497,14 +3525,103 @@ Format beautifully in Markdown.`;
         }
       };
 
+      const callTextFallback = async (sys: string, prm: string, maxTokens = 4096) => {
+        const textTargets: string[] = [];
+        if (getGroqApiKey()) textTargets.push('groq/llama-3.3-70b-versatile');
+        if (getZaiApiKey()) textTargets.push(`zai/${ZAI_SECONDARY_MODEL_ID}`);
+        const errs: string[] = [];
+        for (const t of textTargets) {
+          try {
+            const out = await callRoutedCompletion(prm, sys, [], { modelOverride: t, jsonMode: true, maxTokens, requestId });
+            if (out?.text?.trim()) return out;
+          } catch (e: any) {
+            errs.push(`${t}: ${e?.message || 'failed'}`);
+          }
+        }
+        throw new Error(errs.join(' | ') || 'No text AI provider succeeded.');
+      };
+
       const callSelAI = async (sys: string, prm: string, maxTokens = 4096) => {
-        return await callRoutedCompletion(prm, sys, [], {
-          modelOverride: hasImg ? `zai/${ZAI_VISION_MODEL_ID}` : `zai/${ZAI_SECONDARY_MODEL_ID}`,
-          jsonMode: !hasImg,
-          maxTokens,
-          images: hasImg ? [{ name: 'selection.png', mimeType: 'image/png', data: body.imageDataUrl }] : undefined,
-          requestId
-        });
+        if (!hasImg) {
+          return await callTextFallback(sys, prm, maxTokens);
+        }
+
+        const visionErrors: string[] = [];
+
+        // 1. qwen/qwen3.8-27b on Groq
+        if (getGroqApiKey()) {
+          try {
+            const qOut = await callRoutedCompletion(prm, sys, [], {
+              modelOverride: 'groq/qwen/qwen3.8-27b',
+              jsonMode: false,
+              maxTokens,
+              images: [{ name: 'selection.png', mimeType: 'image/png', data: body.imageDataUrl }],
+              requestId
+            });
+            if (qOut?.text?.trim()) return qOut;
+            visionErrors.push('groq/qwen/qwen3.8-27b: empty response');
+          } catch (qErr: any) {
+            visionErrors.push(`groq/qwen/qwen3.8-27b: ${qErr?.message || 'failed'}`);
+          }
+        } else {
+          visionErrors.push('groq/qwen/qwen3.8-27b: GROQ_API_KEY not configured');
+        }
+
+        // 2. glm-4.6v-flash on Z.ai
+        const zaiKey = getZaiApiKey();
+        if (zaiKey) {
+          try {
+            const zOut = await callRoutedCompletion(prm, sys, [], {
+              modelOverride: `zai/${ZAI_VISION_MODEL_ID}`,
+              jsonMode: false,
+              maxTokens,
+              images: [{ name: 'selection.png', mimeType: 'image/png', data: body.imageDataUrl }],
+              requestId
+            });
+            if (zOut?.text?.trim()) return zOut;
+            visionErrors.push(`${ZAI_VISION_MODEL_ID}: empty response`);
+          } catch (zErr: any) {
+            visionErrors.push(`${ZAI_VISION_MODEL_ID}: ${zErr?.message || 'failed'}`);
+          }
+
+          // 3. glm-ocr at POST https://api.z.ai/api/paas/v4/layout_parsing with model glm-ocr
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 45000);
+            const ocrResp = await fetch(ZAI_LAYOUT_PARSING_URL, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${zaiKey}`,
+                'Content-Type': 'application/json',
+                Accept: 'application/json'
+              },
+              body: JSON.stringify({ model: ZAI_OCR_MODEL_ID, file: body.imageDataUrl }),
+              signal: controller.signal
+            });
+            clearTimeout(timer);
+
+            if (ocrResp.ok) {
+              const ocrJson = await ocrResp.json().catch(() => null);
+              const ocrText = extractServerlessGlmOcrText(ocrJson);
+              const augmented = `${prm}\n\n[GLM-OCR Visual Extraction from Selection Image]:\n${ocrText || '(No text blocks detected by GLM-OCR; use structured canvas metadata above.)'}`;
+              const synth = await callTextFallback(sys, augmented, maxTokens);
+              return {
+                ...synth,
+                providerUsed: 'zai' as const,
+                modelUsed: `${ZAI_OCR_MODEL_ID}+${synth.modelUsed || ZAI_SECONDARY_MODEL_ID}`
+              };
+            } else {
+              const errBody = await ocrResp.text().catch(() => '');
+              visionErrors.push(`glm-ocr HTTP ${ocrResp.status}: ${errBody.slice(0, 180) || ocrResp.statusText}`);
+            }
+          } catch (ocrErr: any) {
+            visionErrors.push(`glm-ocr: ${ocrErr?.message || 'failed'}`);
+          }
+        } else {
+          visionErrors.push('ZAI_API_KEY not configured for glm-4.6v-flash / glm-ocr');
+        }
+
+        throw Object.assign(new Error(`All vision models failed (${visionErrors.join(' | ')})`), { status: 502 });
       };
 
       if (action === 'ask') {
