@@ -346,26 +346,34 @@ If the selection has zero recognizable visual or textual content to animate, set
   }
 
   if (action === 'mindmap') {
-    const systemInstruction = `You are a curriculum concept-mapping architect.
-Analyze the selected whiteboard drawing, text, or diagram and extract its exact hierarchical concept structure as a clean Mind Map.
+    const systemInstruction = `You are an elite visual concept-mapping & knowledge-graph architect.
+Analyze the selected whiteboard drawing, notes, or diagram and extract a rich, hierarchical Mind Map.
 Ground every node strictly in the selected visual/text content.
 Return ONLY valid JSON:
 {
   "title": "Mind Map Title",
   "centralTopic": "Short Central Concept (2-5 words)",
   "centralSubtitle": "Optional short tag (2-5 words)",
+  "centralIcon": "Single relevant emoji e.g. 🧠",
+  "centralShape": "capsule",
+  "layout": "balanced",
+  "palette": "vibrant",
+  "connectorStyle": "organic",
   "branches": [
     {
       "title": "Branch Concept (2-4 words)",
       "summary": "Brief key fact (under 10 words)",
+      "description": "Concise 1-sentence study explanation",
+      "icon": "Single relevant emoji",
+      "shape": "rounded | capsule | ellipse | diamond | hexagon | cloud | document",
       "color": "#38bdf8",
       "children": [
-        { "title": "Sub-node (2-5 words)", "detail": "Concise detail" }
+        { "title": "Sub-node (2-5 words)", "detail": "Concise detail", "icon": "📌", "shape": "capsule" }
       ]
     }
   ]
 }
-Include 3 to 6 main branches and 1 to 3 concise child nodes per branch. Use distinct legible hex colors (#38bdf8, #10b981, #f59e0b, #ec4899, #8b5cf6, #f43f5e).`;
+Include 3 to 7 main branches and 1 to 4 concise child nodes per branch. Use distinct legible hex colors (#38bdf8, #10b981, #f59e0b, #ec4899, #8b5cf6, #f43f5e, #06b6d4).`;
 
     const prompt = `Extract a clean, editable educational Mind Map from this whiteboard selection:\n${contextSummary}`;
     const aiRes = await deps.callAI({
@@ -399,6 +407,11 @@ Include 3 to 6 main branches and 1 to 3 concise child nodes per branch. Use dist
         title: String(parsed.title || parsed.centralTopic),
         centralTopic: String(parsed.centralTopic),
         centralSubtitle: parsed.centralSubtitle ? String(parsed.centralSubtitle) : undefined,
+        centralIcon: parsed.centralIcon ? String(parsed.centralIcon) : undefined,
+        centralShape: parsed.centralShape ? String(parsed.centralShape) : 'capsule',
+        layout: parsed.layout ? String(parsed.layout) : 'balanced',
+        palette: parsed.palette ? String(parsed.palette) : 'vibrant',
+        connectorStyle: parsed.connectorStyle ? String(parsed.connectorStyle) : 'organic',
         branches,
         providerUsed: aiRes.providerUsed || 'zai',
         modelUsed: aiRes.modelUsed || 'glm-4.6v-flash'

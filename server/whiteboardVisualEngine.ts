@@ -756,19 +756,213 @@ function getCuratedScientific3DScene(query: string, id: string): Educational3DSc
 }
 
 /**
+ * Validates and repairs raw 3D scene JSON returned by AI or external sources
+ * so every part has valid shape, bounds, positive dimensions, and hex colors.
+ */
+function repairServerScene3D(raw: any, query: string, fallbackId: string): Educational3DScene | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawParts = Array.isArray(raw.parts) ? raw.parts : [];
+  if (rawParts.length === 0) return null;
+
+  const validShapes = new Set([
+    'box', 'sphere', 'cylinder', 'cone', 'pyramid', 'triangular_prism',
+    'hexagonal_prism', 'capsule', 'torus', 'ring', 'plane', 'dodecahedron',
+    'icosahedron', 'tube', 'helix'
+  ]);
+  const shapeAliases: Record<string, Educational3DPart['shape']> = {
+    cube: 'box', cuboid: 'box', rect: 'box', block: 'box',
+    ball: 'sphere', orb: 'sphere', atom: 'sphere',
+    rod: 'cylinder', shaft: 'cylinder', disc: 'cylinder', disk: 'cylinder',
+    pill: 'capsule', pipe: 'tube', bond: 'tube',
+    spiral: 'helix', coil: 'helix', prism: 'triangular_prism'
+  };
+  const palette = ['#38bdf8', '#818cf8', '#10b981', '#f59e0b', '#f43f5e', '#a855f7', '#06b6d4'];
+
+  const seenIds = new Set<string>();
+  const parts: Educational3DPart[] = rawParts.slice(0, 18).map((p: any, idx: number) => {
+    let pid = String(p?.id || `part_${idx + 1}`).trim() || `part_${idx + 1}`;
+    while (seenIds.has(pid)) pid = `${pid}_${idx + 1}`;
+    seenIds.add(pid);
+
+    const rawShape = String(p?.shape || p?.primitive || 'box').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const shape = (validShapes.has(rawShape) ? rawShape : shapeAliases[rawShape] || 'box') as Educational3DPart['shape'];
+    const pos = Array.isArray(p?.position) ? p.position : [0, 0, 0];
+    const dim = Array.isArray(p?.dimensions) ? p.dimensions : [28, 28, 28];
+    const rot = Array.isArray(p?.rotation) ? p.rotation : [0, 0, 0];
+    const clamp = (n: any, min: number, max: number, fb: number) => {
+      const v = Number(n);
+      return Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : fb;
+    };
+    const hexColor = typeof p?.color === 'string' && /^#[0-9a-f]{3,6}$/i.test(p.color.trim())
+      ? p.color.trim()
+      : palette[idx % palette.length];
+
+    return {
+      id: pid,
+      shape,
+      label: String(p?.label || `Part ${idx + 1}`).slice(0, 68),
+      description: String(p?.description || `${String(p?.label || 'Component')} of ${query}`).slice(0, 200),
+      position: [clamp(pos[0], -140, 140, 0), clamp(pos[1], -140, 140, 0), clamp(pos[2], -140, 140, 0)],
+      dimensions: [clamp(dim[0], 6, 140, 26), clamp(dim[1], 6, 140, 26), clamp(dim[2], 6, 140, 26)],
+      rotation: [clamp(rot[0], -360, 360, 0), clamp(rot[1], -360, 360, 0), clamp(rot[2], -360, 360, 0)],
+      color: hexColor,
+      opacity: clamp(p?.opacity ?? 0.94, 0.15, 1, 0.94),
+      wireframe: Boolean(p?.wireframe),
+      glass: Boolean(p?.glass),
+      ...(p?.emissive ? { emissive: hexColor } : {})
+    };
+  });
+
+  const idSet = new Set(parts.map(p => p.id));
+  const rawConns = Array.isArray(raw.connections) ? raw.connections : [];
+  const connections: Educational3DConnection[] = rawConns
+    .filter((c: any) => c && idSet.has(String(c.fromId)) && idSet.has(String(c.toId)))
+    .map((c: any) => ({
+      fromId: String(c.fromId),
+      toId: String(c.toId),
+      ...(c.label ? { label: String(c.label).slice(0, 48) } : {}),
+      color: typeof c.color === 'string' ? c.color : '#94a3b8'
+    }));
+
+  const allowedTypes = new Set([
+    'biological_tissue', 'organelle', 'anatomical', 'molecular',
+    'physical_system', 'planetary', 'geological', 'geometry', 'science_model', 'infographic_3d'
+  ]);
+
+  return {
+    id: fallbackId,
+    title: String(raw.title || query).slice(0, 80),
+    subtitle: String(raw.subtitle || 'Interactive 3D Educational Model').slice(0, 96),
+    subject: String(raw.subject || 'STEM').slice(0, 40),
+    sceneType: (allowedTypes.has(raw.sceneType) ? raw.sceneType : 'science_model') as Educational3DScene['sceneType'],
+    summary: String(raw.summary || `Interactive 3D spatial model of ${query}`).slice(0, 240),
+    formulas: Array.isArray(raw.formulas) ? raw.formulas.map(String).slice(0, 6) : [],
+    educationalNotes: Array.isArray(raw.educationalNotes) ? raw.educationalNotes.map(String).slice(0, 6) : [],
+    parts,
+    connections,
+    canConvert: true
+  };
+}
+
+/**
  * AI-Powered Subject-Understanding 3D Scene Architecture Pipeline
+ * 1) Checks curated scientific presets when query directly matches (zero latency).
+ * 2) For custom diagrams, sketches, selected board objects, or general STEM topics,
+ *    generates a multi-part structured Educational3DScene via Groq/Z.ai + validation/repair.
  */
 export async function generateEducational3DScene(
   query: string,
-  _sourceContext?: string
+  sourceContext?: string,
+  imageDataUrl?: string
 ): Promise<Educational3DScene | null> {
   const id = 'scene3d_' + Math.random().toString(36).substring(2, 10);
-  const curated = getCuratedScientific3DScene(query, id);
-  if (curated) {
-    return curated;
+  if (!sourceContext && !imageDataUrl) {
+    const curated = getCuratedScientific3DScene(query, id);
+    if (curated) return curated;
   }
 
-  // Arbitrary 3D generation is disabled by policy.
-  // Only verified, scientifically accurate 3D models are returned.
-  return null;
+  const systemInstruction = `You are a STEM 3D Spatial Model Architect for an interactive Three.js educational viewer.
+Convert the requested topic, diagram, or whiteboard sketch into an accurate, multi-part 3D spatial scene JSON.
+STRICT SCHEMA:
+{
+  "title": "Clear Educational Model Title",
+  "subtitle": "Short subtitle highlighting key structures",
+  "subject": "Biology | Chemistry | Physics | Mathematics | Engineering | Geography",
+  "sceneType": "anatomical | organelle | molecular | physical_system | geometry | science_model | infographic_3d",
+  "summary": "2-sentence scientific summary",
+  "formulas": ["Optional key equations"],
+  "educationalNotes": ["Key spatial insight"],
+  "parts": [
+    {
+      "id": "unique_snake_id",
+      "shape": "box | sphere | cylinder | cone | pyramid | triangular_prism | hexagonal_prism | capsule | torus | ring | plane | dodecahedron | icosahedron | helix",
+      "label": "Clear Part Name",
+      "description": "Short 1-sentence scientific role of this part",
+      "position": [x, y, z],
+      "dimensions": [w, h, d],
+      "rotation": [rxDeg, ryDeg, rzDeg],
+      "color": "#hex6",
+      "opacity": 0.94,
+      "glass": false
+    }
+  ],
+  "connections": [
+    { "fromId": "part_1", "toId": "part_2", "label": "Interaction / Flow", "color": "#38bdf8" }
+  ]
+}
+COORDINATE RULES:
+- Center main assembly near [0, 0, 0]; positions strictly within [-95, 95] on x/y/z.
+- Dimensions strictly between [6, 120]. Compose 4 to 12 clearly arranged parts so inner cores use transparent shells or non-overlapping offsets.
+- Output ONLY raw valid JSON (no markdown fences).`;
+
+  const prompt = [
+    `Target Topic / Diagram to Convert to 3D: "${query}"`,
+    sourceContext ? `Whiteboard Selection / Diagram Context:\n${sourceContext.slice(0, 2000)}` : '',
+    imageDataUrl ? 'Analyze the attached whiteboard drawing/diagram snapshot and reconstruct its spatial structures in 3D.' : ''
+  ].filter(Boolean).join('\n\n');
+
+  let parsedImages: { name?: string; mimeType: string; data: string }[] | undefined;
+  if (imageDataUrl && imageDataUrl.startsWith('data:image/')) {
+    const commaIdx = imageDataUrl.indexOf(',');
+    if (commaIdx > 0) {
+      const header = imageDataUrl.slice(5, commaIdx);
+      const mimeType = header.split(';')[0] || 'image/png';
+      const base64Data = imageDataUrl.slice(commaIdx + 1);
+      if (base64Data) {
+        parsedImages = [{ name: 'whiteboard-selection.png', mimeType, data: base64Data }];
+      }
+    }
+  }
+
+  try {
+    const rawText = await generateAICompletion({
+      systemInstruction,
+      prompt,
+      images: parsedImages,
+      modelOverride: parsedImages ? undefined : 'zai/glm-4.5-flash',
+      taskType: 'tool',
+      jsonMode: true,
+      maxTokens: 3200,
+      temperature: 0.25
+    });
+
+    let cleaned = String(rawText || '').trim();
+    if (cleaned.startsWith('```')) {
+      cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+    }
+    const startIdx = cleaned.indexOf('{');
+    const endIdx = cleaned.lastIndexOf('}');
+    if (startIdx >= 0 && endIdx > startIdx) {
+      cleaned = cleaned.slice(startIdx, endIdx + 1);
+    }
+
+    const parsed = JSON.parse(cleaned);
+    const repaired = repairServerScene3D(parsed, query, id);
+    if (repaired) return repaired;
+  } catch (err: any) {
+    console.warn('[Whiteboard 3D] AI synthesis fallback triggered:', err?.message || err);
+  }
+
+  // Fallback check on curated library in case query partially matches even with sourceContext
+  const fallbackCurated = getCuratedScientific3DScene(query, id);
+  if (fallbackCurated) return fallbackCurated;
+
+  // Structured spatial concept diagram fallback so Diagram-to-3D stays helpful instead of dead-ending
+  return repairServerScene3D({
+    title: query,
+    subtitle: '3D Conceptual Structural Breakdown',
+    subject: 'STEM',
+    sceneType: 'infographic_3d',
+    summary: `3D spatial representation built from "${query}". Select any component to inspect details.`,
+    parts: [
+      { id: 'central_core', shape: 'dodecahedron', label: `${query} (Core)`, description: `Primary conceptual/physical hub of ${query}.`, position: [0, 0, 0], dimensions: [44, 44, 44], color: '#38bdf8', opacity: 0.95 },
+      { id: 'input_module', shape: 'cylinder', label: 'Primary Input / Cause', description: 'Initiating force, reactant, or structural input.', position: [-62, 12, 0], dimensions: [24, 38, 24], rotation: [0, 0, 90], color: '#10b981', opacity: 0.94 },
+      { id: 'output_module', shape: 'cone', label: 'Result / Output', description: 'Outcome, product, or emergent response.', position: [62, 12, 0], dimensions: [28, 38, 28], rotation: [0, 0, -90], color: '#f59e0b', opacity: 0.94 },
+      { id: 'regulatory_ring', shape: 'torus', label: 'System Boundary / Coupling', description: 'Dynamic coupling and feedback loop across the system.', position: [0, 0, 0], dimensions: [88, 10, 88], rotation: [72, 15, 0], color: '#818cf8', opacity: 0.72 }
+    ],
+    connections: [
+      { fromId: 'input_module', toId: 'central_core', label: 'Input Flow', color: '#10b981' },
+      { fromId: 'central_core', toId: 'output_module', label: 'Output Flow', color: '#f59e0b' }
+    ]
+  }, query, id);
 }

@@ -25,7 +25,10 @@ import {
   Grid,
   Box,
   Eye,
-  Camera
+  EyeOff,
+  Camera,
+  ListChecks,
+  Check
 } from 'lucide-react';
 
 export interface Educational3DPart {
@@ -84,7 +87,15 @@ interface InteractiveThreeDViewerProps {
   height?: number | string;
   interactive?: boolean;
   autoSpinDefault?: boolean;
+  initialHiddenPartIds?: string[];
   onSnapshot?: (dataUrl: string) => void;
+  onUpdateOnBoard?: (payload: {
+    snapshotDataUrl: string;
+    scene3D: Educational3DScene;
+    hiddenPartIds: string[];
+    explode: number;
+    showLabels: boolean;
+  }) => void;
   onClose?: () => void;
   className?: string;
 }
@@ -117,7 +128,9 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
   height = 440,
   interactive = true,
   autoSpinDefault = false,
+  initialHiddenPartIds,
   onSnapshot,
+  onUpdateOnBoard,
   onClose,
   className = ''
 }) => {
@@ -135,6 +148,8 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
   const [wireframeMode, setWireframeMode] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
+  const [showPartsPanel, setShowPartsPanel] = useState(false);
+  const [hiddenPartIds, setHiddenPartIds] = useState<string[]>(() => initialHiddenPartIds || []);
   const [explodeFactor, setExplodeFactor] = useState(0);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -150,9 +165,26 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
   const panOffset = useRef({ x: 0, y: 0 });
   const isRightClick = useRef(false);
   const partMeshEntries = useRef<{ part: Educational3DPart; mesh: THREE.Mesh; basePos: THREE.Vector3 }[]>([]);
+  const connectionEntries = useRef<{ fromId: string; toId: string; mesh: THREE.Mesh }[]>([]);
+  const hiddenPartIdsRef = useRef<Set<string>>(new Set(initialHiddenPartIds || []));
   const selectedPartIdRef = useRef<string | null>(null);
   const isAutoSpinRef = useRef(isAutoSpin);
   const showLabelsRef = useRef(showLabels);
+
+  useEffect(() => {
+    setHiddenPartIds(initialHiddenPartIds || []);
+  }, [scene?.id, initialHiddenPartIds]);
+
+  useEffect(() => {
+    const hiddenSet = new Set(hiddenPartIds);
+    hiddenPartIdsRef.current = hiddenSet;
+    partMeshEntries.current.forEach(({ part, mesh }) => {
+      mesh.visible = !hiddenSet.has(part.id);
+    });
+    connectionEntries.current.forEach((conn) => {
+      conn.mesh.visible = !hiddenSet.has(conn.fromId) && !hiddenSet.has(conn.toId);
+    });
+  }, [hiddenPartIds]);
 
   useEffect(() => {
     selectedPartIdRef.current = selectedPartId;
@@ -390,6 +422,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
       }
 
       mesh.userData = { partId: part.id || `part_${idx}`, part };
+      mesh.visible = !hiddenPartIdsRef.current.has(part.id || `part_${idx}`);
       meshGroup.add(mesh);
       const entry = {
         part,
@@ -404,6 +437,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
 
     // 6. Connections
     const rawConns = Array.isArray(scene?.connections) ? scene.connections : [];
+    const connList: { fromId: string; toId: string; mesh: THREE.Mesh }[] = [];
     rawConns.forEach((conn) => {
       if (!conn || !conn.fromId || !conn.toId) return;
       const fromObj = partMap.get(conn.fromId);
@@ -430,9 +464,12 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
       const dir = new THREE.Vector3().subVectors(p2, p1).normalize();
       const axis = new THREE.Vector3(0, 1, 0);
       cyl.quaternion.setFromUnitVectors(axis, dir);
+      cyl.visible = !hiddenPartIdsRef.current.has(conn.fromId) && !hiddenPartIdsRef.current.has(conn.toId);
 
       meshGroup.add(cyl);
+      connList.push({ fromId: conn.fromId, toId: conn.toId, mesh: cyl });
     });
+    connectionEntries.current = connList;
 
     // 7. Render Loop & Dynamic Label Projection
     let lastTime = performance.now();
@@ -460,6 +497,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
         const projected: { id: string; label: string; x: number; y: number; visible: boolean }[] = [];
 
         partMeshEntries.current.forEach((entry) => {
+          if (!entry.mesh.visible) return;
           const worldPos = new THREE.Vector3();
           entry.mesh.getWorldPosition(worldPos);
           worldPos.y += 18;
@@ -479,6 +517,8 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
         });
 
         setLabelPositions(projected);
+      } else {
+        setLabelPositions([]);
       }
     };
 
@@ -582,7 +622,7 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           -((e.clientY - rect.top) / rect.height) * 2 + 1
         );
         raycasterRef.current.setFromCamera(ndc, cameraRef.current);
-        const meshes = partMeshEntries.current.map((entry) => entry.mesh);
+        const meshes = partMeshEntries.current.filter((entry) => entry.mesh.visible).map((entry) => entry.mesh);
         const hits = raycasterRef.current.intersectObjects(meshes, false);
         if (hits.length > 0) {
           const hitPartId = String(hits[0].object?.userData?.partId || '');
@@ -613,6 +653,27 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
     if (!rendererRef.current) return;
     const dataUrl = rendererRef.current.domElement.toDataURL('image/png');
     onSnapshot?.(dataUrl);
+  };
+
+  const handleUpdateBoard = () => {
+    if (!rendererRef.current || !onUpdateOnBoard) return;
+    if (sceneRef.current && cameraRef.current) {
+      rendererRef.current.render(sceneRef.current, cameraRef.current);
+    }
+    const snapshotDataUrl = rendererRef.current.domElement.toDataURL('image/png');
+    onUpdateOnBoard({
+      snapshotDataUrl,
+      scene3D: scene,
+      hiddenPartIds,
+      explode: explodeFactor,
+      showLabels
+    });
+  };
+
+  const togglePartVisibility = (partId: string) => {
+    setHiddenPartIds((prev) =>
+      prev.includes(partId) ? prev.filter((id) => id !== partId) : [...prev, partId]
+    );
   };
 
   const selectedPart = scene.parts.find((p) => p.id === selectedPartId);
@@ -712,6 +773,30 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
           </button>
 
           <button
+            onClick={() => setShowPartsPanel(!showPartsPanel)}
+            title="Show/Hide 3D Parts & Layers"
+            className={`p-2 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1 ${
+              showPartsPanel
+                ? 'bg-indigo-600 text-white border border-indigo-400'
+                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            <ListChecks className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline text-[11px]">Parts ({scene.parts.length})</span>
+          </button>
+
+          {onUpdateOnBoard && (
+            <button
+              onClick={handleUpdateBoard}
+              title="Update snapshot and 3D scene on whiteboard"
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition-colors cursor-pointer flex items-center gap-1"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Update on Board</span>
+            </button>
+          )}
+
+          <button
             onClick={() => setIsFullscreen(!isFullscreen)}
             title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
             className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition-colors cursor-pointer"
@@ -732,46 +817,105 @@ export const InteractiveThreeDViewer: React.FC<InteractiveThreeDViewerProps> = (
       </div>
 
       {/* Main 3D Canvas Area */}
-      <div
-        ref={mountRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onWheel={handleWheel}
-        onContextMenu={(e) => e.preventDefault()}
-        className="relative flex-1 w-full h-full cursor-grab active:cursor-grabbing touch-none overflow-hidden"
-      >
-        {/* Spatial 3D Pin Labels Overlay (no backdrop-blur over WebGL) */}
-        {showLabels && (
-          <div className="absolute inset-0 pointer-events-none overflow-hidden">
-            {labelPositions.map((pos) => {
-              if (!pos.visible) return null;
-              const isSelected = pos.id === selectedPartId;
-              return (
-                <div
-                  key={pos.id}
-                  style={{
-                    transform: `translate(${pos.x}px, ${pos.y}px) translate(-50%, -100%)`
-                  }}
-                  className="absolute pointer-events-auto cursor-pointer"
-                  onClick={() => setSelectedPartId(isSelected ? null : pos.id)}
-                >
+      <div className="relative flex-1 flex w-full h-full overflow-hidden">
+        <div
+          ref={mountRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onWheel={handleWheel}
+          onContextMenu={(e) => e.preventDefault()}
+          className="relative flex-1 w-full h-full cursor-grab active:cursor-grabbing touch-none overflow-hidden"
+        >
+          {/* Spatial 3D Pin Labels Overlay (no backdrop-blur over WebGL) */}
+          {showLabels && (
+            <div className="absolute inset-0 pointer-events-none overflow-hidden">
+              {labelPositions.map((pos) => {
+                if (!pos.visible) return null;
+                const isSelected = pos.id === selectedPartId;
+                return (
                   <div
-                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-wide shadow-lg transition-all border ${
+                    key={pos.id}
+                    style={{
+                      transform: `translate(${pos.x}px, ${pos.y}px) translate(-50%, -100%)`
+                    }}
+                    className="absolute pointer-events-auto cursor-pointer"
+                    onClick={() => setSelectedPartId(isSelected ? null : pos.id)}
+                  >
+                    <div
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-wide shadow-lg transition-all border ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-400 scale-105 ring-2 ring-indigo-400/50'
+                          : 'bg-slate-900/95 text-slate-200 border-slate-700 hover:bg-slate-800 hover:border-indigo-500'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-amber-300' : 'bg-indigo-400'}`}
+                      />
+                      <span>{pos.label}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Collapsible Per-Part Visibility & Layer Inspector Panel */}
+        {showPartsPanel && (
+          <div className="w-60 shrink-0 bg-slate-900 border-l border-slate-800 flex flex-col z-20">
+            <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                Parts & Layers
+              </span>
+              {hiddenPartIds.length > 0 && (
+                <button
+                  onClick={() => setHiddenPartIds([])}
+                  className="text-[10px] font-semibold text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                >
+                  Show All ({hiddenPartIds.length} hidden)
+                </button>
+              )}
+            </div>
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {scene.parts.map((part) => {
+                const isHidden = hiddenPartIds.includes(part.id);
+                const isSelected = selectedPartId === part.id;
+                return (
+                  <div
+                    key={part.id}
+                    className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg border text-xs transition-colors ${
                       isSelected
-                        ? 'bg-indigo-600 text-white border-indigo-400 scale-105 ring-2 ring-indigo-400/50'
-                        : 'bg-slate-900/95 text-slate-200 border-slate-700 hover:bg-slate-800 hover:border-indigo-500'
+                        ? 'bg-indigo-600/20 border-indigo-500/60 text-white'
+                        : 'bg-slate-800/70 border-slate-800 text-slate-200 hover:bg-slate-800'
                     }`}
                   >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-amber-300' : 'bg-indigo-400'}`}
-                    />
-                    <span>{pos.label}</span>
+                    <button
+                      onClick={() => setSelectedPartId(isSelected ? null : part.id)}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/20"
+                        style={{ backgroundColor: part.color, opacity: isHidden ? 0.35 : 1 }}
+                      />
+                      <span className={`truncate text-[11px] font-medium ${isHidden ? 'line-through text-slate-500' : ''}`}>
+                        {part.label}
+                      </span>
+                    </button>
+                    <button
+                      onClick={() => togglePartVisibility(part.id)}
+                      title={isHidden ? 'Show part' : 'Hide part'}
+                      className={`p-1 rounded transition-colors cursor-pointer shrink-0 ${
+                        isHidden ? 'text-slate-500 hover:text-slate-200' : 'text-emerald-400 hover:bg-slate-700'
+                      }`}
+                    >
+                      {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

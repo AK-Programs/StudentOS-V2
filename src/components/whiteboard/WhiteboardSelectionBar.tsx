@@ -16,10 +16,20 @@ import {
   Type,
   Copy,
   Trash2,
-  Sliders
+  Sliders,
+  Plus,
+  ChevronRight,
+  ChevronDown,
+  Edit3
 } from 'lucide-react';
 import { ShapeObj, LineObj } from '../Whiteboard2';
 import { SelectionActionTab } from './SelectionAIModal';
+import type {
+  MindMapNodeShape,
+  MindMapPaletteId,
+  MindMapLayoutDirection,
+  MindMapConnectorStyle
+} from '../../lib/whiteboardMindMapLayout';
 
 interface WhiteboardSelectionBarProps {
   selectedIds: { id: string; type: 'shape' | 'line' }[];
@@ -42,6 +52,19 @@ interface WhiteboardSelectionBarProps {
   onEditLabel: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onMindMapAddChild?: (shapeId: string) => void;
+  onMindMapAddSibling?: (shapeId: string) => void;
+  onMindMapToggleCollapse?: (shapeId: string) => void;
+  onMindMapChangeNodeShape?: (shapeId: string, nodeShape: MindMapNodeShape) => void;
+  onMindMapUpdateMapSettings?: (
+    mapId: string,
+    patch: {
+      paletteId?: MindMapPaletteId;
+      layoutDirection?: MindMapLayoutDirection;
+      connectorStyle?: MindMapConnectorStyle;
+    }
+  ) => void;
+  onMindMapEditNode?: (shape: ShapeObj) => void;
 }
 
 export const WhiteboardSelectionBar: React.FC<WhiteboardSelectionBarProps> = ({
@@ -62,7 +85,13 @@ export const WhiteboardSelectionBar: React.FC<WhiteboardSelectionBarProps> = ({
   onToggleLock,
   onEditLabel,
   onDuplicate,
-  onDelete
+  onDelete,
+  onMindMapAddChild,
+  onMindMapAddSibling,
+  onMindMapToggleCollapse,
+  onMindMapChangeNodeShape,
+  onMindMapUpdateMapSettings,
+  onMindMapEditNode
 }) => {
   if (selectedIds.length === 0) return null;
 
@@ -133,6 +162,17 @@ export const WhiteboardSelectionBar: React.FC<WhiteboardSelectionBarProps> = ({
         <button
           type="button"
           disabled={isRunningAI}
+          onClick={() => onOpenSelectionAI('3d')}
+          className="h-9 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+          title="Convert selected drawing into an interactive 3D WebGL model"
+        >
+          <Rotate3d className="w-3.5 h-3.5" />
+          <span>Convert to 3D</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={isRunningAI}
           onClick={() => onOpenSelectionAI('notes')}
           className="h-9 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
           title="Convert selected drawing into structured study notes"
@@ -141,6 +181,131 @@ export const WhiteboardSelectionBar: React.FC<WhiteboardSelectionBarProps> = ({
           <span>Convert to Notes</span>
         </button>
       </div>
+
+      {/* Mind Map Node & Map Controls */}
+      {primaryShape?.mindMapMeta?.role === 'node' && (
+        <div className="flex flex-wrap items-center gap-1.5 border-l border-slate-800 pl-2 text-xs">
+          {onMindMapAddChild && (
+            <button
+              type="button"
+              onClick={() => onMindMapAddChild(primaryShape.id)}
+              className="h-8 px-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 font-semibold flex items-center gap-1 cursor-pointer"
+              title="Add child branch node"
+            >
+              <Plus className="w-3 h-3" /> Child
+            </button>
+          )}
+          {onMindMapAddSibling && primaryShape.mindMapMeta.parentId && (
+            <button
+              type="button"
+              onClick={() => onMindMapAddSibling(primaryShape.id)}
+              className="h-8 px-2 rounded-lg bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/30 font-semibold flex items-center gap-1 cursor-pointer"
+              title="Add sibling node"
+            >
+              <Plus className="w-3 h-3" /> Sibling
+            </button>
+          )}
+          {onMindMapToggleCollapse && (
+            <button
+              type="button"
+              onClick={() => onMindMapToggleCollapse(primaryShape.id)}
+              className="h-8 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold flex items-center gap-1 cursor-pointer"
+              title={primaryShape.mindMapMeta.collapsed ? 'Expand sub-branches' : 'Collapse sub-branches'}
+            >
+              {primaryShape.mindMapMeta.collapsed ? (
+                <ChevronRight className="w-3 h-3 text-amber-300" />
+              ) : (
+                <ChevronDown className="w-3 h-3 text-sky-300" />
+              )}
+              <span>{primaryShape.mindMapMeta.collapsed ? 'Expand' : 'Collapse'}</span>
+            </button>
+          )}
+          {onMindMapChangeNodeShape && (
+            <select
+              value={primaryShape.mindMapMeta.nodeShape || 'rounded'}
+              onChange={(e) =>
+                onMindMapChangeNodeShape(primaryShape.id, e.target.value as MindMapNodeShape)
+              }
+              className="h-8 px-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 text-[11px] font-medium cursor-pointer"
+              title="Node Shape"
+            >
+              <option value="rounded">Rounded</option>
+              <option value="capsule">Capsule</option>
+              <option value="ellipse">Ellipse</option>
+              <option value="circle">Circle</option>
+              <option value="diamond">Diamond</option>
+              <option value="hexagon">Hexagon</option>
+              <option value="cloud">Cloud</option>
+              <option value="document">Document</option>
+              <option value="bracket">Bracket</option>
+            </select>
+          )}
+          {onMindMapUpdateMapSettings && (
+            <>
+              <select
+                value={primaryShape.mindMapMeta.layoutDirection || 'balanced'}
+                onChange={(e) =>
+                  onMindMapUpdateMapSettings(primaryShape.mindMapMeta!.mapId, {
+                    layoutDirection: e.target.value as MindMapLayoutDirection
+                  })
+                }
+                className="h-8 px-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 text-[11px] font-medium cursor-pointer"
+                title="Mind Map Layout"
+              >
+                <option value="balanced">Balanced</option>
+                <option value="radial">Radial</option>
+                <option value="ltr">Left → Right</option>
+                <option value="rtl">Right → Left</option>
+                <option value="ttb">Top → Bottom</option>
+                <option value="btt">Bottom → Top</option>
+              </select>
+              <select
+                value={primaryShape.mindMapMeta.connectorStyle || 'organic'}
+                onChange={(e) =>
+                  onMindMapUpdateMapSettings(primaryShape.mindMapMeta!.mapId, {
+                    connectorStyle: e.target.value as MindMapConnectorStyle
+                  })
+                }
+                className="h-8 px-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 text-[11px] font-medium cursor-pointer"
+                title="Connector Style"
+              >
+                <option value="organic">Organic Curve</option>
+                <option value="bezier">Bezier</option>
+                <option value="elbow">Elbow</option>
+                <option value="straight">Straight</option>
+                <option value="arrow">Directed Arrow</option>
+                <option value="relationship">Dashed Link</option>
+              </select>
+              <select
+                value={primaryShape.mindMapMeta.paletteId || 'vibrant'}
+                onChange={(e) =>
+                  onMindMapUpdateMapSettings(primaryShape.mindMapMeta!.mapId, {
+                    paletteId: e.target.value as MindMapPaletteId
+                  })
+                }
+                className="h-8 px-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 text-[11px] font-medium cursor-pointer"
+                title="Color Palette"
+              >
+                <option value="vibrant">Vibrant</option>
+                <option value="pastel">Pastel</option>
+                <option value="professional">Professional</option>
+                <option value="dark_neon">Dark Neon</option>
+                <option value="nature">Nature</option>
+              </select>
+            </>
+          )}
+          {onMindMapEditNode && (
+            <button
+              type="button"
+              onClick={() => onMindMapEditNode(primaryShape)}
+              className="h-8 px-2 rounded-lg bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 font-semibold flex items-center gap-1 cursor-pointer"
+              title="Edit node title, icon, description, notes & reference link"
+            >
+              <Edit3 className="w-3 h-3" /> Edit Node
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Play/Pause Animated SVG */}
       {primaryShape?.isAnimated && primaryShape.animationSvg && (

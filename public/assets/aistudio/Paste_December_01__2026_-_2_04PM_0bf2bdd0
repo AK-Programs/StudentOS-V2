@@ -1,0 +1,1055 @@
+VEYLENTRA WHITEBOARD — COMPLETE MAJOR UPGRADE
+
+Interactive 3D Learning + Simulation Laboratory + Advanced Mind Maps + Whiteboard Reliability
+
+You are working on Veylentra, an advanced school ERP and educational platform.
+
+Your task is to deliver a major upgrade to the existing Whiteboard. This upgrade has three major pillars:
+
+1. Interactive 3D Learning — convert educational diagrams and concepts into interactive 3D models.
+2. Simulation Laboratory — a complete subject-based 3D and scientific simulation environment accessible through the Whiteboard Preferences/Settings dropdown.
+3. Advanced Mind Maps — transform existing basic mind maps into beautiful, expressive and intelligent visual mind maps.
+
+Additionally, fix all the existing Whiteboard issues described in this prompt.
+
+This is an implementation task, not a planning exercise. Inspect the existing code, make the changes and verify the results.
+
+---
+
+IMPORTANT: DEVELOPMENT INSTRUCTIONS
+
+Work as fast and efficiently as possible
+
+DO EVERYTHING AS FAST AS POSSIBLE. DO NOT WASTE TIME OR CREDITS.
+
+Follow these rules:
+
+1. Inspect the existing architecture efficiently. Do not repeatedly inspect the same files or rediscover the same information.
+2. Reuse existing components, rendering engines, AI integrations, APIs, libraries and database infrastructure wherever possible.
+3. Do not rebuild features that already work.
+4. Do not create unnecessary abstractions, dependencies, APIs or database tables.
+5. Avoid unnecessary AI model calls. Batch related analysis where practical.
+6. Do not spend time producing lengthy plans or documentation before implementation.
+7. Do not ask me questions that can be answered by inspecting the codebase.
+8. Do not stop after implementing UI. Complete the backend, calculations, rendering, persistence and interactions.
+9. Do not replace real functionality with mock data or placeholder animations.
+10. Prioritize correctness, reliability and implementation speed together.
+11. Run focused tests rather than repeatedly executing expensive or unrelated checks.
+12. Do not sacrifice functionality or quality simply to finish faster.
+
+Use the existing project architecture and coding conventions.
+
+Do not expose AI provider credentials in frontend code.
+
+Do not break existing Whiteboard functionality, saved documents, slides, drawing objects or cloud data.
+
+---
+
+MAJOR UPGRADE 1 — INTERACTIVE 3D LEARNING
+
+Objective
+
+Bring back and significantly improve Veylentra's previous Diagram-to-3D Model functionality.
+
+The previous implementation was removed because AI-generated models were not sufficiently accurate. Now implement a more reliable AI-assisted 3D generation system.
+
+Users should be able to turn selected drawings, diagrams, illustrations and written concepts into interactive educational 3D models.
+
+1. Diagram-to-3D generation
+
+Allow users to:
+
+- Select a drawing or diagram and convert it into a 3D model.
+- Select multiple related objects for combined conversion.
+- Generate a model from a text description.
+- Generate a model from an educational concept.
+- Convert scientific illustrations into meaningful 3D structures.
+- Convert existing mind map concepts or supported SVG diagrams into 3D representations.
+
+The AI must analyze the actual selected content, including:
+
+- Visual appearance.
+- Geometry.
+- Text and labels.
+- Relationships between components.
+- Object positions.
+- Relevant educational context.
+
+Do not simply extrude every drawing into a generic object.
+
+2. Reliable AI geometry generation
+
+Build a structured pipeline:
+
+1. Analyze selected content.
+2. Identify the object or scientific concept.
+3. Determine its components and spatial relationships.
+4. Generate a structured 3D scene description.
+5. Validate the geometry parameters.
+6. Build the 3D scene.
+7. Display the result in an interactive viewer.
+8. Allow the user to insert the result into Whiteboard.
+
+Use structured scene data rather than blindly executing AI-generated JavaScript.
+
+Handle malformed geometry through validation, controlled repair and regeneration.
+
+Do not arbitrarily truncate generated geometry or model complexity.
+
+3. Educational 3D model library
+
+Prioritize meaningful models such as:
+
+Biology
+
+- Human heart.
+- Human brain.
+- Human skeleton.
+- Respiratory system.
+- Digestive system.
+- Cell structures.
+- DNA.
+
+Chemistry
+
+- Atomic structures.
+- Molecules.
+- Chemical bonds.
+- Molecular geometry.
+
+Physics
+
+- Mechanical systems.
+- Gears.
+- Pulleys.
+- Machines.
+- Forces and motion structures.
+
+Mathematics
+
+- 3D geometric solids.
+- Coordinate systems.
+- Mathematical surfaces.
+- Spatial transformations.
+
+Preserve scientific meaning and reasonable proportions.
+
+Clearly distinguish illustrative models from scientifically precise models when necessary.
+
+4. Interactive 3D viewer
+
+Implement:
+
+- Rotate.
+- Zoom.
+- Pan.
+- Reset camera.
+- Fullscreen.
+- Select individual components.
+- Highlight components.
+- Toggle visibility.
+- Inspect component descriptions.
+- Display labels.
+- Explode supported assemblies.
+- Reassemble models.
+
+5. Whiteboard integration
+
+Generated 3D models must be real Whiteboard objects.
+
+Support:
+
+- Selection.
+- Movement.
+- Resizing.
+- Duplication.
+- Deletion.
+- Editing.
+- Reopening the 3D viewer.
+- Cloud save and load.
+- Persistence of geometry, materials and required assets.
+
+Do not save only a screenshot of the model.
+
+---
+
+MAJOR UPGRADE 2 — VEYLENTRA SIMULATION LABORATORY
+
+THIS IS A MAJOR REDESIGN OF THE SIMULATOR
+
+Do not implement the Simulator as a small floating Whiteboard tool.
+
+It must become a dedicated subject-based educational simulation environment.
+
+The Simulator must be accessible through the existing Preferences/Settings button dropdown in Whiteboard.
+
+Add a clear option:
+
+Simulation Laboratory
+
+Use an appropriate icon and integrate it without breaking existing settings.
+
+When clicked, open the dedicated Simulation Laboratory interface.
+
+1. Simulation Laboratory home screen
+
+Display four main subjects:
+
+- Physics
+- Biology
+- Chemistry
+- Mathematics
+
+Create attractive subject cards with:
+
+- Subject name.
+- Suitable icon or visual.
+- Short description.
+- Number of available simulations.
+- Featured simulations.
+- Explore Subject action.
+
+Below the four subject cards, show a Popular Simulations section containing featured simulations from all four subjects.
+
+The design should be visually engaging, modern and consistent with Veylentra.
+
+Do not use the same plain rectangular design for every element.
+
+2. Subject-specific simulation library
+
+When a subject is selected, open its simulation library.
+
+Provide:
+
+- Search.
+- Topic categories.
+- Featured simulations.
+- Simulation descriptions.
+- Difficulty or academic level.
+- Clear launch action.
+
+Every subject must have AT LEAST 10 genuinely functional simulations.
+
+The initial target is 42 or more functional simulations.
+
+Do not count placeholder cards as completed simulations.
+
+A. PHYSICS — At least 12 simulations
+
+1. Vehicle Motion and Dynamics
+2. Newton's Laws of Motion
+3. Projectile Motion
+4. Free Fall
+5. Friction and Inclined Plane
+6. Pulley and Mechanical Advantage
+7. Collision and Momentum
+8. Circular Motion
+9. Simple Harmonic Motion
+10. Wave Propagation
+11. Electric Circuits and Ohm's Law
+12. Work, Energy and Power
+
+B. BIOLOGY — At least 10 simulations
+
+1. Human Heart and Blood Circulation
+2. Human Respiratory System
+3. Human Digestive System
+4. Human Nervous System
+5. Human Brain Exploration
+6. Cell Structure and Organelles
+7. Cell Division — Mitosis and Meiosis
+8. Photosynthesis
+9. Human Skeletal and Muscular System
+10. DNA Structure and Replication
+
+C. CHEMISTRY — At least 10 simulations
+
+1. Atomic Structure
+2. Electron Configuration
+3. Periodic Table Exploration
+4. Molecular Structure and Bonding
+5. Chemical Reaction Visualization
+6. Balancing Chemical Equations
+7. Acids, Bases and pH
+8. Gas Laws
+9. Reaction Rates and Factors
+10. States of Matter and Phase Changes
+
+D. MATHEMATICS — At least 10 simulations
+
+1. 2D and 3D Geometry
+2. Polynomial Function Explorer
+3. Linear and Quadratic Functions
+4. Trigonometry Visualizer
+5. Coordinate Geometry
+6. Calculus — Differentiation
+7. Calculus — Integration
+8. Probability and Statistics
+9. Vectors and Vector Operations
+10. Matrices and Transformations
+
+All listed simulations must have their own appropriate interactions, calculations and visualizations.
+
+Do not make ten different cards that all launch the same generic simulation.
+
+3. Missing simulation request
+
+At the bottom of each subject's simulation library, include a prominent:
+
+Request a Simulation
+
+Users should be able to request a simulation that is not available.
+
+The request should collect:
+
+- Simulation name.
+- Subject.
+- Description of what should be demonstrated.
+- Optional grade or academic level.
+
+Submit the request through a real backend persistence mechanism.
+
+Reuse existing feedback or request infrastructure if available.
+
+Show a confirmation only after the request is successfully received.
+
+Do not implement a fake request button.
+
+---
+
+4. FULL 3D SIMULATION WORKSPACE
+
+When a user launches a simulation, open a dedicated simulation environment.
+
+The workspace should include:
+
+- Large central interactive scene.
+- Suitable 3D environment when appropriate.
+- Simulation objects.
+- Variable and parameter controls.
+- Live numerical measurements.
+- Graphs where relevant.
+- Play.
+- Pause.
+- Restart.
+- Reset.
+- Simulation speed.
+- Fullscreen.
+- Back navigation.
+
+Use 2D visualizations when they are more scientifically appropriate, but prioritize 3D for spatial and physical simulations.
+
+The scene must respond to actual calculated simulation state.
+
+Do not make the entire system a collection of decorative animations.
+
+---
+
+5. REFERENCE IMPLEMENTATION — VEHICLE MOTION AND DYNAMICS
+
+This should be the first fully implemented simulation and the quality benchmark for the remaining system.
+
+Create a genuine interactive 3D vehicle simulation.
+
+A. 3D environment
+
+Include:
+
+- Road.
+- Ground.
+- Vehicle.
+- Distance markings.
+- Direction indicators.
+- Suitable lighting and shadows.
+- Camera controls.
+- Visible movement and motion trail.
+
+Provide environment selection:
+
+- Straight road.
+- Racing track.
+- Test track.
+- Urban road.
+- Open test environment.
+
+Changing environments must actually change the scene.
+
+Do not use a static image as the environment.
+
+B. Vehicle controls
+
+Provide clear controls:
+
+- Move Forward.
+- Move Backward.
+- Accelerate.
+- Brake.
+- Stop.
+- Reset.
+- Change Direction where supported.
+- Play/Pause.
+
+Support keyboard controls where appropriate.
+
+Controls should apply forces or other meaningful inputs to the simulation model. Do not teleport the vehicle to simulate acceleration.
+
+C. Physical variables
+
+Expose:
+
+- Mass (kg).
+- Speed (m/s).
+- Velocity (m/s).
+- Acceleration (m/s²).
+- Applied force (N).
+- Friction.
+- Braking force.
+- Direction.
+- Time.
+
+The system must use real physics calculations.
+
+For a simplified straight-line simulation, implement a consistent numerical model using Newton's laws and a defined simulation timestep.
+
+For example:
+
+- Increasing mass under the same net force must reduce acceleration.
+- Increasing force must change acceleration.
+- Braking must reduce velocity.
+- Friction must affect motion.
+- Direction must affect vector signs and movement.
+- Displacement must follow the calculated motion.
+
+Clearly distinguish speed from velocity.
+
+State the model's assumptions, including simplified friction, aerodynamic drag or braking where applicable.
+
+D. Live measurement panel
+
+Display:
+
+- Current speed.
+- Velocity and direction.
+- Acceleration.
+- Mass.
+- Net force.
+- Displacement.
+- Elapsed time.
+
+Display actual calculated values.
+
+Add:
+
+- Velocity vector.
+- Acceleration vector.
+- Force vector.
+- Direction indicator.
+- Motion trail.
+
+E. Graphs
+
+Provide synchronized live graphs:
+
+- Position vs Time.
+- Velocity vs Time.
+- Acceleration vs Time.
+- Force vs Time.
+
+Graphs must be generated from actual simulation data.
+
+They must update when the user changes parameters.
+
+F. Add objects and vehicles
+
+Provide Add Object and Add Vehicle.
+
+Allow insertion of:
+
+- Additional vehicles.
+- Boxes.
+- Physical objects.
+- Obstacles.
+- Ramps.
+- Cones.
+- Barriers.
+- Other suitable objects.
+
+Additional vehicles should have configurable properties, including mass, initial velocity and direction.
+
+Users must be able to select and remove objects.
+
+Where collision behaviour is implemented, use a consistent physics model.
+
+G. Camera and environment controls
+
+Include:
+
+- Rotate.
+- Zoom.
+- Pan.
+- Follow vehicle.
+- Reset camera.
+- Camera perspectives.
+- Environment selection.
+- Lighting options where appropriate.
+- Measurement scale display.
+
+Organize advanced controls into suitable panels.
+
+---
+
+6. OTHER SUBJECT SIMULATIONS MUST BE REAL AND INTERACTIVE
+
+Do not reuse the vehicle interface for every subject. Each simulation must use controls and visualizations appropriate to its concept.
+
+Examples of expected implementation quality:
+
+Physics
+
+Projectile Motion
+
+- Launch angle.
+- Initial velocity.
+- Gravity.
+- Launch height.
+- Live trajectory.
+- Horizontal and vertical velocity.
+- Maximum height.
+- Range.
+- Flight time.
+- Relevant graphs.
+
+Newton's Laws
+
+- Mass.
+- Applied force.
+- Opposing force.
+- Net force.
+- Acceleration.
+- Motion visualization.
+- Force vectors.
+
+Electric Circuits
+
+- Battery voltage.
+- Resistance.
+- Current.
+- Add/remove resistors.
+- Series and parallel configurations.
+- Live voltage and current measurements.
+
+Biology
+
+Human Heart
+
+- Interactive 3D anatomical model.
+- Chambers.
+- Valves.
+- Blood-flow direction.
+- Cardiac cycle animation.
+- Selectable components.
+- Explanations.
+
+Cell Structure
+
+- Interactive cell model.
+- Select organelles.
+- Toggle visibility.
+- Component descriptions.
+- Compare supported cell types.
+
+Photosynthesis
+
+- Light intensity.
+- Carbon dioxide.
+- Relevant environmental inputs.
+- Visualize the process.
+- Show scientifically appropriate relationships and outputs.
+
+Chemistry
+
+Atomic Structure
+
+- Change element or atomic number.
+- Show protons and neutrons.
+- Show electron configuration.
+- Use a clearly identified educational representation rather than implying that simplified electron orbits are literal physical trajectories.
+
+Molecular Structure
+
+- Add and inspect atoms.
+- Show bonds.
+- Display molecular geometry.
+- Rotate and inspect 3D molecules.
+- Show chemical formula.
+
+Gas Laws
+
+- Adjust pressure, volume and temperature.
+- Visualize particle motion.
+- Calculate relevant relationships.
+- Update measurements and graphs.
+
+Mathematics
+
+Polynomial Function Explorer
+
+- Enter polynomials.
+- Change coefficients.
+- Update graphs live.
+- Display roots and intercepts where calculable.
+- Demonstrate transformations.
+
+3D Geometry
+
+- Select solids.
+- Adjust dimensions.
+- Rotate models.
+- Calculate volume and surface area.
+- Show cross-sections.
+
+Calculus
+
+- Select or enter functions.
+- Change evaluation points.
+- Show tangent and derivative.
+- Visualize area under a curve.
+- Demonstrate integration.
+
+All mathematical results must be based on actual calculations.
+
+---
+
+7. SIMULATION ENGINE ARCHITECTURE
+
+Build a reusable simulation registry rather than implementing 42 unrelated components.
+
+Each simulation should define:
+
+- Unique ID.
+- Subject.
+- Name.
+- Description.
+- Category.
+- Academic level where appropriate.
+- Scene type.
+- Initial parameters.
+- Parameter validation.
+- Calculation model.
+- Rendering implementation.
+- Available controls.
+- Live measurements.
+- Graph definitions.
+- Educational explanation.
+
+Keep these concerns separate:
+
+1. Simulation catalog.
+2. Simulation configuration.
+3. Physics, biology, chemistry or mathematics calculation logic.
+4. 2D/3D rendering.
+5. Controls and interactions.
+6. Measurements and graph data.
+7. Persistence.
+
+Use safe, validated simulation configurations.
+
+Never execute arbitrary AI-generated JavaScript.
+
+AI may help interpret requests or generate structured configuration, but calculations and simulation behaviour must use controlled application code.
+
+Use existing rendering libraries wherever suitable.
+
+---
+
+MAJOR UPGRADE 3 — ADVANCED MIND MAP ENGINE
+
+The existing Mind Map feature is already present, but its visual design is too basic. Most nodes are rectangular coloured boxes connected by thin arrows.
+
+Improve the existing implementation rather than creating a duplicate feature.
+
+1. Node shapes
+
+Support:
+
+- Circles.
+- Ellipses.
+- Rounded rectangles.
+- Capsules.
+- Diamonds.
+- Hexagons.
+- Cloud shapes.
+- Document-style nodes.
+- Bracket-style grouping nodes.
+- Other appropriate geometric shapes.
+
+Choose shapes based on their role where possible.
+
+2. Colour system
+
+Create attractive, harmonious and readable colour palettes:
+
+- Soft pastels.
+- Vibrant educational colours.
+- Professional palettes.
+- Dark-mode compatible palettes.
+- Custom colours.
+- Automatic branch colours.
+
+Maintain strong text contrast and avoid chaotic combinations.
+
+3. Advanced connectors
+
+Support:
+
+- Curved organic branches.
+- Bezier connectors.
+- Rounded elbow connectors.
+- Straight connectors.
+- Directional arrows.
+- Relationship connectors.
+
+Connectors must attach to the actual node boundaries.
+
+They must update when nodes move or resize.
+
+Prevent unnecessary crossings and overlapping connectors.
+
+4. Layout engine
+
+Support:
+
+- Radial layout.
+- Left-to-right.
+- Right-to-left.
+- Top-to-bottom.
+- Bottom-to-top.
+- Balanced hierarchical layouts.
+
+Automatically calculate node spacing and connector routing.
+
+Prevent overlaps.
+
+Preserve deliberate user positioning when rearranging a mind map.
+
+5. Rich node capabilities
+
+Nodes should support:
+
+- Title.
+- Description.
+- Icons.
+- Labels.
+- Notes.
+- Links.
+- Images where appropriate.
+- Expand/collapse.
+- Nested child nodes.
+
+Allow users to add, edit, remove, duplicate and reorganize nodes.
+
+6. AI mind map generation
+
+Improve conversion from selected Whiteboard content.
+
+AI must identify:
+
+- Central concept.
+- Primary branches.
+- Secondary concepts.
+- Relationships.
+- Logical hierarchy.
+
+Generate a structured mind map using appropriate shapes, colours and layout.
+
+Preserve the meaning of the original content.
+
+Allow layout regeneration without losing node content.
+
+---
+
+MANDATORY EXISTING WHITEBOARD FIXES
+
+ISSUE 1 — Slide navigation position
+
+Currently, users must open the slides navigation button near the top before accessing Add Slide.
+
+Change this:
+
+- Move slide navigation to the bottom-left.
+- Place a dedicated + Slide button beside it.
+- Keep the main toolbar at bottom-centre.
+- Prevent overlap with the canvas or other controls.
+- Preserve existing slide functionality.
+- Make it responsive.
+
+ISSUE 2 — Contextual sub-toolbar visibility
+
+Currently, sub-toolbars for Pen and other tools can remain visible while the user is drawing.
+
+Fix the behaviour:
+
+- Open the contextual toolbar when its main tool is selected.
+- Hide it when the user clicks outside, changes tools or begins an actual canvas interaction where it obstructs the workspace.
+- Preserve selected tool settings.
+- Reopen it when the user explicitly clicks the corresponding main toolbar option.
+- Apply consistent behaviour to all relevant tools.
+- Do not close it before the selected configuration has been applied.
+
+ISSUE 3 — Cloud autosave and version conflict
+
+Existing cloud Whiteboards currently fail to save modifications with a newer-version conflict error, even when the newer version represents the user's own changes.
+
+Find and fix the actual root cause.
+
+Required behaviour:
+
+1. Load the latest persisted document and revision.
+2. Track document revision consistently.
+3. Autosave modifications into the same existing document.
+4. Do not create duplicate Whiteboards.
+5. Do not treat the client's own previous save as an external conflict.
+6. Prevent stale asynchronous save responses from overwriting newer local state.
+7. Debounce autosave.
+8. Preserve changes made while another save is in progress.
+9. Handle genuine concurrent edits safely.
+10. Show Saving, Saved and Save Failed states.
+11. Retry recoverable failures safely.
+12. Preserve slides, drawings, animations, 3D models and all other document content.
+
+Save button behaviour:
+
+- Hide the manual Save button for already saved cloud Whiteboards.
+- Use autosave for existing documents.
+- Preserve an appropriate first-save flow for new documents.
+- Do not break save-as or document creation.
+
+Test this exact workflow:
+
+- Open an existing cloud Whiteboard.
+- Draw something.
+- Wait for autosave.
+- Verify the same document was updated.
+- Reload the page.
+- Verify the drawing is still present.
+- Make another modification.
+- Verify the next autosave succeeds.
+- Confirm no duplicate document exists.
+
+ISSUE 4 — Touch, stylus and palm input
+
+A. Single-dot drawing during two-finger gestures
+
+Currently, using two fingers to pan or zoom after a single-dot drawing can accidentally create another dot.
+
+Fix pointer and gesture arbitration.
+
+- Distinguish drawing from navigation gestures.
+- A two-finger gesture must never create a drawing dot.
+- Cancel or suppress pending drawing when a second touch pointer is detected.
+- Do not commit a stroke until a valid drawing gesture is established.
+- Preserve legitimate single-dot drawing.
+- Preserve smooth pinch-to-zoom and two-finger panning.
+- Support mouse, touch and stylus.
+
+Inspect pointer capture, event ordering, touch-action and gesture state.
+
+Do not solve this by disabling dot drawing or touch support.
+
+B. Palm rejection and palm eraser
+
+The existing palm/closed-hand interaction intended for erasing is not detecting correctly.
+
+Investigate actual device and browser support.
+
+Use available pointer type, contact geometry, pressure and stylus information where supported.
+
+- Preserve normal stylus writing.
+- Prevent unintended palm input from creating strokes.
+- Implement a configurable fallback when true palm classification is unavailable.
+- Do not claim universal palm detection when hardware/browser support does not exist.
+
+ISSUE 5 — Magic Pen performance
+
+Magic Pen currently takes too long to draw.
+
+Optimize the entire pipeline:
+
+- Request preparation.
+- AI model latency.
+- Response parsing.
+- Stroke conversion.
+- Canvas rendering.
+- Repeated redraws.
+
+Use the existing supported AI integration and GLM-4.5-Flash where appropriate.
+
+Requirements:
+
+- Reduce unnecessary request overhead.
+- Avoid unnecessary sequential operations.
+- Use streaming or progressive rendering if supported.
+- Validate generated output efficiently.
+- Avoid repeated full-canvas redraws.
+- Keep the interface responsive.
+- Show progress.
+- Support cancellation where practical.
+- Preserve drawing quality and sufficient stroke detail.
+
+Do not reduce output quality by arbitrarily truncating strokes.
+
+Measure actual latency before and after.
+
+ADDITIONAL ERASER — SINGLE-RAY AREA ERASER
+
+Add a new eraser mode called Area Eraser.
+
+This must work using a single ray/stroke.
+
+The user should be able to move the ray across drawing content and erase the intersected content.
+
+IMPORTANT:
+
+- Do not use a rectangular selection box.
+- Do not display a rectangle or bounding box.
+- The interaction must be a single ray.
+- Detect actual intersections between the ray and Whiteboard content.
+
+For freehand strokes, erase only intersecting segments where supported.
+
+For shapes, text, images and other objects, apply a predictable intersection policy.
+
+Never erase unrelated content.
+
+Integrate it with undo/redo and cloud autosave.
+
+---
+
+UI/UX INTEGRATION
+
+All new functionality should feel like a unified part of Veylentra.
+
+- Maintain existing Whiteboard design language.
+- Avoid overcrowding the main toolbar.
+- Place Simulation Laboratory inside Preferences/Settings.
+- Make 3D Learning discoverable.
+- Make mind map tools easy to access.
+- Use contextual panels where appropriate.
+- Maintain responsive layouts.
+- Preserve accessibility and keyboard interactions.
+- Ensure the new workspaces function properly on supported devices.
+
+Do not introduce unrelated redesigns.
+
+---
+
+TESTING AND VALIDATION
+
+Do not mark a feature complete merely because its interface appears.
+
+Interactive 3D Learning
+
+- Convert a simple diagram.
+- Convert a multi-component diagram.
+- Validate malformed AI geometry.
+- Test camera controls.
+- Test component selection.
+- Save and reload generated models.
+
+Simulation Laboratory
+
+- Verify all four subjects appear.
+- Verify at least 10 functional simulations per subject.
+- Verify every simulation launches its correct implementation.
+- Test the Vehicle Motion simulation with changing mass, force, acceleration and braking.
+- Verify actual vehicle motion.
+- Verify direction and vector indicators.
+- Verify live graphs use actual data.
+- Test adding and removing vehicles and objects.
+- Test environment and camera controls.
+- Test invalid inputs and boundary conditions.
+- Test relevant biology, chemistry and mathematics interactions.
+
+Mind Maps
+
+- Test all node shapes.
+- Test colour palettes.
+- Test connector attachment.
+- Test every layout direction.
+- Test expand/collapse.
+- Test large mind maps.
+- Verify content survives layout regeneration.
+
+Existing Whiteboard fixes
+
+- Test slide navigation on different screen sizes.
+- Test contextual toolbar visibility.
+- Test repeated autosaves.
+- Test reload persistence.
+- Test concurrent-save conflicts.
+- Test single-dot drawing with two-finger navigation.
+- Test stylus input.
+- Test available palm-rejection behaviour.
+- Test single-ray Area Eraser.
+- Measure Magic Pen performance.
+
+Final checks
+
+Run the relevant:
+
+- TypeScript checks.
+- Lint checks where configured.
+- Unit tests.
+- Integration tests.
+- Production build.
+- Whiteboard regression tests.
+
+Do not claim that tests passed unless they were actually executed.
+
+---
+
+IMPLEMENTATION ORDER
+
+Work in this order:
+
+1. Inspect existing Whiteboard architecture and current features.
+2. Fix cloud autosave/version conflict.
+3. Fix touch, stylus and gesture bugs.
+4. Implement Area Eraser.
+5. Fix slide navigation and contextual toolbar visibility.
+6. Optimize Magic Pen.
+7. Improve existing Mind Map engine.
+8. Implement Interactive 3D Learning.
+9. Build Simulation Laboratory entry through Preferences/Settings.
+10. Build the four-subject catalog and simulation registry.
+11. Implement Vehicle Motion and Dynamics as the reference 3D simulation.
+12. Implement the remaining subject simulations using reusable engines and appropriate visualizations.
+13. Add simulation requests with real persistence.
+14. Integrate, test and optimize the complete system.
+
+Prioritize working implementations over lengthy documentation.
+
+Do not stop after building the catalog UI.
+
+---
+
+FINAL DELIVERY REPORT
+
+After implementation, provide:
+
+1. Features completed.
+2. Existing bugs fixed.
+3. All changed files.
+4. Database migrations, if any.
+5. New dependencies, if any.
+6. AI providers/models used.
+7. Number of genuinely working simulations per subject.
+8. Tests actually executed and their results.
+9. Build and TypeScript results.
+10. Remaining limitations.
+
+Clearly distinguish completed work from partially implemented work.
+
+Do not claim completion of placeholder simulations.
+
+FINAL GOAL: Veylentra Whiteboard must become an advanced educational creation and exploration environment. Teachers should be able to launch a Simulation Laboratory, select a subject, open a real interactive simulation, change its parameters and demonstrate scientific concepts visually. Students should be able to explore 3D educational models, experiment with variables and build beautiful mind maps—all within one reliable Whiteboard experience.

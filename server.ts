@@ -3251,14 +3251,14 @@ app.get('/api/whiteboard/documents/:id', async (req, res) => {
 
 app.post('/api/whiteboard/documents', async (req, res) => {
   const actor: any = await resolveWhiteboardRequestActor(req);
-  const { id, fileName, slides, slideCount, userId, userName, schoolId, expectedUpdatedAt } = req.body || {};
+  const { id, fileName, slides, slideCount, userId, userName, schoolId, expectedUpdatedAt, expectedRevision, clientSessionId } = req.body || {};
   if (!fileName || !Array.isArray(slides)) {
     return res.status(400).json({ success: false, error: 'Document name and slides are required.' });
   }
 
   const docId = String(id || '').trim() || ('wb_doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
   const existingIdx = cloudWhiteboardsMemory.findIndex(d => d.id === docId);
-  const existingDoc = existingIdx >= 0 ? cloudWhiteboardsMemory[existingIdx] : null;
+  const existingDoc: any = existingIdx >= 0 ? cloudWhiteboardsMemory[existingIdx] : null;
 
   if (existingDoc && actor) {
     const isAdmin = actor.role === 'super_admin' || actor.role === 'admin';
@@ -3267,20 +3267,39 @@ app.post('/api/whiteboard/documents', async (req, res) => {
     }
   }
 
-  if (existingDoc && expectedUpdatedAt && existingDoc.updatedAt && String(expectedUpdatedAt) !== String(existingDoc.updatedAt)) {
-    return res.status(409).json({
-      success: false,
-      error: 'A newer version of this whiteboard exists in the cloud.',
-      currentUpdatedAt: existingDoc.updatedAt
-    });
+  // Conflict check: only reject with 409 if ANOTHER session updated to a newer revision
+  const isSameSession = Boolean(clientSessionId && existingDoc?.lastEditorSession && String(clientSessionId) === String(existingDoc.lastEditorSession));
+  const existingRev = Number(existingDoc?.revision || 1);
+  if (existingDoc && !isSameSession) {
+    if (typeof expectedRevision === 'number' && existingRev > expectedRevision) {
+      return res.status(409).json({
+        success: false,
+        error: 'A newer revision of this whiteboard was saved by another session.',
+        currentUpdatedAt: existingDoc.updatedAt,
+        currentRevision: existingRev
+      });
+    }
+    if (typeof expectedRevision !== 'number' && expectedUpdatedAt && existingDoc.updatedAt) {
+      const expMs = Date.parse(String(expectedUpdatedAt));
+      const curMs = Date.parse(String(existingDoc.updatedAt));
+      if (Number.isFinite(expMs) && Number.isFinite(curMs) && curMs - expMs > 2000) {
+        return res.status(409).json({
+          success: false,
+          error: 'A newer version of this whiteboard exists in the cloud.',
+          currentUpdatedAt: existingDoc.updatedAt,
+          currentRevision: existingRev
+        });
+      }
+    }
   }
 
   const now = new Date().toISOString();
   const resolvedOwnerId = String(actor?.id || userId || existingDoc?.userId || 'usr_anonymous');
   const resolvedOwnerName = String(actor?.name || userName || existingDoc?.userName || 'StudentOS User');
   const resolvedSchoolId = String(actor?.schoolId || schoolId || existingDoc?.schoolId || 'school_default');
+  const nextRevision = existingDoc ? existingRev + 1 : 1;
 
-  const newDoc: CloudWhiteboardDocument = {
+  const newDoc: CloudWhiteboardDocument & { revision?: number; lastEditorSession?: string } = {
     id: docId,
     fileName: String(fileName).trim(),
     slideCount: Number(slideCount) || slides.length || 1,
@@ -3289,7 +3308,9 @@ app.post('/api/whiteboard/documents', async (req, res) => {
     userName: resolvedOwnerName,
     schoolId: resolvedSchoolId,
     createdAt: existingDoc?.createdAt || now,
-    updatedAt: now
+    updatedAt: now,
+    revision: nextRevision,
+    ...(clientSessionId ? { lastEditorSession: String(clientSessionId) } : {})
   };
 
   if (existingIdx >= 0) {
@@ -3316,6 +3337,8 @@ app.post('/api/whiteboard/documents', async (req, res) => {
           title: newDoc.fileName,
           document_data: newDoc,
           schema_version: 2,
+          revision: nextRevision,
+          ...(clientSessionId ? { last_editor_session: String(clientSessionId) } : {}),
           updated_at: now
         })
       }).catch(() => null);
@@ -4266,33 +4289,12 @@ app.post('/api/ai/magic-draw', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Prompt is required' });
     }
 
-    const systemInstruction = `You are an expert vector illustrator for an educational whiteboard.
-Generate an accurate, recognizable, and COMPLETELY FINISHED vector drawing for the user's requested prompt: "${String(userPrompt).trim()}".
-Coordinates MUST stay inside a 900x600 design box (x: 40 to 860, y: 40 to 560).
+    const systemInstruction = `Generate compact educational whiteboard vector strokes in JSON inside box x:40..860, y:40..560.
+Use 8 to 26 strokes (curve, polygon, triangle, rect, circle, ellipse, line, arrow, label). Keep labels short.
+Return ONLY valid JSON:
+{"title":"Title","strokes":[{"type":"curve|polygon|triangle|rect|circle|ellipse|line|arrow|label","points":[...],"x":0,"y":0,"width":0,"height":0,"radius":0,"text":"","color":"#hex","size":2,"fill":"transparent"}]}`;
 
-STRICT ACCURACY RULES:
-1. ALWAYS DRAW THE EXACT RECOGNIZABLE SUBJECT requested. Compose complex objects using layered shapes (curves, polygons, triangles, rectangles, circles, ellipses, lines, arrows) and concise labels.
-2. PREFER SMOOTH MULTI-POINT CURVES & FILLED GEOMETRY: Use smooth curve points [x1, y1, x2, y2, ...] and polygon/triangle points for detailed silhouettes, plus circles/ellipses/rects/lines/arrows. Aim for 16 to 48 well-proportioned strokes.
-3. LABELS: Keep labels crisp (size 11-13) positioned cleanly beside parts.
-4. Return ONLY valid JSON. Do not wrap in prose.
-
-Schema:
-{
-  "title": "Clear Descriptive Title",
-  "strokes": [
-    { "type": "curve", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 3, "fill": "transparent" },
-    { "type": "polygon", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 2, "fill": "#hex" },
-    { "type": "triangle", "points": [x1, y1, x2, y2, x3, y3], "color": "#hex", "size": 2, "fill": "#hex" },
-    { "type": "rect", "x": x, "y": y, "width": w, "height": h, "color": "#hex", "size": 2, "fill": "#hex" },
-    { "type": "circle", "x": center_x, "y": center_y, "radius": r, "color": "#hex", "size": 2, "fill": "transparent" },
-    { "type": "ellipse", "x": center_x, "y": center_y, "width": w, "height": h, "color": "#hex", "size": 2, "fill": "transparent" },
-    { "type": "line", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
-    { "type": "arrow", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
-    { "type": "label", "x": x, "y": y, "text": "Part Label", "color": "#hex", "size": 12 }
-  ]
-}`;
-
-    const fullPrompt = `Generate complete detailed vector drawing JSON strokes for: "${String(userPrompt).trim()}"`;
+    const fullPrompt = `Draw: "${String(userPrompt).trim()}"`;
 
     const parseStrokesJson = (rawText: string) => {
       if (!rawText) return null;
@@ -4330,7 +4332,7 @@ Schema:
           prompt: fullPrompt,
           jsonMode: true,
           temperature: 0.2,
-          maxTokens: 2048,
+          maxTokens: 1400,
           taskType: 'tool',
           endpointName: 'MagicDraw',
           modelOverride: override
@@ -4835,25 +4837,208 @@ CRITICAL RULES:
   }
 });
 
-// 3D Educational Object & Selected-Object-to-3D Infographic Generator Endpoint
+// 3D Educational Object & Diagram-to-3D AI Generator Endpoint
 app.post('/api/ai/whiteboard-3d', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
-    const { query, sourceContext } = req.body || {};
-    if (!query) return res.status(400).json({ success: false, error: 'Query is required' });
-    const scene = await generateEducational3DScene(String(query), sourceContext ? String(sourceContext) : undefined);
+    const { query, sourceContext, imageDataUrl, whiteboardDocId, ownerId, schoolId } = req.body || {};
+    if (!query || !String(query).trim()) {
+      return res.status(400).json({ success: false, error: 'Query is required' });
+    }
+    const scene = await generateEducational3DScene(
+      String(query).trim(),
+      sourceContext ? String(sourceContext) : undefined,
+      typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/') ? imageDataUrl : undefined
+    );
     if (!scene) {
-      return res.status(200).json({
+      return res.status(422).json({
         success: false,
         available: false,
-        error: 'This 3D model is not currently in the verified catalog.'
+        error: 'Could not generate a structured 3D model for this topic.'
       });
     }
+
+    // Best-effort persistence to whiteboard_3d_scenes table
+    try {
+      const cfg = getSupabaseServerConfig();
+      if (cfg.url && cfg.key) {
+        const now = new Date().toISOString();
+        await fetch(`${cfg.url}/rest/v1/whiteboard_3d_scenes?on_conflict=id`, {
+          method: 'POST',
+          headers: {
+            apikey: cfg.key,
+            Authorization: `Bearer ${cfg.key}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates'
+          },
+          body: JSON.stringify({
+            id: scene.id,
+            title: scene.title,
+            subject: scene.subject || 'STEM',
+            scene_type: scene.sceneType || 'science_model',
+            source_query: String(query).trim().slice(0, 200),
+            whiteboard_doc_id: whiteboardDocId ? String(whiteboardDocId) : null,
+            owner_id: String(ownerId || 'usr_anonymous'),
+            school_id: String(schoolId || 'school_default'),
+            scene_data: scene,
+            revision: 1,
+            updated_at: now
+          })
+        }).catch(() => null);
+      }
+    } catch {}
+
     return res.status(200).json({ success: true, scene });
   } catch (err: any) {
     console.error('[AI Server] Whiteboard 3D error:', err);
-    return res.status(500).json({ success: false, error: 'Could not generate 3D educational model.' });
+    return res.status(500).json({ success: false, error: err?.message || 'Could not generate 3D educational model.' });
   }
+});
+
+// Veylentra Simulation Laboratory Request Endpoints (DB + global_data fallback + memory)
+const memorySimulationRequests: any[] = [];
+
+app.get('/api/simulation-requests', async (req, res) => {
+  const { subjectArea, requesterId, schoolId, role } = req.query;
+  const isAdmin = role === 'super_admin' || role === 'admin';
+  const combined = new Map<string, any>();
+  memorySimulationRequests.forEach((r) => combined.set(r.id, r));
+
+  try {
+    const cfg = getSupabaseServerConfig();
+    if (cfg.url && cfg.key) {
+      const sRes = await fetch(`${cfg.url}/rest/v1/simulation_requests?select=*&order=created_at.desc&limit=100`, {
+        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` }
+      }).catch(() => null);
+      if (sRes?.ok) {
+        const rows = await sRes.json().catch(() => []);
+        if (Array.isArray(rows)) {
+          rows.forEach((row: any) => {
+            if (row?.id) {
+              combined.set(row.id, {
+                id: row.id,
+                subjectArea: row.subject_area,
+                topic: row.topic,
+                description: row.description,
+                academicLevel: row.academic_level,
+                targetParameters: row.target_parameters || [],
+                requesterId: row.requester_id,
+                requesterName: row.requester_name,
+                requesterRole: row.requester_role,
+                schoolId: row.school_id,
+                schoolName: row.school_name,
+                status: row.status,
+                adminNotes: row.admin_notes,
+                createdAt: row.created_at,
+                updatedAt: row.updated_at,
+              });
+            }
+          });
+        }
+      }
+    }
+  } catch {}
+
+  let list = Array.from(combined.values());
+  if (!isAdmin) {
+    if (requesterId) list = list.filter((r) => !r.requesterId || r.requesterId === String(requesterId) || r.schoolId === String(schoolId || 'school_default'));
+  }
+  if (subjectArea) list = list.filter((r) => r.subjectArea === String(subjectArea));
+  list.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  return res.json({ success: true, count: list.length, requests: list });
+});
+
+app.post('/api/simulation-requests', async (req, res) => {
+  const {
+    subjectArea = 'physics',
+    topic,
+    description = '',
+    academicLevel = 'High School',
+    targetParameters = [],
+    requesterId = 'usr_anonymous',
+    requesterName = 'StudentOS User',
+    requesterRole = 'student',
+    schoolId = 'school_default',
+    schoolName = 'StudentOS Academy',
+  } = req.body || {};
+
+  if (!topic || !String(topic).trim()) {
+    return res.status(400).json({ success: false, error: 'Simulation topic is required.' });
+  }
+
+  const allowedSubjects = new Set(['physics', 'biology', 'chemistry', 'mathematics', 'other']);
+  const cleanSubject = allowedSubjects.has(String(subjectArea).toLowerCase()) ? String(subjectArea).toLowerCase() : 'other';
+  const now = new Date().toISOString();
+  const created = {
+    id: 'simreq_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+    subjectArea: cleanSubject,
+    topic: String(topic).trim().slice(0, 120),
+    description: String(description || '').trim().slice(0, 600),
+    academicLevel: String(academicLevel || 'High School').slice(0, 48),
+    targetParameters: Array.isArray(targetParameters) ? targetParameters.slice(0, 12) : [],
+    requesterId: String(requesterId),
+    requesterName: String(requesterName).slice(0, 80),
+    requesterRole: String(requesterRole).slice(0, 32),
+    schoolId: String(schoolId).slice(0, 64),
+    schoolName: String(schoolName).slice(0, 80),
+    status: 'pending',
+    adminNotes: '',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  memorySimulationRequests.unshift(created);
+  if (memorySimulationRequests.length > 200) memorySimulationRequests.pop();
+
+  try {
+    const cfg = getSupabaseServerConfig();
+    if (cfg.url && cfg.key) {
+      await fetch(`${cfg.url}/rest/v1/simulation_requests?on_conflict=id`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${cfg.key}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify({
+          id: created.id,
+          subject_area: created.subjectArea,
+          topic: created.topic,
+          description: created.description,
+          academic_level: created.academicLevel,
+          target_parameters: created.targetParameters,
+          requester_id: created.requesterId,
+          requester_name: created.requesterName,
+          requester_role: created.requesterRole,
+          school_id: created.schoolId,
+          school_name: created.schoolName,
+          status: created.status,
+          created_at: now,
+          updated_at: now,
+        })
+      }).catch(() => null);
+
+      await fetch(`${cfg.url}/rest/v1/global_data?on_conflict=id`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${cfg.key}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates'
+        },
+        body: JSON.stringify({
+          id: `__sim_req_${created.id}__`,
+          data: created,
+          title: created.topic,
+          subject: created.subjectArea,
+          updated_at: now,
+        })
+      }).catch(() => null);
+    }
+  } catch {}
+
+  return res.json({ success: true, request: created, message: `Simulation request for "${created.topic}" saved.` });
 });
 
 // Controlled Server-Side Web Search Endpoint

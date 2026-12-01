@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   ChevronLeft,
-  ChevronRight,
   ChevronDown,
   Undo2,
   Redo2,
@@ -22,14 +21,17 @@ import {
   Upload,
   FileText,
   Trash2,
-  PanelRight,
   Grid3X3,
   Wand2,
   Check,
-  Pencil
+  Pencil,
+  FlaskConical,
+  Hand
 } from 'lucide-react';
 
 export type CloudSaveStatus = 'idle' | 'saving' | 'saved' | 'failed';
+
+export type PalmInputMode = 'auto_reject' | 'palm_eraser' | 'off';
 
 interface WhiteboardStudioTopBarProps {
   onClose: () => void;
@@ -47,13 +49,8 @@ interface WhiteboardStudioTopBarProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetZoom: () => void;
-  activeSlideIdx: number;
-  slideCount: number;
-  onPrevSlide: () => void;
-  onNextSlide: () => void;
-  thumbnailsOpen: boolean;
-  onToggleThumbnails: () => void;
   onOpenAssets: () => void;
+  onOpenSimulationLab: () => void;
   onOpenCloudBrowser: () => void;
   onOpenSaveModal: () => void;
   moreMenuOpen: boolean;
@@ -75,6 +72,8 @@ interface WhiteboardStudioTopBarProps {
   onToggleSnapToGrid: () => void;
   aiShapeAssistant: boolean;
   onToggleAiShapeAssistant: () => void;
+  palmMode: PalmInputMode;
+  onChangePalmMode: (mode: PalmInputMode) => void;
 }
 
 const PAPER_SHADES = [
@@ -99,13 +98,8 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
   onZoomIn,
   onZoomOut,
   onResetZoom,
-  activeSlideIdx,
-  slideCount,
-  onPrevSlide,
-  onNextSlide,
-  thumbnailsOpen,
-  onToggleThumbnails,
   onOpenAssets,
+  onOpenSimulationLab,
   onOpenCloudBrowser,
   onOpenSaveModal,
   moreMenuOpen,
@@ -126,7 +120,9 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
   snapToGrid,
   onToggleSnapToGrid,
   aiShapeAssistant,
-  onToggleAiShapeAssistant
+  onToggleAiShapeAssistant,
+  palmMode,
+  onChangePalmMode
 }) => {
   const [editingTitle, setEditingTitle] = useState(false);
 
@@ -229,43 +225,6 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
           </button>
         </div>
 
-        {/* Slide Switcher */}
-        <div className="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-0.5">
-          <button
-            type="button"
-            disabled={activeSlideIdx <= 0}
-            onClick={onPrevSlide}
-            className="w-8 h-9 flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-            title="Previous Slide"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleThumbnails}
-            className={`h-9 px-2.5 flex items-center gap-1.5 rounded-lg text-xs font-mono font-semibold transition-colors cursor-pointer ${
-              thumbnailsOpen
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-200 hover:bg-slate-800'
-            }`}
-            title="Toggle Slides Panel"
-          >
-            <PanelRight className="w-3.5 h-3.5" />
-            <span>
-              {activeSlideIdx + 1}/{slideCount}
-            </span>
-          </button>
-          <button
-            type="button"
-            disabled={activeSlideIdx >= slideCount - 1}
-            onClick={onNextSlide}
-            className="w-8 h-9 flex items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
-            title="Next Slide"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-
         {/* Zoom Controls */}
         <div className="hidden lg:flex items-center bg-slate-950 border border-slate-800 rounded-xl p-0.5 font-mono">
           <button
@@ -317,15 +276,17 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
           <span className="hidden xl:inline">Open</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenSaveModal}
-          className="h-10 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
-          title="Save Whiteboard to Cloud"
-        >
-          <Save className="w-4 h-4" />
-          <span className="hidden sm:inline">Save</span>
-        </button>
+        {!activeCloudDocId && (
+          <button
+            type="button"
+            onClick={onOpenSaveModal}
+            className="h-10 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+            title="Save Whiteboard to Cloud"
+          >
+            <Save className="w-4 h-4" />
+            <span className="hidden sm:inline">Save</span>
+          </button>
+        )}
 
         {/* More Options Dropdown */}
         <div className="relative">
@@ -342,6 +303,22 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
 
           {moreMenuOpen && (
             <div className="absolute top-full right-0 mt-2 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-2.5 flex flex-col gap-1 w-64 z-50 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenSimulationLab();
+                  onCloseMoreMenu();
+                }}
+                className="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25 border border-indigo-500/30 font-semibold text-left cursor-pointer mb-1"
+              >
+                <span className="flex items-center gap-2">
+                  <FlaskConical className="w-4 h-4 text-indigo-400" /> Simulation Laboratory
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 font-bold">
+                  42+
+                </span>
+              </button>
+
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Insert & Media
               </div>
@@ -427,6 +404,21 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
                 </span>
                 {aiShapeAssistant && <Check className="w-4 h-4 text-emerald-400" />}
               </button>
+
+              <div className="px-2 py-1 flex items-center justify-between gap-2">
+                <span className="text-slate-300 flex items-center gap-1.5">
+                  <Hand className="w-3.5 h-3.5 text-amber-400" /> Palm Input
+                </span>
+                <select
+                  value={palmMode}
+                  onChange={(e) => onChangePalmMode(e.target.value as PalmInputMode)}
+                  className="bg-slate-950 border border-slate-700 rounded-lg text-xs text-white px-2 py-1 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="auto_reject">Auto Reject</option>
+                  <option value="palm_eraser">Palm Eraser</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
 
               <div className="my-1 border-t border-slate-800" />
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">

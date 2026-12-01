@@ -23,11 +23,13 @@ import {
   Check,
   AlertCircle,
   Globe,
-  Send
+  Send,
+  Rotate3d
 } from 'lucide-react';
 import type { MindMapSpec } from '../../lib/whiteboardMindMapLayout';
+import { InteractiveThreeDViewer, type Educational3DScene } from '../InteractiveThreeDViewer';
 
-export type SelectionActionTab = 'ask' | 'animate' | 'mindmap' | 'notes';
+export type SelectionActionTab = 'ask' | 'animate' | 'mindmap' | 'notes' | '3d';
 
 export interface SelectionRelatedTopic {
   title: string;
@@ -68,9 +70,11 @@ export interface SelectionAIModalProps {
     sections: { heading: string; bullets: string[] }[];
     ambiguities?: string[];
   } | null;
+  scene3DResult?: Educational3DScene | null;
   onInsertAnimation: (svg: string, title: string) => void;
   onInsertMindMap: (spec: MindMapSpec) => void;
   onInsertNotes: (title: string, notesMarkdown: string, sections: { heading: string; bullets: string[] }[]) => void;
+  onInsert3DScene?: (scene: Educational3DScene, snapshotDataUrl?: string) => void;
 }
 
 function buildPreviewSvgDataUrl(rawSvg: string, playing: boolean): string {
@@ -139,9 +143,11 @@ export const SelectionAIModal: React.FC<SelectionAIModalProps> = ({
   animateResult,
   mindMapResult,
   notesResult,
+  scene3DResult,
   onInsertAnimation,
   onInsertMindMap,
-  onInsertNotes
+  onInsertNotes,
+  onInsert3DScene
 }) => {
   const [animPlaying, setAnimPlaying] = useState(true);
   const [animReplayKey, setAnimReplayKey] = useState(0);
@@ -160,6 +166,7 @@ export const SelectionAIModal: React.FC<SelectionAIModalProps> = ({
     { id: 'ask', label: 'Ask to Drawing', icon: <MessageSquare className="w-3.5 h-3.5" /> },
     { id: 'animate', label: 'Animate Drawing', icon: <Sparkles className="w-3.5 h-3.5" /> },
     { id: 'mindmap', label: 'Convert to Mind Map', icon: <GitBranch className="w-3.5 h-3.5" /> },
+    { id: '3d', label: 'Convert to 3D', icon: <Rotate3d className="w-3.5 h-3.5" /> },
     { id: 'notes', label: 'Convert to Notes', icon: <FileText className="w-3.5 h-3.5" /> }
   ];
 
@@ -594,6 +601,67 @@ export const SelectionAIModal: React.FC<SelectionAIModalProps> = ({
                     className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
                   >
                     Generate Notes
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* CONVERT TO INTERACTIVE 3D MODEL */}
+          {activeTab === '3d' && (
+            <div className="space-y-4">
+              {loading && (
+                <div className="p-8 rounded-xl bg-slate-950/60 border border-slate-800 text-center space-y-2">
+                  <div className="w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto" />
+                  <p className="text-xs text-slate-400">Synthesizing structured 3D WebGL geometry &amp; parts from selection...</p>
+                </div>
+              )}
+
+              {!loading && scene3DResult && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-white">{scene3DResult.title}</h4>
+                      <p className="text-xs text-slate-400">
+                        {scene3DResult.subtitle || `${scene3DResult.parts.length} interactive 3D parts`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onInsert3DScene?.(scene3DResult);
+                        onClose();
+                      }}
+                      className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      <span>Insert 3D Model onto Board</span>
+                    </button>
+                  </div>
+
+                  <InteractiveThreeDViewer
+                    scene={scene3DResult}
+                    height={340}
+                    autoSpinDefault={false}
+                    onSnapshot={(snapshotDataUrl) => {
+                      onInsert3DScene?.(scene3DResult, snapshotDataUrl);
+                      onClose();
+                    }}
+                  />
+                </div>
+              )}
+
+              {!loading && !scene3DResult && !error && (
+                <div className="p-6 rounded-xl bg-slate-950/60 border border-slate-800 text-center space-y-3">
+                  <p className="text-xs text-slate-300">
+                    Convert the selected diagram or sketch into an interactive 3D scene with inspectable parts, layers, and exploded view.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onRunAction('3d')}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Generate 3D Model
                   </button>
                 </div>
               )}

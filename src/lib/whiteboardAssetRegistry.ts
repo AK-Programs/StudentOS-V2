@@ -496,6 +496,124 @@ export const VERIFIED_3D_MODELS: VerifiedAssetItem[] = [
         { fromId: 'carbon_center', toId: 'h_back_right', label: 'C–H σ Bond', color: '#94a3b8' }
       ]
     }
+  },
+  {
+    id: 'model_pulley_system',
+    type: '3d',
+    title: 'Compound Pulley & Load System',
+    subtitle: 'Fixed & Movable Sheaves, Tension Rope & Suspended Load',
+    description: 'Interactive 3D mechanical advantage system showing fixed ceiling pulley, movable lower block, tensioned cable, effort end, and suspended mass.',
+    subject: 'Physics',
+    category: 'Mechanics',
+    tags: ['pulley', 'mechanical advantage', 'tension', 'force', 'physics', 'simple machine', 'gears'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <rect x="22" y="10" width="56" height="8" rx="2" fill="#475569"/>
+      <circle cx="50" cy="30" r="12" fill="#38bdf8" stroke="#e0f2fe" stroke-width="2"/>
+      <circle cx="50" cy="64" r="10" fill="#818cf8" stroke="#e0e7ff" stroke-width="2"/>
+      <rect x="40" y="78" width="20" height="14" rx="2" fill="#f59e0b"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_pulley_system',
+      title: 'Compound Pulley & Mechanical Advantage',
+      subtitle: 'MA = 2 Ideal • Tension Distribution • Load Lifting',
+      subject: 'Physics',
+      formulas: ['MA = F_load / F_effort = 2', 'T = mg / 2'],
+      parts: [
+        { id: 'support_beam', label: 'Overhead Support Beam', description: 'Rigid anchor carrying total tension reaction force.', shape: 'box', position: [0, 62, 0], dimensions: [110, 12, 32], color: '#475569', opacity: 0.95 },
+        { id: 'fixed_sheave', label: 'Upper Fixed Pulley Sheave', description: 'Redirects cable direction upward to the anchor point.', shape: 'torus', position: [0, 38, 0], dimensions: [28, 8, 28], rotation: [0, 0, 0], color: '#38bdf8', opacity: 0.96 },
+        { id: 'movable_sheave', label: 'Lower Movable Sheave (2-Strand Lift)', description: 'Rises half the rope pull distance, halving required effort force.', shape: 'torus', position: [0, -10, 0], dimensions: [24, 8, 24], color: '#818cf8', opacity: 0.96 },
+        { id: 'left_rope', label: 'Load-Bearing Cable Left', description: 'Vertical cable segment under tension T.', shape: 'cylinder', position: [-13, 14, 0], dimensions: [4, 52, 4], color: '#e2e8f0', opacity: 0.95 },
+        { id: 'right_rope', label: 'Effort Pull Cable Right', description: 'Pulling strand carrying effort force F = mg / 2.', shape: 'cylinder', position: [13, 14, 0], dimensions: [4, 62, 4], color: '#facc15', opacity: 0.95 },
+        { id: 'suspended_mass', label: 'Suspended Load Mass (m = 20 kg)', description: 'Gravitational load W = mg supported by two cable strands.', shape: 'box', position: [0, -46, 0], dimensions: [38, 30, 34], color: '#f59e0b', opacity: 0.96 }
+      ],
+      connections: [
+        { fromId: 'support_beam', toId: 'fixed_sheave', label: 'Fixed Axle', color: '#94a3b8' },
+        { fromId: 'movable_sheave', toId: 'suspended_mass', label: 'Hook Load', color: '#f59e0b' }
+      ]
+    }
+  },
+  {
+    id: 'model_nacl_lattice',
+    type: '3d',
+    title: 'Sodium Chloride (NaCl) Ionic Lattice',
+    subtitle: 'Face-Centered Cubic Crystal Grid (Na⁺ & Cl⁻)',
+    description: '3D ionic crystal lattice illustrating alternating Sodium cations (Na⁺, purple) and Chloride anions (Cl⁻, emerald) held in a 6-coordinate cubic array.',
+    subject: 'Chemistry',
+    category: 'Crystal Lattice',
+    tags: ['nacl', 'salt', 'ionic', 'crystal', 'lattice', 'chemistry', 'solid', 'bonding'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <line x1="25" y1="25" x2="75" y2="25" stroke="#64748b" stroke-width="2"/>
+      <line x1="25" y1="75" x2="75" y2="75" stroke="#64748b" stroke-width="2"/>
+      <line x1="25" y1="25" x2="25" y2="75" stroke="#64748b" stroke-width="2"/>
+      <line x1="75" y1="25" x2="75" y2="75" stroke="#64748b" stroke-width="2"/>
+      <circle cx="25" cy="25" r="8" fill="#a855f7"/>
+      <circle cx="75" cy="25" r="11" fill="#10b981"/>
+      <circle cx="25" cy="75" r="11" fill="#10b981"/>
+      <circle cx="75" cy="75" r="8" fill="#a855f7"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_nacl_lattice',
+      title: 'Sodium Chloride (NaCl) Crystal Lattice',
+      subtitle: '6:6 Octahedral Coordination • Strong Electrostatic Attraction',
+      subject: 'Chemistry',
+      parts: [
+        { id: 'na_1', label: 'Na⁺ Cation (Corner 1)', shape: 'sphere', position: [-34, 34, 34], dimensions: [18, 18, 18], color: '#a855f7', opacity: 0.96 },
+        { id: 'cl_1', label: 'Cl⁻ Anion (Corner 2)', shape: 'sphere', position: [34, 34, 34], dimensions: [28, 28, 28], color: '#10b981', opacity: 0.94 },
+        { id: 'cl_2', label: 'Cl⁻ Anion (Corner 3)', shape: 'sphere', position: [-34, -34, 34], dimensions: [28, 28, 28], color: '#10b981', opacity: 0.94 },
+        { id: 'na_2', label: 'Na⁺ Cation (Corner 4)', shape: 'sphere', position: [34, -34, 34], dimensions: [18, 18, 18], color: '#a855f7', opacity: 0.96 },
+        { id: 'cl_3', label: 'Cl⁻ Anion (Back 1)', shape: 'sphere', position: [-34, 34, -34], dimensions: [28, 28, 28], color: '#10b981', opacity: 0.94 },
+        { id: 'na_3', label: 'Na⁺ Cation (Back 2)', shape: 'sphere', position: [34, 34, -34], dimensions: [18, 18, 18], color: '#a855f7', opacity: 0.96 },
+        { id: 'na_4', label: 'Na⁺ Cation (Back 3)', shape: 'sphere', position: [-34, -34, -34], dimensions: [18, 18, 18], color: '#a855f7', opacity: 0.96 },
+        { id: 'cl_4', label: 'Cl⁻ Anion (Back 4)', shape: 'sphere', position: [34, -34, -34], dimensions: [28, 28, 28], color: '#10b981', opacity: 0.94 }
+      ],
+      connections: [
+        { fromId: 'na_1', toId: 'cl_1', color: '#94a3b8' },
+        { fromId: 'na_1', toId: 'cl_2', color: '#94a3b8' },
+        { fromId: 'na_1', toId: 'cl_3', color: '#94a3b8' },
+        { fromId: 'cl_1', toId: 'na_2', color: '#94a3b8' },
+        { fromId: 'cl_2', toId: 'na_2', color: '#94a3b8' },
+        { fromId: 'cl_3', toId: 'na_4', color: '#94a3b8' },
+        { fromId: 'na_3', toId: 'cl_4', color: '#94a3b8' },
+        { fromId: 'na_4', toId: 'cl_4', color: '#94a3b8' }
+      ]
+    }
+  },
+  {
+    id: 'model_vectors_3d',
+    type: '3d',
+    title: '3D Cartesian Vector & Cross Product',
+    subtitle: 'Orthogonal Axes (x, y, z), Vector A, Vector B & A × B',
+    description: 'Interactive 3D coordinate system displaying two vectors lying in the x-z plane and their orthogonal right-hand-rule cross product vector A × B.',
+    subject: 'Mathematics',
+    category: 'Linear Algebra',
+    tags: ['vectors', '3d coordinates', 'cross product', 'linear algebra', 'math', 'axes', 'xyz'],
+    thumbnailSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+      <line x1="30" y1="70" x2="80" y2="70" stroke="#ef4444" stroke-width="2.5"/>
+      <line x1="30" y1="70" x2="30" y2="20" stroke="#22c55e" stroke-width="2.5"/>
+      <line x1="30" y1="70" x2="12" y2="85" stroke="#38bdf8" stroke-width="2.5"/>
+      <line x1="30" y1="70" x2="65" y2="35" stroke="#facc15" stroke-width="3.5"/>
+    </svg>`,
+    scene3D: {
+      id: 'scene_vectors_3d',
+      title: '3D Cartesian Basis & Cross Product',
+      subtitle: 'Orthogonal Unit Vectors (î, ĵ, k̂) & A × B',
+      subject: 'Mathematics',
+      formulas: ['|A × B| = |A||B|sin(θ)', 'î × ĵ = k̂'],
+      parts: [
+        { id: 'origin_node', label: 'Origin O(0, 0, 0)', shape: 'sphere', position: [0, 0, 0], dimensions: [14, 14, 14], color: '#f8fafc', opacity: 0.98 },
+        { id: 'axis_x', label: 'X-Axis (+î Unit Basis)', shape: 'cylinder', position: [45, 0, 0], dimensions: [4, 90, 4], rotation: [0, 0, 90], color: '#ef4444', opacity: 0.85 },
+        { id: 'axis_y', label: 'Y-Axis (+ĵ Unit Basis)', shape: 'cylinder', position: [0, 45, 0], dimensions: [4, 90, 4], color: '#22c55e', opacity: 0.85 },
+        { id: 'axis_z', label: 'Z-Axis (+k̂ Unit Basis)', shape: 'cylinder', position: [0, 0, 45], dimensions: [4, 90, 4], rotation: [90, 0, 0], color: '#38bdf8', opacity: 0.85 },
+        { id: 'vec_a_tip', label: 'Vector A Tip (4, 0, 1)', shape: 'cone', position: [56, 0, 14], dimensions: [14, 22, 14], rotation: [0, 0, -90], color: '#facc15', opacity: 0.98 },
+        { id: 'vec_b_tip', label: 'Vector B Tip (1, 0, 4)', shape: 'cone', position: [14, 0, 56], dimensions: [14, 22, 14], rotation: [90, 0, 0], color: '#a855f7', opacity: 0.98 },
+        { id: 'vec_cross_tip', label: 'Cross Product Vector (A × B)', shape: 'cone', position: [0, 62, 0], dimensions: [16, 26, 16], color: '#f43f5e', opacity: 0.98 }
+      ],
+      connections: [
+        { fromId: 'origin_node', toId: 'vec_a_tip', label: 'A', color: '#facc15' },
+        { fromId: 'origin_node', toId: 'vec_b_tip', label: 'B', color: '#a855f7' },
+        { fromId: 'origin_node', toId: 'vec_cross_tip', label: 'A × B', color: '#f43f5e' }
+      ]
+    }
   }
 ];
 

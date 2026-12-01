@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   MousePointer2,
   Hand,
@@ -19,7 +19,8 @@ import {
   Pentagon,
   Hexagon,
   Pencil,
-  Ban
+  Ban,
+  Slash
 } from 'lucide-react';
 
 export type WhiteboardToolType =
@@ -29,6 +30,7 @@ export type WhiteboardToolType =
   | 'highlighter'
   | 'eraser'
   | 'object_eraser'
+  | 'area_eraser'
   | 'select'
   | 'pan'
   | 'shape'
@@ -66,6 +68,8 @@ interface WhiteboardToolRailProps {
   brushSize: number;
   shapeFill: string;
   eraserSize: number;
+  subToolbarOpen: boolean;
+  onSetSubToolbarOpen: (open: boolean) => void;
   onSelectTool: (t: WhiteboardToolType) => void;
   onSelectShape: (s: WhiteboardShapeType) => void;
   onToggleSelectionMode: () => void;
@@ -138,6 +142,8 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
   brushSize,
   shapeFill,
   eraserSize,
+  subToolbarOpen,
+  onSetSubToolbarOpen,
   onSelectTool,
   onSelectShape,
   onToggleSelectionMode,
@@ -148,6 +154,7 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
   onOpenMagicPen
 }) => {
   const [openPopover, setOpenPopover] = useState<'shapes_more' | null>(null);
+  const railWrapperRef = useRef<HTMLDivElement>(null);
 
   const isInkTool =
     tool === 'pen' ||
@@ -155,13 +162,28 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
     tool === 'marker' ||
     tool === 'highlighter' ||
     tool === 'formula_pen';
-  const isEraserTool = tool === 'eraser' || tool === 'object_eraser';
+  const isEraserTool = tool === 'eraser' || tool === 'object_eraser' || tool === 'area_eraser';
   const isShapeTool = tool === 'shape' && shapeType !== 'text';
 
+  useEffect(() => {
+    if (!subToolbarOpen && !openPopover) return;
+    const handleOutsidePointerDown = (e: PointerEvent) => {
+      if (!railWrapperRef.current) return;
+      if (!railWrapperRef.current.contains(e.target as Node)) {
+        onSetSubToolbarOpen(false);
+        setOpenPopover(null);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+    };
+  }, [subToolbarOpen, openPopover, onSetSubToolbarOpen]);
+
   return (
-    <>
-      {/* 1. SUB-CONTROLS DOCK (Opens directly above the bottom tool rail) */}
-      {(isInkTool || isShapeTool || isEraserTool) && (
+    <div ref={railWrapperRef}>
+      {/* 1. CONTEXTUAL SUB-CONTROLS DOCK (Auto-hides on outside click / canvas start; opens on tool tap) */}
+      {subToolbarOpen && (isInkTool || isShapeTool || isEraserTool) && (
         <div
           data-testid="active-tool-controls"
           className="fixed bottom-[68px] sm:bottom-[72px] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-16px)] bg-slate-900/95 border border-slate-700/90 rounded-2xl px-3 py-1.5 shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-center gap-2 text-xs text-slate-200"
@@ -431,35 +453,54 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
                 >
                   Object Eraser
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectTool('area_eraser')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors flex items-center gap-1 ${
+                    tool === 'area_eraser'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                  }`}
+                  title="Draw a single ray across lines and objects to cut/erase intersected parts"
+                >
+                  <Slash className="w-3 h-3" />
+                  Area Eraser (Ray)
+                </button>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Size</span>
-                {[12, 24, 40, 64].map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => onChangeEraserSize(sz)}
-                    className={`px-2 h-6 rounded-md text-[10px] font-mono font-bold flex items-center justify-center cursor-pointer transition-colors ${
-                      eraserSize === sz
-                        ? 'bg-rose-500/25 text-rose-300 border border-rose-400/60'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {sz}
-                  </button>
-                ))}
-                <input
-                  type="range"
-                  min={8}
-                  max={80}
-                  value={eraserSize}
-                  onChange={(e) => onChangeEraserSize(parseInt(e.target.value, 10))}
-                  className="w-20 sm:w-24 accent-rose-500 cursor-pointer"
-                  aria-label="Eraser size"
-                />
-                <span className="text-[11px] font-mono text-rose-300 w-8 text-right">{eraserSize}px</span>
-              </div>
+              {tool === 'area_eraser' ? (
+                <span className="text-[11px] text-rose-300 font-medium px-1">
+                  Draw a single ray to slice intersected strokes & remove hit objects
+                </span>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Size</span>
+                  {[12, 24, 40, 64].map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => onChangeEraserSize(sz)}
+                      className={`px-2 h-6 rounded-md text-[10px] font-mono font-bold flex items-center justify-center cursor-pointer transition-colors ${
+                        eraserSize === sz
+                          ? 'bg-rose-500/25 text-rose-300 border border-rose-400/60'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                  <input
+                    type="range"
+                    min={8}
+                    max={80}
+                    value={eraserSize}
+                    onChange={(e) => onChangeEraserSize(parseInt(e.target.value, 10))}
+                    className="w-20 sm:w-24 accent-rose-500 cursor-pointer"
+                    aria-label="Eraser size"
+                  />
+                  <span className="text-[11px] font-mono text-rose-300 w-8 text-right">{eraserSize}px</span>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -476,6 +517,7 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
             type="button"
             onClick={() => {
               onSelectTool('select');
+              onSetSubToolbarOpen(false);
               setOpenPopover(null);
             }}
             className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
@@ -505,6 +547,7 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
           type="button"
           onClick={() => {
             onSelectTool('pan');
+            onSetSubToolbarOpen(false);
             setOpenPopover(null);
           }}
           className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
@@ -524,7 +567,12 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (!isInkTool) onSelectTool('pen');
+            if (!isInkTool) {
+              onSelectTool('pen');
+              onSetSubToolbarOpen(true);
+            } else {
+              onSetSubToolbarOpen(!subToolbarOpen);
+            }
             setOpenPopover(null);
           }}
           className={`w-10 h-10 shrink-0 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
@@ -554,7 +602,12 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (!isEraserTool) onSelectTool('eraser');
+            if (!isEraserTool) {
+              onSelectTool('eraser');
+              onSetSubToolbarOpen(true);
+            } else {
+              onSetSubToolbarOpen(!subToolbarOpen);
+            }
             setOpenPopover(null);
           }}
           className={`w-10 h-10 shrink-0 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
@@ -562,11 +615,17 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
               ? 'bg-rose-600 text-white shadow-sm'
               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
           }`}
-          title={`Eraser (${eraserSize}px)`}
+          title={tool === 'area_eraser' ? 'Area Eraser (Single Ray)' : `Eraser (${eraserSize}px)`}
           aria-label="Eraser Tool"
         >
-          <Eraser className="w-4 h-4" />
-          <span className="text-[9px] font-mono leading-none opacity-85">{eraserSize}</span>
+          {tool === 'area_eraser' ? (
+            <Slash className="w-4 h-4" />
+          ) : (
+            <Eraser className="w-4 h-4" />
+          )}
+          <span className="text-[9px] font-mono leading-none opacity-85">
+            {tool === 'area_eraser' ? 'RAY' : eraserSize}
+          </span>
         </button>
 
         {/* Shapes & Math Tools */}
@@ -576,6 +635,9 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
             if (!isShapeTool) {
               onSelectTool('shape');
               if (shapeType === 'text') onSelectShape('rect');
+              onSetSubToolbarOpen(true);
+            } else {
+              onSetSubToolbarOpen(!subToolbarOpen);
             }
             setOpenPopover(null);
           }}
@@ -597,6 +659,7 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
           onClick={() => {
             onSelectTool('shape');
             onSelectShape('text');
+            onSetSubToolbarOpen(false);
             setOpenPopover(null);
           }}
           className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
@@ -616,6 +679,7 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
         <button
           type="button"
           onClick={() => {
+            onSetSubToolbarOpen(false);
             setOpenPopover(null);
             onOpenMagicPen();
           }}
@@ -626,6 +690,6 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
           <Sparkles className="w-5 h-5" />
         </button>
       </nav>
-    </>
+    </div>
   );
 };

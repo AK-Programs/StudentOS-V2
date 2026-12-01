@@ -6,7 +6,7 @@ import {
   Transformer as TransformerComp, Image as KonvaImageComp 
 } from 'react-konva';
 import { 
-  ChevronLeft, Sparkles, Maximize2, X
+  ChevronLeft, ChevronRight, Plus, Sparkles, Maximize2, X
 } from 'lucide-react';
 import { InteractiveThreeDViewer, Educational3DScene } from './InteractiveThreeDViewer';
 import { ThreeDLibraryAndRequestModal } from './ThreeDLibraryAndRequestModal';
@@ -16,9 +16,10 @@ import { CloudWhiteboardBrowserModal } from './CloudWhiteboardBrowserModal';
 import { SlideThumbnailsPanel } from './whiteboard/SlideThumbnailsPanel';
 import { AnimatedSvgOverlay } from './whiteboard/AnimatedSvgOverlay';
 import { SelectionAIModal, SelectionActionTab } from './whiteboard/SelectionAIModal';
-import { WhiteboardStudioTopBar, CloudSaveStatus } from './whiteboard/WhiteboardStudioTopBar';
+import { WhiteboardStudioTopBar, CloudSaveStatus, PalmInputMode } from './whiteboard/WhiteboardStudioTopBar';
 import { WhiteboardToolRail, WhiteboardToolType, WhiteboardShapeType } from './whiteboard/WhiteboardToolRail';
 import { WhiteboardSelectionBar } from './whiteboard/WhiteboardSelectionBar';
+import { SimulationLabModal } from './whiteboard/simulation/SimulationLabModal';
 import {
   exportWhiteboardDocumentFile,
   validateAndParseWhiteboardFile,
@@ -30,7 +31,9 @@ import {
 } from '../lib/whiteboardFileManager';
 import {
   applyStrokeEraserToLines,
-  doesCircleIntersectStroke
+  doesCircleIntersectStroke,
+  applyRayAreaEraserToLines,
+  doesRayPolylineIntersectShapeBounds
 } from '../lib/whiteboardEraserGeometry';
 import {
   screenToWorld,
@@ -41,7 +44,19 @@ import {
   expandSelectionWithGroups,
   getSelectionCombinedAABB
 } from '../lib/whiteboardGeometry';
-import { buildEditableMindMapShapes, MindMapSpec } from '../lib/whiteboardMindMapLayout';
+import {
+  buildEditableMindMapShapes,
+  recomputeMindMapConnectors,
+  relayoutExistingMindMap,
+  MIND_MAP_PALETTES,
+  MindMapSpec,
+  MindMapShapeMeta,
+  MindMapNodeShape,
+  MindMapPaletteId,
+  MindMapLayoutDirection,
+  MindMapConnectorStyle
+} from '../lib/whiteboardMindMapLayout';
+import { validateAndRepairScene3D } from '../lib/scene3dSchema';
 import { getClientAuthHeaders } from '../lib/authSession';
 import { searchVerifiedAssets } from '../lib/whiteboardAssetRegistry';
 import { soundService } from '../lib/soundService';
@@ -99,7 +114,7 @@ export interface Scene3DData {
 
 export interface ShapeObj {
   id: string;
-  type: 'rect' | 'square' | 'circle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'pentagon' | 'polygon' | 'star' | 'ruler-15' | 'ruler-30' | 'protractor' | 'compass' | 'setsquare-45' | 'setsquare-30-60' | 'geometry' | 'text' | 'ruler' | 'setsquare' | 'divider' | 'angle-meter' | 'svg_node' | 'mermaid' | 'model_3d';
+  type: 'rect' | 'square' | 'circle' | 'ellipse' | 'triangle' | 'line' | 'arrow' | 'pentagon' | 'polygon' | 'star' | 'ruler-15' | 'ruler-30' | 'protractor' | 'compass' | 'setsquare-45' | 'setsquare-30-60' | 'geometry' | 'text' | 'ruler' | 'setsquare' | 'divider' | 'angle-meter' | 'svg_node' | 'mermaid' | 'model_3d' | 'mindmap_node' | 'mindmap_edge';
   x: number;
   y: number;
   width?: number;
@@ -119,6 +134,7 @@ export interface ShapeObj {
   scaleY?: number;
   rotation?: number;
   scene3D?: Scene3DData;
+  hiddenPartIds?: string[];
   rotX?: number;
   rotY?: number;
   zoom3D?: number;
@@ -128,6 +144,7 @@ export interface ShapeObj {
   animationTitle?: string;
   isAnimated?: boolean;
   isPlaying?: boolean;
+  mindMapMeta?: MindMapShapeMeta;
 }
 
 export interface LineObj {
@@ -515,11 +532,12 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
 
-  // Cloud Document Lifecycle & Autosave State
+  // Cloud Document Lifecycle & Serialized Autosave State
   const [activeCloudDocId, setActiveCloudDocId] = useState<string | null>(null);
   const [cloudDocTitle, setCloudDocTitle] = useState<string>('Untitled Whiteboard');
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | undefined>(undefined);
   const expectedUpdatedAtRef = useRef<string | undefined>(undefined);
+  const expectedRevisionRef = useRef<number | undefined>(undefined);
   useEffect(() => {
     expectedUpdatedAtRef.current = expectedUpdatedAt;
   }, [expectedUpdatedAt]);
@@ -527,6 +545,14 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const [cloudError, setCloudError] = useState<string | null>(null);
   const saveSeqRef = useRef(0);
   const isCloudDirtyRef = useRef(false);
+  const cloudSaveInFlightRef = useRef(false);
+  const pendingCloudSaveRef = useRef(false);
+  const latestSlidesRef = useRef(slides);
+  latestSlidesRef.current = slides;
+  const latestCloudTitleRef = useRef(cloudDocTitle);
+  latestCloudTitleRef.current = cloudDocTitle;
+  const latestCloudDocIdRef = useRef(activeCloudDocId);
+  latestCloudDocIdRef.current = activeCloudDocId;
 
   const [selectedIds, setSelectedIds] = useState<{ id: string; type: 'shape' | 'line' }[]>([]);
   const selectedIdsRef = useRef<{ id: string; type: 'shape' | 'line' }[]>([]);
@@ -551,9 +577,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const marqueeRectRef = useRef<{ visible: boolean; x1: number; y1: number; x2: number; y2: number }>({ visible: false, x1: 0, y1: 0, x2: 0, y2: 0 });
   const isMarqueeSelecting = useRef(false);
 
-  // Interactive Three.js 3D WebGL Scene Studio Modal
+  // Interactive Three.js 3D WebGL Scene Studio Modal & Simulation Lab
   const [interactive3DScene, setInteractive3DScene] = useState<Educational3DScene | null>(null);
   const [active3DShapeId, setActive3DShapeId] = useState<string | null>(null);
+  const [simulationLabOpen, setSimulationLabOpen] = useState(false);
 
   // Contextual Selection AI Studio Modal state
   const [isRunningSelectionAI, setIsRunningSelectionAI] = useState(false);
@@ -583,8 +610,22 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     sections: { heading: string; bullets: string[] }[];
     ambiguities?: string[];
   } | null>(null);
+  const [selection3DResult, setSelection3DResult] = useState<Educational3DScene | null>(null);
+
+  // Mind Map Rich Node Editor Modal state
+  const [mindMapEditModal, setMindMapEditModal] = useState<{
+    open: boolean;
+    shapeId: string;
+    title: string;
+    icon: string;
+    description: string;
+    notes: string;
+    link: string;
+  }>({ open: false, shapeId: '', title: '', icon: '', description: '', notes: '', link: '' });
   
   const [tool, setTool] = useState<WhiteboardToolType>('pen');
+  const [subToolbarOpen, setSubToolbarOpen] = useState<boolean>(false);
+  const [palmMode, setPalmMode] = useState<PalmInputMode>('auto_reject');
   const [shapeType, setShapeType] = useState<WhiteboardShapeType>('rect');
   const [brushColor, setBrushColor] = useState('#ffffff');
   const [brushSize, setBrushSize] = useState(4);
@@ -596,16 +637,25 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const [snapToGrid, setSnapToGrid] = useState<boolean>(false);
   const [aiShapeAssistant, setAiShapeAssistant] = useState<boolean>(false);
   
-  // Active Eraser Visibility & Position (Only shown while an erasing gesture is actively happening)
+  // Active Eraser Visibility & Ray State
   const [isActivelyErasing, setIsActivelyErasing] = useState(false);
   const [activeEraserPos, setActiveEraserPos] = useState<{ x: number; y: number } | null>(null);
+  const [areaEraserRayPoints, setAreaEraserRayPoints] = useState<number[]>([]);
+  const areaEraserRayRef = useRef<number[]>([]);
   const [cloudBrowserOpen, setCloudBrowserOpen] = useState(false);
 
-  // Multi-Touch, Two-Finger Navigation & Palm/Wrist Contact Tracking Engine
+  // Multi-Touch, Two-Finger Navigation, Buffered Single-Touch & Stylus/Palm Rejection Engine
   const lastTouchTimeRef = useRef<number>(0);
+  const lastStylusTimeRef = useRef<number>(0);
   const lastStrokeStartTimeRef = useRef<number>(0);
   const currentDrawingLineIdRef = useRef<string | null>(null);
-  const gestureModeRef = useRef<'idle' | 'drawing' | 'three_finger_erase' | 'palm_erase' | 'two_finger_pinch_pan'>('idle');
+  const pendingTouchStrokeRef = useRef<{
+    line: LineObj;
+    startScreenX: number;
+    startScreenY: number;
+    pointerType: string;
+  } | null>(null);
+  const gestureModeRef = useRef<'idle' | 'drawing' | 'three_finger_erase' | 'palm_erase' | 'two_finger_pinch_pan' | 'area_ray_erase'>('idle');
   const twoFingerTouchRef = useRef<{
     startDist: number;
     startCenter: { x: number; y: number };
@@ -617,6 +667,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   // Formula Pen Handwriting Recognition state & debounce refs
   const formulaStrokeIdsRef = useRef<string[]>([]);
   const formulaConvertTimeoutRef = useRef<any>(null);
+
+  // Magic Pen Cancellation Controller
+  const magicPenAbortRef = useRef<AbortController | null>(null);
 
   // Multi-Object Synchronous Drag Movement
   const dragStartPosMapRef = useRef<Map<string, { x: number; y: number }>>(new Map());
@@ -723,8 +776,16 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       if ((sh.type === 'svg_node' || sh.type === 'model_3d') && !sh.imageObj) {
         let raw = sh.svgRaw || '';
         if (sh.type === 'model_3d' && sh.scene3D) {
+          const hiddenSet = new Set(sh.hiddenPartIds || []);
+          const visibleScene = hiddenSet.size > 0
+            ? {
+                ...sh.scene3D,
+                parts: sh.scene3D.parts.filter(p => !hiddenSet.has(p.id)),
+                connections: (sh.scene3D.connections || []).filter(c => !hiddenSet.has(c.fromId) && !hiddenSet.has(c.toId))
+              }
+            : sh.scene3D;
           raw = renderScene3DToSvg(
-            sh.scene3D,
+            visibleScene,
             sh.rotX ?? 22,
             sh.rotY ?? -32,
             sh.zoom3D ?? 1,
@@ -788,12 +849,14 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const promptText = magicPenModal.prompt.trim();
     if (!promptText) return;
 
+    magicPenAbortRef.current?.abort();
+    const controller = new AbortController();
+    magicPenAbortRef.current = controller;
     setMagicPenModal(prev => ({ ...prev, loading: true, error: null }));
 
     try {
       let rawStrokes: any[] = [];
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 45000);
+      const timeoutId = setTimeout(() => controller.abort(), 35000);
 
       try {
         const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
@@ -818,14 +881,21 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         }
       } catch (fErr: any) {
         clearTimeout(timeoutId);
-        console.warn('[Magic Pen Client Fetch] Timed out or failed:', fErr);
+        if (fErr?.name === 'AbortError' && magicPenAbortRef.current !== controller) {
+          return;
+        }
+        console.warn('[Magic Pen Client Fetch] Cancelled or failed:', fErr);
         setMagicPenModal({
           open: true,
           prompt: promptText,
-          error: fErr?.name === 'AbortError' ? 'Magic Pen timed out. Please try a shorter prompt.' : 'Could not reach Magic Pen service.',
+          error: fErr?.name === 'AbortError' ? 'Magic Pen request cancelled or timed out.' : 'Could not reach Magic Pen service.',
           loading: false
         });
         return;
+      } finally {
+        if (magicPenAbortRef.current === controller) {
+          magicPenAbortRef.current = null;
+        }
       }
 
       if (!rawStrokes || rawStrokes.length < 1) {
@@ -1008,30 +1078,24 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       pushHistory();
 
       const targetSlideIdx = activeSlideIdx;
-      let step = 0;
-      const strokeDelay = Math.max(10, Math.min(35, Math.floor(700 / Math.max(1, drawItems.length))));
-      const animInterval = setInterval(() => {
-        if (step >= drawItems.length) {
-          clearInterval(animInterval);
-          setIsMagicPenDrawing(null);
-          try { soundService.playAchievementSound(); } catch {}
-          return;
-        }
-        const item = drawItems[step];
-        step++;
-        if (!item) return;
-        setSlides(prev => {
-          const next = [...prev];
-          const sl = next[targetSlideIdx];
-          if (!sl) return prev;
-          next[targetSlideIdx] = {
-            ...sl,
-            lines: item.kind === 'line' ? [...sl.lines, item.data] : sl.lines,
-            shapes: item.kind === 'shape' ? [...sl.shapes, item.data] : sl.shapes
-          };
-          return next;
-        });
-      }, strokeDelay);
+      const batchLines = drawItems.filter((i): i is { kind: 'line'; data: LineObj } => i.kind === 'line').map(i => i.data);
+      const batchShapes = drawItems.filter((i): i is { kind: 'shape'; data: ShapeObj } => i.kind === 'shape').map(i => i.data);
+
+      setSlides(prev => {
+        const next = [...prev];
+        const sl = next[targetSlideIdx];
+        if (!sl) return prev;
+        next[targetSlideIdx] = {
+          ...sl,
+          lines: [...sl.lines, ...batchLines],
+          shapes: [...sl.shapes, ...batchShapes]
+        };
+        return next;
+      });
+      setTimeout(() => {
+        setIsMagicPenDrawing(null);
+        try { soundService.playAchievementSound(); } catch {}
+      }, 280);
     } catch (err: any) {
       console.error('Magic Pen drawing error:', err);
       setIsMagicPenDrawing(null);
@@ -1039,10 +1103,73 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
   };
 
-  // Persist locally on every edit and trigger debounced cloud autosave when linked to a cloud doc
+  // Single-flight serialized cloud save mutex eliminating false 409 overlaps
+  const flushCloudSave = useCallback(async (overrideTitle?: string, overrideDocId?: string | null) => {
+    const docId = overrideDocId !== undefined ? overrideDocId : latestCloudDocIdRef.current;
+    if (!docId) return null;
+
+    if (cloudSaveInFlightRef.current) {
+      pendingCloudSaveRef.current = true;
+      return null;
+    }
+
+    cloudSaveInFlightRef.current = true;
+    pendingCloudSaveRef.current = false;
+    setCloudSaveStatus('saving');
+
+    try {
+      const titleToSave = (overrideTitle ?? latestCloudTitleRef.current) || 'Untitled Whiteboard';
+      const res = await saveWhiteboardToCloud(
+        titleToSave,
+        latestSlidesRef.current,
+        currentUser,
+        docId,
+        expectedUpdatedAtRef.current,
+        expectedRevisionRef.current
+      );
+
+      if (res.success && res.document) {
+        isCloudDirtyRef.current = pendingCloudSaveRef.current;
+        if (res.document.id) {
+          latestCloudDocIdRef.current = res.document.id;
+          setActiveCloudDocId(res.document.id);
+        }
+        if (res.document.updatedAt) {
+          expectedUpdatedAtRef.current = res.document.updatedAt;
+          setExpectedUpdatedAt(res.document.updatedAt);
+        }
+        if (typeof res.document.revision === 'number') {
+          expectedRevisionRef.current = res.document.revision;
+        }
+        setCloudSaveStatus('saved');
+        setCloudError(null);
+      } else {
+        if (res.currentUpdatedAt) {
+          expectedUpdatedAtRef.current = res.currentUpdatedAt;
+          setExpectedUpdatedAt(res.currentUpdatedAt);
+        }
+        if (typeof res.currentRevision === 'number') {
+          expectedRevisionRef.current = res.currentRevision;
+        }
+        setCloudSaveStatus('failed');
+        setCloudError(res.error || 'Auto-save failed');
+      }
+      return res;
+    } finally {
+      cloudSaveInFlightRef.current = false;
+      if (pendingCloudSaveRef.current) {
+        pendingCloudSaveRef.current = false;
+        setTimeout(() => {
+          void flushCloudSave();
+        }, 180);
+      }
+    }
+  }, [currentUser]);
+
+  // Persist locally on every edit and trigger serialized debounced cloud autosave when linked to a cloud doc
   useEffect(() => {
     setSaveState('saving');
-    const currentSeq = ++saveSeqRef.current;
+    saveSeqRef.current += 1;
     isCloudDirtyRef.current = true;
 
     const localTimer = setTimeout(() => {
@@ -1063,36 +1190,16 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     let cloudTimer: any = null;
     if (activeCloudDocId) {
       setCloudSaveStatus('saving');
-      cloudTimer = setTimeout(async () => {
-        const res = await saveWhiteboardToCloud(
-          cloudDocTitle || 'Untitled Whiteboard',
-          slides,
-          currentUser,
-          activeCloudDocId,
-          expectedUpdatedAtRef.current
-        );
-        if (currentSeq !== saveSeqRef.current) return;
-        if (res.success && res.document) {
-          isCloudDirtyRef.current = false;
-          setActiveCloudDocId(res.document.id || activeCloudDocId);
-          if (res.document.updatedAt) {
-            expectedUpdatedAtRef.current = res.document.updatedAt;
-            setExpectedUpdatedAt(res.document.updatedAt);
-          }
-          setCloudSaveStatus('saved');
-          setCloudError(null);
-        } else {
-          setCloudSaveStatus('failed');
-          setCloudError(res.error || 'Auto-save failed');
-        }
-      }, 1800);
+      cloudTimer = setTimeout(() => {
+        void flushCloudSave();
+      }, 1500);
     }
 
     return () => {
       clearTimeout(localTimer);
       if (cloudTimer) clearTimeout(cloudTimer);
     };
-  }, [slides, activeCloudDocId, cloudDocTitle]);
+  }, [slides, activeCloudDocId, cloudDocTitle, flushCloudSave]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1137,18 +1244,19 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
   }, [aiTip]);
 
-  // Helper to insert a 3D Educational Object onto the Whiteboard
-  const insert3DModelOnBoard = useCallback((scene: Scene3DData | Educational3DScene, xPos: number = 140, yPos: number = 95) => {
+  // Helper to insert a 3D Educational Object onto the Whiteboard (schema-validated & repaired)
+  const insert3DModelOnBoard = useCallback((scene: Scene3DData | Educational3DScene, xPos: number = 140, yPos: number = 95, overrideSnapshotDataUrl?: string) => {
+    const validatedScene = validateAndRepairScene3D(scene);
     const rotX = 22;
     const rotY = -32;
     const zoom3D = 1;
     const explode3D = 0;
     const showLabels3D = true;
-    const svgStr = sanitizeSvgClient(renderScene3DToSvg(scene, rotX, rotY, zoom3D, explode3D, showLabels3D));
-    if (!svgStr) return;
+    const svgStr = overrideSnapshotDataUrl ? '' : sanitizeSvgClient(renderScene3DToSvg(validatedScene as Scene3DData, rotX, rotY, zoom3D, explode3D, showLabels3D));
+    if (!overrideSnapshotDataUrl && !svgStr) return;
 
     const img = new Image();
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
+    img.src = overrideSnapshotDataUrl || ('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr));
     img.onload = () => {
       const new3DShape: ShapeObj = {
         id: `model3d_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -1159,10 +1267,11 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         height: 410,
         stroke: '#38bdf8',
         strokeWidth: 0,
-        text: scene.title,
+        text: validatedScene.title,
         imageObj: img,
-        svgRaw: svgStr,
-        scene3D: scene,
+        svgRaw: svgStr || undefined,
+        scene3D: validatedScene as Scene3DData,
+        hiddenPartIds: [],
         rotX,
         rotY,
         zoom3D,
@@ -1387,6 +1496,34 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     setIsRunningSelectionAI(true);
     try {
       const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+
+      if (tab === '3d') {
+        const topicPrompt =
+          customPrompt ||
+          selectionAskQuestion ||
+          structuredSummary.description ||
+          structuredSummary.texts.join(' ') ||
+          'Educational 3D scientific model';
+        const res3D = await fetch('/api/ai/whiteboard-3d', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            prompt: topicPrompt,
+            imageDataUrl: snapshot || undefined,
+            selectionSummary: structuredSummary,
+            actorRole: currentUser?.role || 'student'
+          })
+        });
+        const data3D = await res3D.json().catch(() => null);
+        if (!res3D.ok || !data3D?.success || !data3D?.scene) {
+          setSelectionError(data3D?.error || `3D Model AI failed (${res3D.status})`);
+          return;
+        }
+        const repaired3D = validateAndRepairScene3D(data3D.scene);
+        setSelection3DResult(repaired3D as Educational3DScene);
+        return;
+      }
+
       const res = await fetch('/api/ai/whiteboard-selection', {
         method: 'POST',
         headers,
@@ -1422,6 +1559,11 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           title: data.title,
           centralTopic: String(data.centralTopic || 'Concept'),
           centralSubtitle: data.centralSubtitle,
+          centralIcon: data.centralIcon,
+          centralShape: data.centralShape,
+          layout: data.layout,
+          palette: data.palette,
+          connectorStyle: data.connectorStyle,
           branches: Array.isArray(data.branches) ? data.branches : []
         });
       } else if (tab === 'notes') {
@@ -1455,12 +1597,23 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     setSelectionAnimateResult(null);
     setSelectionMindMapResult(null);
     setSelectionNotesResult(null);
+    setSelection3DResult(null);
     setSelectionModalTab(tab);
     setSelectionModalOpen(true);
 
     if (tab !== 'ask') {
       runSelectionAIAction(tab, undefined, imageDataUrl, summary);
     }
+  };
+
+  const handleInsert3DFromSelection = (scene: Educational3DScene, snapshotDataUrl?: string) => {
+    const slide = slides[activeSlideIdx];
+    const box = slide ? getSelectionCombinedAABB(slide, selectedIds) : null;
+    const insertX = box ? Math.round(box.x + box.width + 48) : 140;
+    const insertY = box ? Math.round(box.y) : 95;
+    insert3DModelOnBoard(scene, insertX, insertY, snapshotDataUrl);
+    setSelectionModalOpen(false);
+    setAiTip(`Interactive 3D model added beside your selection: "${scene.title}"`);
   };
 
   const handleInsertAnimatedDiagram = (svg: string, title: string) => {
@@ -1505,7 +1658,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const originX = box ? Math.round(box.x + box.width + 50) : 180;
     const originY = box ? Math.round(box.y + Math.max(80, box.height / 2)) : 240;
 
-    const generated = buildEditableMindMapShapes(spec, originX, originY, 'beside_right');
+    const generated = buildEditableMindMapShapes(spec, originX, originY, spec.layout || 'beside_right');
     if (!generated || generated.length === 0) return;
     pushHistory();
     setSlides(prev => {
@@ -1515,8 +1668,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     });
     setSelectionModalOpen(false);
     setTool('select');
-    setSelectedIds(generated.map(g => ({ id: g.id, type: 'shape' as const })));
-    setAiTip(`Mind map inserted (${generated.length} editable nodes) beside your original selection.`);
+    const centerNode = generated.find(g => g.mindMapMeta?.role === 'node' && g.mindMapMeta?.level === 0);
+    setSelectedIds(centerNode ? [{ id: centerNode.id, type: 'shape' as const }] : generated.map(g => ({ id: g.id, type: 'shape' as const })));
+    setAiTip(`Advanced Mind Map inserted (${generated.filter(g => g.mindMapMeta?.role === 'node').length} editable nodes).`);
   };
 
   const handleInsertNotesFromSelection = (
@@ -2040,10 +2194,15 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         const slide = next[activeSlideIdx];
         if (!slide) return prev;
         const idSet = new Set(dragSelection.map(s => s.id));
+        const affectedMapIds = new Set<string>();
         slide.shapes.forEach(sh => {
           if (idSet.has(sh.id) && !sh.isLocked) {
             sh.x += dx;
             sh.y += dy;
+            if (sh.mindMapMeta?.role === 'node') {
+              sh.mindMapMeta.pinned = true;
+              affectedMapIds.add(sh.mindMapMeta.mapId);
+            }
           }
         });
         slide.lines.forEach(ln => {
@@ -2051,6 +2210,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             ln.x = (ln.x || 0) + dx;
             ln.y = (ln.y || 0) + dy;
           }
+        });
+        affectedMapIds.forEach((mId) => {
+          slide.shapes = recomputeMindMapConnectors(slide.shapes, mId);
         });
         return next;
       });
@@ -2094,7 +2256,73 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
   };
 
+  const executeAreaRayErase = (rayPts: number[]) => {
+    if (!rayPts || rayPts.length < 4) return;
+    const current = slides[activeSlideIdx];
+    if (!current) return;
+    const hitTolerance = Math.max(8, Math.round(eraserSize * 0.45));
+    const { updatedLines, hasModified } = applyRayAreaEraserToLines(current.lines, rayPts, hitTolerance);
+    const deletedNodeIds = new Set<string>();
+    const afterRayShapes = current.shapes.filter((sh) => {
+      const box = getElementWorldAABB(sh, 'shape');
+      const hit = doesRayPolylineIntersectShapeBounds(box, rayPts, hitTolerance, sh.points);
+      if (hit && sh.type === 'mindmap_node') deletedNodeIds.add(sh.id);
+      return !hit;
+    });
+    const remainingShapes = deletedNodeIds.size > 0
+      ? afterRayShapes.filter(sh => !(sh.mindMapMeta?.role === 'connector' && (deletedNodeIds.has(sh.mindMapMeta.fromNodeId || '') || deletedNodeIds.has(sh.mindMapMeta.toNodeId || ''))))
+      : afterRayShapes;
+    const shapesChanged = remainingShapes.length !== current.shapes.length;
+    if (hasModified || shapesChanged) {
+      pushHistory();
+      setSlides(prev => {
+        const next = cloneSlides(prev);
+        next[activeSlideIdx].lines = updatedLines;
+        next[activeSlideIdx].shapes = remainingShapes;
+        return next;
+      });
+    }
+  };
+
+  const commitPendingTouchStroke = () => {
+    const pending = pendingTouchStrokeRef.current;
+    if (!pending) return;
+    pendingTouchStrokeRef.current = null;
+    pushHistory();
+    if (pending.line.tool === 'formula_pen') {
+      formulaStrokeIdsRef.current.push(pending.line.id);
+    }
+    setSlides(prev => {
+      const updated = cloneSlides(prev);
+      updated[activeSlideIdx].lines.push(pending.line);
+      return updated;
+    });
+  };
+
+  const discardPendingOrAccidentalStroke = () => {
+    if (pendingTouchStrokeRef.current) {
+      pendingTouchStrokeRef.current = null;
+    }
+    if (Date.now() - lastStrokeStartTimeRef.current < 450 && currentDrawingLineIdRef.current) {
+      const dropId = currentDrawingLineIdRef.current;
+      setSlides(prev => {
+        const next = cloneSlides(prev);
+        const cur = next[activeSlideIdx];
+        if (cur && cur.lines.length > 0 && cur.lines[cur.lines.length - 1].id === dropId) {
+          cur.lines.pop();
+        }
+        return next;
+      });
+    }
+    currentDrawingLineIdRef.current = null;
+    isDrawing.current = false;
+  };
+
   const handleMouseDown = (e: any) => {
+    // Auto-hide contextual sub-toolbar on any canvas interaction
+    if (subToolbarOpen) setSubToolbarOpen(false);
+    if (moreMenuOpen) setMoreMenuOpen(false);
+
     // Prevent accidental stroke on finger lift right after two-finger gesture
     if (Date.now() - touchLiftCooldownRef.current < 350) {
       return;
@@ -2103,6 +2331,11 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const stage = e.target.getStage();
     const pos = getRelativePointerPosition(stage);
     if (!pos) return;
+
+    // Track stylus input for active stylus-priority palm rejection
+    if (e.evt?.pointerType === 'pen') {
+      lastStylusTimeRef.current = Date.now();
+    }
 
     // Deduplicate synthetic mouse event immediately after touch
     if (e.evt && !e.evt.touches && Date.now() - lastTouchTimeRef.current < 650) {
@@ -2113,23 +2346,16 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       lastTouchTimeRef.current = Date.now();
       const touches = e.evt.touches;
 
-      // 1. Two-finger pinch to zoom & two-finger drag to pan across any tool (pen, selector, etc.)
+      // Track stylus touch on iPadOS/Safari
+      if (touches.length === 1 && (touches[0] as any).touchType === 'stylus') {
+        lastStylusTimeRef.current = Date.now();
+      }
+
+      // 1. Two-finger pinch to zoom & two-finger drag to pan across any tool
       if (touches.length === 2) {
         e.evt.preventDefault?.();
         gestureModeRef.current = 'two_finger_pinch_pan';
-
-        // Discard accidental single-finger stroke started before second finger touched down
-        if (Date.now() - lastStrokeStartTimeRef.current < 450 && currentDrawingLineIdRef.current) {
-          setSlides(prev => {
-            const next = cloneSlides(prev);
-            const cur = next[activeSlideIdx];
-            if (cur && cur.lines.length > 0 && cur.lines[cur.lines.length - 1].id === currentDrawingLineIdRef.current) {
-              cur.lines.pop();
-            }
-            return next;
-          });
-          currentDrawingLineIdRef.current = null;
-        }
+        discardPendingOrAccidentalStroke();
 
         const t0 = touches[0];
         const t1 = touches[1];
@@ -2142,7 +2368,6 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           startScale: stageScale,
           startStagePos: { ...stagePos }
         };
-        isDrawing.current = false;
         return;
       }
 
@@ -2150,18 +2375,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       if (touches.length === 3) {
         e.evt.preventDefault?.();
         gestureModeRef.current = 'three_finger_erase';
-
-        // Discard accidental stroke started by first finger touching down
-        if (Date.now() - lastStrokeStartTimeRef.current < 450 && currentDrawingLineIdRef.current) {
-          setSlides(prev => {
-            const next = cloneSlides(prev);
-            const cur = next[activeSlideIdx];
-            if (cur && cur.lines.length > 0 && cur.lines[cur.lines.length - 1].id === currentDrawingLineIdRef.current) {
-              cur.lines.pop();
-            }
-            return next;
-          });
-        }
+        discardPendingOrAccidentalStroke();
 
         const stagePosVal = { x: stage.x(), y: stage.y() };
         const scale = stage.scaleX();
@@ -2194,17 +2408,66 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         return;
       }
 
-      // 2. Wrist / Palm / Hand contact detection on single touch
-      if (touches.length === 1) {
+      // 3. Palm / Wrist Contact Rejection vs Palm Eraser
+      if (touches.length === 1 && palmMode !== 'off') {
         const t0 = touches[0];
-        const rx = t0.radiusX || (t0 as any).webkitRadiusX || 0;
-        const ry = t0.radiusY || (t0 as any).webkitRadiusY || 0;
-        if (rx >= 20 || ry >= 20) {
-          e.evt.preventDefault?.();
+        const touchType = (t0 as any).touchType;
+        if (touchType !== 'stylus') {
+          const rx = t0.radiusX || (t0 as any).webkitRadiusX || 0;
+          const ry = t0.radiusY || (t0 as any).webkitRadiusY || 0;
+          const isLargeContact = rx >= 18 || ry >= 18;
+          const isStylusSuppression = Date.now() - lastStylusTimeRef.current < 260;
+
+          if (isLargeContact || isStylusSuppression) {
+            e.evt.preventDefault?.();
+            discardPendingOrAccidentalStroke();
+            if (palmMode === 'auto_reject') {
+              gestureModeRef.current = 'idle';
+              return;
+            }
+            if (palmMode === 'palm_eraser' && isLargeContact) {
+              gestureModeRef.current = 'palm_erase';
+              setIsActivelyErasing(true);
+              setActiveEraserPos({ x: pos.x, y: pos.y });
+              const current = slides[activeSlideIdx];
+              if (current) {
+                const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, eraserSize);
+                if (hasModified) {
+                  pushHistory();
+                  hasPushedEraserHistory.current = true;
+                  setSlides(prev => {
+                    const next = cloneSlides(prev);
+                    next[activeSlideIdx].lines = updatedLines;
+                    return next;
+                  });
+                }
+              }
+              eraseAt(pos.x, pos.y);
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    // PointerEvent contact geometry & stylus priority check for palm rejection
+    if (e.evt && e.evt.pointerType === 'touch' && palmMode !== 'off') {
+      const w = e.evt.width || 0;
+      const h = e.evt.height || 0;
+      const isLargePointer = w >= 26 || h >= 26 || (w > 0 && h > 0 && w * h >= 600);
+      const isStylusSuppression = Date.now() - lastStylusTimeRef.current < 260;
+
+      if (isLargePointer || isStylusSuppression) {
+        e.evt.preventDefault?.();
+        discardPendingOrAccidentalStroke();
+        if (palmMode === 'auto_reject') {
+          gestureModeRef.current = 'idle';
+          return;
+        }
+        if (palmMode === 'palm_eraser' && isLargePointer) {
           gestureModeRef.current = 'palm_erase';
           setIsActivelyErasing(true);
           setActiveEraserPos({ x: pos.x, y: pos.y });
-
           const current = slides[activeSlideIdx];
           if (current) {
             const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, eraserSize);
@@ -2224,35 +2487,15 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       }
     }
 
-    // PointerEvent contact geometry for palm/wrist detection
-    if (e.evt && e.evt.pointerType === 'touch') {
-      const w = e.evt.width || 0;
-      const h = e.evt.height || 0;
-      if (w >= 28 || h >= 28 || (w > 0 && h > 0 && w * h >= 650)) {
-        e.evt.preventDefault?.();
-        gestureModeRef.current = 'palm_erase';
-        setIsActivelyErasing(true);
-        setActiveEraserPos({ x: pos.x, y: pos.y });
-
-        const current = slides[activeSlideIdx];
-        if (current) {
-          const { updatedLines, hasModified } = applyStrokeEraserToLines(current.lines, pos.x, pos.y, eraserSize);
-          if (hasModified) {
-            pushHistory();
-            hasPushedEraserHistory.current = true;
-            setSlides(prev => {
-              const next = cloneSlides(prev);
-              next[activeSlideIdx].lines = updatedLines;
-              return next;
-            });
-          }
-        }
-        eraseAt(pos.x, pos.y);
-        return;
-      }
+    if (tool === 'pan') {
+      return;
     }
 
-    if (tool === 'pan') {
+    if (tool === 'area_eraser') {
+      isDrawing.current = true;
+      gestureModeRef.current = 'area_ray_erase';
+      areaEraserRayRef.current = [pos.x, pos.y];
+      setAreaEraserRayPoints([pos.x, pos.y]);
       return;
     }
 
@@ -2328,8 +2571,11 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
       const hitItem = directHitItem || findObjectAtPosition(pos.x, pos.y, slide);
       if (hitItem && slide) {
+        const hitShape = hitItem.type === 'shape' ? slide.shapes.find(s => s.id === hitItem.id) : undefined;
         const isModifier = Boolean(e.evt?.shiftKey || e.evt?.ctrlKey || e.evt?.metaKey);
-        const expanded = expandSelectionWithGroups(slide, [hitItem]);
+        const expanded = hitShape?.type === 'mindmap_node'
+          ? [hitItem]
+          : expandSelectionWithGroups(slide, [hitItem]);
         const alreadySelected = selectedIdsRef.current.some(s => s.id === hitItem.id);
 
         if (isModifier) {
@@ -2383,7 +2629,6 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       return;
     }
 
-    pushHistory();
     isDrawing.current = true;
     
     const normalizeHexColor = (hex: string, alphaHex?: string) => {
@@ -2423,10 +2668,6 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       lastStrokeStartTimeRef.current = Date.now();
       gestureModeRef.current = 'drawing';
 
-      if (tool === 'formula_pen') {
-        formulaStrokeIdsRef.current.push(newLineId);
-      }
-
       const newLine: LineObj = {
         id: newLineId,
         tool,
@@ -2437,12 +2678,33 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         points: [pos.x - 0.25, pos.y, pos.x + 0.25, pos.y],
       };
 
-      setSlides(prev => {
-        const updated = cloneSlides(prev);
-        updated[activeSlideIdx].lines.push(newLine);
-        return updated;
-      });
+      const isSingleTouchNonStylus =
+        Boolean(e.evt?.touches && e.evt.touches.length === 1 && (e.evt.touches[0] as any).touchType !== 'stylus') ||
+        e.evt?.pointerType === 'touch';
+
+      if (isSingleTouchNonStylus) {
+        // Buffer single touch stroke until moved >3.5px or lifted alone, preventing stray dots when 2nd finger lands
+        const scrX = e.evt?.touches?.[0]?.clientX ?? e.evt?.clientX ?? pos.x;
+        const scrY = e.evt?.touches?.[0]?.clientY ?? e.evt?.clientY ?? pos.y;
+        pendingTouchStrokeRef.current = {
+          line: newLine,
+          startScreenX: scrX,
+          startScreenY: scrY,
+          pointerType: e.evt?.pointerType || 'touch'
+        };
+      } else {
+        pushHistory();
+        if (tool === 'formula_pen') {
+          formulaStrokeIdsRef.current.push(newLineId);
+        }
+        setSlides(prev => {
+          const updated = cloneSlides(prev);
+          updated[activeSlideIdx].lines.push(newLine);
+          return updated;
+        });
+      }
     } else if (tool === 'shape') {
+      pushHistory();
       const isMathInstrument =
         shapeType === 'ruler-15' ||
         shapeType === 'ruler-30' ||
@@ -2644,6 +2906,13 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
     if (!point) return;
 
+    if (tool === 'area_eraser') {
+      const nextPts = areaEraserRayRef.current.concat([point.x, point.y]);
+      areaEraserRayRef.current = nextPts;
+      setAreaEraserRayPoints(nextPts);
+      return;
+    }
+
     if (tool === 'object_eraser') {
       setIsActivelyErasing(true);
       setActiveEraserPos(point);
@@ -2681,6 +2950,19 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
 
     if (tool === 'select' || tool === 'pan') return;
+
+    // Promote buffered single-touch stroke once user moves >3.5px on a single touch
+    if (pendingTouchStrokeRef.current) {
+      const pending = pendingTouchStrokeRef.current;
+      const scrX = e.evt?.touches?.[0]?.clientX ?? e.evt?.clientX ?? point.x;
+      const scrY = e.evt?.touches?.[0]?.clientY ?? e.evt?.clientY ?? point.y;
+      const movedPx = Math.hypot(scrX - pending.startScreenX, scrY - pending.startScreenY);
+      pending.line.points.push(point.x, point.y);
+      if (movedPx < 3.5) {
+        return;
+      }
+      commitPendingTouchStroke();
+    }
 
     setSlides(prev => {
       const updated = [...prev];
@@ -2784,8 +3066,26 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       twoFingerTouchRef.current = null;
       gestureModeRef.current = 'idle';
       touchLiftCooldownRef.current = Date.now();
+      pendingTouchStrokeRef.current = null;
       isDrawing.current = false;
       return;
+    }
+
+    // Complete Single-Ray Area Eraser sweep
+    if (gestureModeRef.current === 'area_ray_erase' || tool === 'area_eraser') {
+      if (areaEraserRayRef.current.length >= 4) {
+        executeAreaRayErase(areaEraserRayRef.current);
+      }
+      areaEraserRayRef.current = [];
+      setAreaEraserRayPoints([]);
+      gestureModeRef.current = 'idle';
+      isDrawing.current = false;
+      return;
+    }
+
+    // Promote single-finger tap dot ONLY if pointer lifted cleanly without multi-touch/palm
+    if (pendingTouchStrokeRef.current) {
+      commitPendingTouchStroke();
     }
 
     // Complete rectangular marquee selection
@@ -2983,6 +3283,14 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       const isModifier = Boolean(ev?.shiftKey || ev?.ctrlKey || ev?.metaKey);
       finalizeMarqueeSelection(isModifier);
     }
+    if (areaEraserRayRef.current.length >= 4) {
+      executeAreaRayErase(areaEraserRayRef.current);
+    }
+    areaEraserRayRef.current = [];
+    setAreaEraserRayPoints([]);
+    if (pendingTouchStrokeRef.current) {
+      commitPendingTouchStroke();
+    }
     setIsActivelyErasing(false);
     setActiveEraserPos(null);
     gestureModeRef.current = 'idle';
@@ -3035,9 +3343,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         : slide?.lines.find(l => l.id === id);
       const groupId = clickedObj?.groupId;
 
-      // Collect all members if object belongs to a group
+      // Mind Map nodes select individually so nodes can be moved & edited freely
       const groupMembers: { id: string; type: 'shape' | 'line' }[] = [];
-      if (groupId && slide) {
+      const isMindMapNode = type === 'shape' && (clickedObj as ShapeObj | undefined)?.type === 'mindmap_node';
+      if (groupId && slide && !isMindMapNode) {
         slide.shapes.filter(s => s.groupId === groupId).forEach(s => groupMembers.push({ id: s.id, type: 'shape' }));
         slide.lines.filter(l => l.groupId === groupId).forEach(l => groupMembers.push({ id: l.id, type: 'line' }));
       } else {
@@ -3360,11 +3669,216 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const shape = slide?.shapes.find(s => s.id === selectedObj.id);
     if (!shape) return;
 
+    if (shape.type === 'mindmap_node') {
+      handleMindMapOpenEditModal(shape);
+      return;
+    }
+
     setTextModal({
       open: true,
       mode: 'edit',
       shapeId: shape.id,
       value: shape.text || ''
+    });
+  };
+
+  // Advanced Mind Map Node & Map Editing Handlers
+  const handleMindMapOpenEditModal = (shape: ShapeObj) => {
+    const m = shape.mindMapMeta;
+    setMindMapEditModal({
+      open: true,
+      shapeId: shape.id,
+      title: m?.title || shape.text || '',
+      icon: m?.icon || '',
+      description: m?.description || '',
+      notes: m?.notes || '',
+      link: m?.link || ''
+    });
+  };
+
+  const handleSaveMindMapNodeEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mindMapEditModal.shapeId) return;
+    pushHistory();
+    setSlides(prev => {
+      const next = cloneSlides(prev);
+      const slide = next[activeSlideIdx];
+      if (!slide) return prev;
+      const sh = slide.shapes.find(s => s.id === mindMapEditModal.shapeId);
+      if (sh && sh.mindMapMeta) {
+        sh.mindMapMeta.title = mindMapEditModal.title.trim() || sh.mindMapMeta.title;
+        sh.mindMapMeta.icon = mindMapEditModal.icon.trim() || undefined;
+        sh.mindMapMeta.description = mindMapEditModal.description.trim() || undefined;
+        sh.mindMapMeta.notes = mindMapEditModal.notes.trim() || undefined;
+        sh.mindMapMeta.link = mindMapEditModal.link.trim() || undefined;
+        sh.text = `${sh.mindMapMeta.icon ? sh.mindMapMeta.icon + ' ' : ''}${sh.mindMapMeta.title}`;
+        sh.width = Math.max(sh.width || 160, Math.min(280, (sh.text.length * 8.2) + 46));
+        slide.shapes = recomputeMindMapConnectors(slide.shapes, sh.mindMapMeta.mapId);
+      }
+      return next;
+    });
+    setMindMapEditModal(prev => ({ ...prev, open: false }));
+  };
+
+  const handleMindMapAddChild = (parentShapeId: string) => {
+    const slide = slides[activeSlideIdx];
+    const parent = slide?.shapes.find(s => s.id === parentShapeId);
+    if (!parent?.mindMapMeta) return;
+    const pm = parent.mindMapMeta;
+    const mapId = pm.mapId;
+    const palette = MIND_MAP_PALETTES[pm.paletteId || 'vibrant'] || MIND_MAP_PALETTES.vibrant;
+
+    const siblingCount = slide.shapes.filter(
+      s => s.mindMapMeta?.mapId === mapId && s.mindMapMeta?.role === 'node' && s.mindMapMeta?.parentId === pm.nodeId
+    ).length;
+
+    const nextLevel = (pm.level || 0) + 1;
+    const newNodeId = `mm_n_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const color = pm.level === 0
+      ? palette.branches[siblingCount % palette.branches.length]
+      : (pm.colorHex || parent.stroke);
+
+    const newW = 165;
+    const newH = 48;
+    const offsetDir = pm.layoutDirection === 'rtl' ? -1 : 1;
+    const newX = parent.x + offsetDir * ((parent.width || 160) + 64);
+    const newY = parent.y + (siblingCount * 62) - 24;
+
+    const childNode: ShapeObj = {
+      id: `${mapId}_${newNodeId}`,
+      type: 'mindmap_node',
+      x: newX,
+      y: newY,
+      width: newW,
+      height: newH,
+      stroke: color,
+      strokeWidth: nextLevel === 1 ? 2.2 : 1.7,
+      fill: nextLevel === 1 ? `${color}22` : palette.leafBg,
+      text: `Subtopic ${siblingCount + 1}`,
+      fontSize: nextLevel === 1 ? 13 : 12,
+      groupId: mapId,
+      mindMapMeta: {
+        mapId,
+        role: 'node',
+        nodeId: newNodeId,
+        parentId: pm.nodeId || 'center',
+        level: nextLevel,
+        nodeShape: nextLevel === 1 ? 'rounded' : 'capsule',
+        paletteId: pm.paletteId,
+        layoutDirection: pm.layoutDirection,
+        connectorStyle: pm.connectorStyle,
+        title: `Subtopic ${siblingCount + 1}`,
+        colorHex: color,
+        pinned: true
+      }
+    };
+
+    const connector: ShapeObj = {
+      id: `${mapId}_conn_${newNodeId}`,
+      type: (pm.connectorStyle || 'organic') === 'arrow' ? 'arrow' : 'mindmap_edge',
+      x: 0,
+      y: 0,
+      points: [parent.x + (parent.width || 160), parent.y + (parent.height || 50) / 2, newX, newY + newH / 2],
+      stroke: color,
+      strokeWidth: nextLevel <= 1 ? 2.5 : 1.9,
+      fill: color,
+      groupId: mapId,
+      mindMapMeta: {
+        mapId,
+        role: 'connector',
+        fromNodeId: pm.nodeId || 'center',
+        toNodeId: newNodeId,
+        connectorStyle: pm.connectorStyle || 'organic',
+        paletteId: pm.paletteId,
+        layoutDirection: pm.layoutDirection,
+        colorHex: color
+      }
+    };
+
+    pushHistory();
+    setSlides(prev => {
+      const next = cloneSlides(prev);
+      const sl = next[activeSlideIdx];
+      if (!sl) return prev;
+      sl.shapes.unshift(connector);
+      sl.shapes.push(childNode);
+      if (parent.mindMapMeta) {
+        const targetParent = sl.shapes.find(s => s.id === parentShapeId);
+        if (targetParent?.mindMapMeta) targetParent.mindMapMeta.collapsed = false;
+      }
+      sl.shapes = recomputeMindMapConnectors(sl.shapes, mapId);
+      return next;
+    });
+    setSelectedIds([{ id: childNode.id, type: 'shape' }]);
+    setAiTip(`Added subtopic connected to "${pm.title || 'node'}"`);
+  };
+
+  const handleMindMapAddSibling = (shapeId: string) => {
+    const slide = slides[activeSlideIdx];
+    const node = slide?.shapes.find(s => s.id === shapeId);
+    if (!node?.mindMapMeta) return;
+    const parentId = node.mindMapMeta.parentId;
+    if (!parentId) {
+      handleMindMapAddChild(shapeId);
+      return;
+    }
+    const parentShape = slide.shapes.find(
+      s => s.mindMapMeta?.mapId === node.mindMapMeta?.mapId && s.mindMapMeta?.nodeId === parentId
+    );
+    if (parentShape) {
+      handleMindMapAddChild(parentShape.id);
+    }
+  };
+
+  const handleMindMapToggleCollapse = (shapeId: string) => {
+    pushHistory();
+    setSlides(prev => {
+      const next = cloneSlides(prev);
+      const slide = next[activeSlideIdx];
+      const sh = slide?.shapes.find(s => s.id === shapeId);
+      if (!sh?.mindMapMeta) return prev;
+      sh.mindMapMeta.collapsed = !sh.mindMapMeta.collapsed;
+      slide.shapes = relayoutExistingMindMap(slide.shapes, sh.mindMapMeta.mapId, {});
+      return next;
+    });
+  };
+
+  const handleMindMapChangeNodeShape = (shapeId: string, nodeShape: MindMapNodeShape) => {
+    pushHistory();
+    setSlides(prev => {
+      const next = cloneSlides(prev);
+      const slide = next[activeSlideIdx];
+      const sh = slide?.shapes.find(s => s.id === shapeId);
+      if (!sh?.mindMapMeta) return prev;
+      sh.mindMapMeta.nodeShape = nodeShape;
+      sh.mindMapMeta.pinned = true;
+      slide.shapes = recomputeMindMapConnectors(slide.shapes, sh.mindMapMeta.mapId);
+      return next;
+    });
+  };
+
+  const handleMindMapUpdateMapSettings = (
+    mapId: string,
+    patch: { paletteId?: MindMapPaletteId; layoutDirection?: MindMapLayoutDirection; connectorStyle?: MindMapConnectorStyle }
+  ) => {
+    pushHistory();
+    setSlides(prev => {
+      const next = cloneSlides(prev);
+      const slide = next[activeSlideIdx];
+      if (!slide) return prev;
+      if (patch.layoutDirection) {
+        // Explicit layout change clears pin locks for clean redistribution
+        slide.shapes.forEach(s => {
+          if (s.mindMapMeta?.mapId === mapId && s.mindMapMeta.role === 'node') {
+            s.mindMapMeta.pinned = false;
+          }
+        });
+      }
+      slide.shapes = relayoutExistingMindMap(slide.shapes, mapId, {
+        ...patch,
+        forceResetPinned: Boolean(patch.layoutDirection)
+      });
+      return next;
     });
   };
 
@@ -3424,9 +3938,13 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             });
           };
         } else if (sh.type === 'model_3d' && sh.scene3D) {
+          const hiddenSet = new Set(sh.hiddenPartIds || []);
+          const visibleScene = hiddenSet.size > 0
+            ? { ...sh.scene3D, parts: (sh.scene3D.parts || []).filter(p => !hiddenSet.has(p.id)) }
+            : sh.scene3D;
           const svgStr = sanitizeSvgClient(
             renderScene3DToSvg(
-              sh.scene3D,
+              visibleScene,
               sh.rotX ?? 22,
               sh.rotY ?? -32,
               sh.zoom3D ?? 1,
@@ -3459,15 +3977,22 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       slides,
       currentUser,
       activeCloudDocId || undefined,
-      expectedUpdatedAtRef.current
+      expectedUpdatedAtRef.current,
+      expectedRevisionRef.current
     );
     if (res.success) {
       isCloudDirtyRef.current = false;
       setCloudDocTitle(fileName);
-      if (res.document?.id) setActiveCloudDocId(res.document.id);
+      if (res.document?.id) {
+        latestCloudDocIdRef.current = res.document.id;
+        setActiveCloudDocId(res.document.id);
+      }
       if (res.document?.updatedAt) {
         expectedUpdatedAtRef.current = res.document.updatedAt;
         setExpectedUpdatedAt(res.document.updatedAt);
+      }
+      if (typeof res.document?.revision === 'number') {
+        expectedRevisionRef.current = res.document.revision;
       }
       setCloudSaveStatus('saved');
       setAiTip(`Saved "${fileName}" to StudentOS Cloud!`);
@@ -3483,46 +4008,18 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       setSaveDocModalOpen(true);
       return;
     }
-    setCloudSaveStatus('saving');
-    setCloudError(null);
-    const res = await saveWhiteboardToCloud(
-      cloudDocTitle || 'Untitled Whiteboard',
-      slides,
-      currentUser,
-      activeCloudDocId,
-      expectedUpdatedAtRef.current
-    );
-    if (res.success && res.document) {
-      isCloudDirtyRef.current = false;
-      setActiveCloudDocId(res.document.id || activeCloudDocId);
-      if (res.document.updatedAt) {
-        expectedUpdatedAtRef.current = res.document.updatedAt;
-        setExpectedUpdatedAt(res.document.updatedAt);
-      }
-      setCloudSaveStatus('saved');
+    const res = await flushCloudSave();
+    if (res?.success) {
       setAiTip('Cloud sync restored!');
-    } else {
-      setCloudSaveStatus('failed');
-      setCloudError(res.error || 'Cloud sync failed');
+    } else if (res && !res.success) {
       setAiTip(`Cloud sync error: ${res.error || 'Retry failed'}`);
     }
   };
 
   const handleCloseWithCloudFlush = async () => {
     if (activeCloudDocId && isCloudDirtyRef.current) {
-      setCloudSaveStatus('saving');
       try {
-        const res = await saveWhiteboardToCloud(
-          cloudDocTitle || 'Untitled Whiteboard',
-          slides,
-          currentUser,
-          activeCloudDocId,
-          expectedUpdatedAtRef.current
-        );
-        if (res.success) {
-          isCloudDirtyRef.current = false;
-          setCloudSaveStatus('saved');
-        }
+        await flushCloudSave();
       } catch {}
     }
     onClose?.();
@@ -3536,7 +4033,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const handleSelectCloudDocument = (
     loadedSlides: Slide[],
     title: string,
-    meta?: { id: string; updatedAt?: string }
+    meta?: { id: string; updatedAt?: string; revision?: number }
   ) => {
     pushHistory();
     const normalizedSlides = loadedSlides.map((sl, i) => ({
@@ -3547,8 +4044,12 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     setSlides(normalizedSlides);
     setActiveSlideIdx(0);
     setSelectedIds([]);
-    if (meta?.id) setActiveCloudDocId(meta.id);
+    if (meta?.id) {
+      latestCloudDocIdRef.current = meta.id;
+      setActiveCloudDocId(meta.id);
+    }
     expectedUpdatedAtRef.current = meta?.updatedAt;
+    expectedRevisionRef.current = typeof meta?.revision === 'number' ? meta.revision : undefined;
     setExpectedUpdatedAt(meta?.updatedAt);
     setCloudDocTitle(title || 'Untitled Whiteboard');
     isCloudDirtyRef.current = false;
@@ -3710,22 +4211,14 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           onZoomIn={handleZoomIn}
           onZoomOut={handleZoomOut}
           onResetZoom={handleResetZoom}
-          activeSlideIdx={activeSlideIdx}
-          slideCount={slides.length}
-          onPrevSlide={() => {
-            setActiveSlideIdx((prev) => Math.max(0, prev - 1));
-            setSelectedObj(null);
-          }}
-          onNextSlide={() => {
-            setActiveSlideIdx((prev) => Math.min(slides.length - 1, prev + 1));
-            setSelectedObj(null);
-          }}
-          thumbnailsOpen={thumbnailsOpen}
-          onToggleThumbnails={() => setThumbnailsOpen((prev) => !prev)}
           onOpenAssets={() => {
             setAssetDialogInitialQuery('');
             setAssetDialogInitialCategory('All');
             setAiAssetDialogOpen(true);
+            setMoreMenuOpen(false);
+          }}
+          onOpenSimulationLab={() => {
+            setSimulationLabOpen(true);
             setMoreMenuOpen(false);
           }}
           onOpenCloudBrowser={() => {
@@ -3758,6 +4251,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
           aiShapeAssistant={aiShapeAssistant}
           onToggleAiShapeAssistant={() => setAiShapeAssistant((prev) => !prev)}
+          palmMode={palmMode}
+          onChangePalmMode={(mode) => setPalmMode(mode)}
         />
       ) : (
         <div className="fixed top-3 right-3 z-40 flex items-center gap-2 bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-1.5 shadow-xl backdrop-blur-md">
@@ -3801,6 +4296,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             brushSize={brushSize}
             shapeFill={shapeFill}
             eraserSize={eraserSize}
+            subToolbarOpen={subToolbarOpen}
+            onSetSubToolbarOpen={setSubToolbarOpen}
             onSelectTool={(t) => {
               setTool(t);
               setMoreMenuOpen(false);
@@ -3814,6 +4311,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             onChangeShapeFill={(f) => setShapeFill(f)}
             onChangeEraserSize={(sz) => setEraserSize(sz)}
             onOpenMagicPen={() => {
+              setSubToolbarOpen(false);
               setMagicPenModal({ open: true, prompt: '', loading: false, error: null });
               setMoreMenuOpen(false);
             }}
@@ -3908,13 +4406,18 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                   pushHistory();
                   setSlides(prev => {
                     const next = cloneSlides(prev);
-                    const target = next[activeSlideIdx]?.shapes.find(s => s.id === shape.id);
+                    const slide = next[activeSlideIdx];
+                    const target = slide?.shapes.find(s => s.id === shape.id);
                     if (target) {
                       target.x = node.x();
                       target.y = node.y();
                       target.scaleX = node.scaleX();
                       target.scaleY = node.scaleY();
                       target.rotation = node.rotation();
+                      if (target.mindMapMeta?.role === 'node' && slide) {
+                        target.mindMapMeta.pinned = true;
+                        slide.shapes = recomputeMindMapConnectors(slide.shapes, target.mindMapMeta.mapId);
+                      }
                     }
                     return next;
                   });
@@ -4192,6 +4695,156 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                     <Circle radius={5} x={0} y={0} fill="#818cf8" />
                   </Group>
                 )}
+                {shape.type === 'mindmap_edge' && (
+                  <Line
+                    points={shape.points || [0, 0, 0, 0]}
+                    stroke={shape.stroke}
+                    strokeWidth={shape.strokeWidth || 2}
+                    tension={
+                      shape.mindMapMeta?.connectorStyle === 'elbow' ||
+                      shape.mindMapMeta?.connectorStyle === 'straight'
+                        ? 0
+                        : 0.35
+                    }
+                    dash={shape.mindMapMeta?.connectorStyle === 'relationship' ? [8, 5] : undefined}
+                    lineCap="round"
+                    lineJoin="round"
+                  />
+                )}
+                {shape.type === 'mindmap_node' && (() => {
+                  const mw = shape.width || 168;
+                  const mh = shape.height || 52;
+                  const mm = shape.mindMapMeta;
+                  const nodeShape = mm?.nodeShape || 'rounded';
+                  const textCol = mm?.level === 0 ? '#ffffff' : '#f8fafc';
+                  const hasDesc = Boolean(mm?.description);
+                  const cy = hasDesc ? mh * 0.2 : mh * 0.28;
+                  return (
+                    <Group>
+                      {(nodeShape === 'rounded' || nodeShape === 'capsule') && (
+                        <Rect
+                          width={mw}
+                          height={mh}
+                          cornerRadius={nodeShape === 'capsule' ? Math.round(mh / 2) : 14}
+                          fill={shape.fill || '#1e293b'}
+                          stroke={shape.stroke}
+                          strokeWidth={shape.strokeWidth || 2}
+                        />
+                      )}
+                      {nodeShape === 'circle' && (
+                        <Circle
+                          x={mw / 2}
+                          y={mh / 2}
+                          radius={Math.max(mw, mh) / 2}
+                          fill={shape.fill || '#1e293b'}
+                          stroke={shape.stroke}
+                          strokeWidth={shape.strokeWidth || 2}
+                        />
+                      )}
+                      {nodeShape === 'ellipse' && (
+                        <Ellipse
+                          x={mw / 2}
+                          y={mh / 2}
+                          radiusX={mw / 2}
+                          radiusY={mh / 2}
+                          fill={shape.fill || '#1e293b'}
+                          stroke={shape.stroke}
+                          strokeWidth={shape.strokeWidth || 2}
+                        />
+                      )}
+                      {nodeShape === 'diamond' && (
+                        <Line
+                          points={[mw / 2, 0, mw, mh / 2, mw / 2, mh, 0, mh / 2]}
+                          closed={true}
+                          fill={shape.fill || '#1e293b'}
+                          stroke={shape.stroke}
+                          strokeWidth={shape.strokeWidth || 2}
+                        />
+                      )}
+                      {nodeShape === 'hexagon' && (
+                        <Line
+                          points={[18, 0, mw - 18, 0, mw, mh / 2, mw - 18, mh, 18, mh, 0, mh / 2]}
+                          closed={true}
+                          fill={shape.fill || '#1e293b'}
+                          stroke={shape.stroke}
+                          strokeWidth={shape.strokeWidth || 2}
+                        />
+                      )}
+                      {nodeShape === 'cloud' && (
+                        <Line
+                          points={[
+                            mw * 0.14, mh * 0.78,
+                            mw * 0.04, mh * 0.55,
+                            mw * 0.14, mh * 0.25,
+                            mw * 0.34, mh * 0.08,
+                            mw * 0.52, mh * 0.14,
+                            mw * 0.72, mh * 0.08,
+                            mw * 0.90, mh * 0.26,
+                            mw * 0.97, mh * 0.56,
+                            mw * 0.86, mh * 0.80,
+                            mw * 0.65, mh * 0.92,
+                            mw * 0.35, mh * 0.92
+                          ]}
+                          closed={true}
+                          tension={0.45}
+                          fill={shape.fill || '#1e293b'}
+                          stroke={shape.stroke}
+                          strokeWidth={shape.strokeWidth || 2}
+                        />
+                      )}
+                      {nodeShape === 'document' && (
+                        <Group>
+                          <Line
+                            points={[0, 0, mw - 16, 0, mw, 16, mw, mh, 0, mh]}
+                            closed={true}
+                            fill={shape.fill || '#1e293b'}
+                            stroke={shape.stroke}
+                            strokeWidth={shape.strokeWidth || 2}
+                          />
+                          <Line
+                            points={[mw - 16, 0, mw - 16, 16, mw, 16]}
+                            stroke={shape.stroke}
+                            strokeWidth={1.5}
+                          />
+                        </Group>
+                      )}
+                      {nodeShape === 'bracket' && (
+                        <Group>
+                          <Rect width={mw} height={mh} fill="rgba(15, 23, 42, 0.55)" cornerRadius={6} />
+                          <Line points={[12, 2, 2, 2, 2, mh - 2, 12, mh - 2]} stroke={shape.stroke} strokeWidth={2.5} lineCap="round" />
+                          <Line points={[mw - 12, 2, mw - 2, 2, mw - 2, mh - 2, mw - 12, mh - 2]} stroke={shape.stroke} strokeWidth={2.5} lineCap="round" />
+                        </Group>
+                      )}
+                      <Text
+                        text={shape.text || mm?.title || 'Node'}
+                        x={10}
+                        y={Math.max(8, cy)}
+                        width={Math.max(40, mw - 20)}
+                        align="center"
+                        fontSize={shape.fontSize || 13}
+                        fontStyle="bold"
+                        fill={textCol}
+                      />
+                      {hasDesc && (
+                        <Text
+                          text={String(mm?.description || '').slice(0, 48)}
+                          x={10}
+                          y={mh * 0.58}
+                          width={Math.max(40, mw - 20)}
+                          align="center"
+                          fontSize={10}
+                          fill="#94a3b8"
+                        />
+                      )}
+                      {mm?.collapsed && (
+                        <Group x={mw - 10} y={mh / 2}>
+                          <Circle radius={8} fill={shape.stroke} />
+                          <Text text="+" x={-4} y={-6} fontSize={12} fontStyle="bold" fill="#0f172a" />
+                        </Group>
+                      )}
+                    </Group>
+                  );
+                })()}
                 {(shape.type === 'svg_node' || shape.type === 'mermaid' || shape.type === 'model_3d') && shape.isAnimated && shape.animationSvg ? (
                   <Rect
                     width={shape.width || 540}
@@ -4207,7 +4860,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                     height={shape.height || 300}
                   />
                 ) : null}
-                {shape.text && shape.type !== 'text' && shape.type !== 'svg_node' && shape.type !== 'mermaid' && shape.type !== 'model_3d' && (
+                {shape.text && shape.type !== 'text' && shape.type !== 'svg_node' && shape.type !== 'mermaid' && shape.type !== 'model_3d' && shape.type !== 'mindmap_node' && shape.type !== 'mindmap_edge' && (
                   <Text
                     text={shape.text}
                     x={shape.type === 'rect' || shape.type === 'square' ? Math.min(0, shape.width || 0) + 10 : -50}
@@ -4271,6 +4924,20 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                 onTap={(e) => handleObjectClick(e, line.id, 'line')}
               />
             ))}
+            {/* Single-Ray Area Eraser Path Preview (Strictly a ray polyline, NO rectangular box) */}
+            {areaEraserRayPoints.length >= 2 && (
+              <Line
+                points={areaEraserRayPoints}
+                stroke="#fb7185"
+                strokeWidth={Math.max(4, Math.min(10, eraserSize * 0.35))}
+                lineCap="round"
+                lineJoin="round"
+                dash={[10, 6]}
+                opacity={0.92}
+                listening={false}
+              />
+            )}
+
             {/* Active Circular Eraser hover brush outline */}
             {isActivelyErasing && activeEraserPos && (
               <Circle 
@@ -4416,6 +5083,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                 height="560px"
                 interactive={true}
                 autoSpinDefault={false}
+                initialHiddenPartIds={
+                  slides[activeSlideIdx]?.shapes.find(s => s.id === active3DShapeId)?.hiddenPartIds || []
+                }
                 onClose={() => {
                   setInteractive3DScene(null);
                   setActive3DShapeId(null);
@@ -4436,6 +5106,30 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                       return updated;
                     });
                     setAiTip('📸 Updated 3D Whiteboard model preview snapshot!');
+                    setInteractive3DScene(null);
+                    setActive3DShapeId(null);
+                  };
+                }}
+                onUpdateOnBoard={({ snapshotDataUrl, scene3D, hiddenPartIds, explode, showLabels }) => {
+                  if (!active3DShapeId) return;
+                  const img = new Image();
+                  img.src = snapshotDataUrl;
+                  img.onload = () => {
+                    pushHistory();
+                    setSlides(prev => {
+                      const updated = cloneSlides(prev);
+                      const target = updated[activeSlideIdx]?.shapes.find(s => s.id === active3DShapeId);
+                      if (target) {
+                        target.scene3D = scene3D as Scene3DData;
+                        target.hiddenPartIds = [...hiddenPartIds];
+                        target.explode3D = explode;
+                        target.showLabels3D = showLabels;
+                        target.imageObj = img;
+                        target.svgRaw = undefined;
+                      }
+                      return updated;
+                    });
+                    setAiTip('Updated interactive 3D scene & visible parts on Board!');
                     setInteractive3DScene(null);
                     setActive3DShapeId(null);
                   };
@@ -4540,7 +5234,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               const hasTabData =
                 (tab === 'animate' && selectionAnimateResult) ||
                 (tab === 'mindmap' && selectionMindMapResult) ||
-                (tab === 'notes' && selectionNotesResult);
+                (tab === 'notes' && selectionNotesResult) ||
+                (tab === '3d' && selection3DResult);
               if (!hasTabData && !selectionLoading) {
                 runSelectionAIAction(tab);
               }
@@ -4558,10 +5253,135 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           animateResult={selectionAnimateResult}
           mindMapResult={selectionMindMapResult}
           notesResult={selectionNotesResult}
+          scene3DResult={selection3DResult}
           onInsertAnimation={handleInsertAnimatedDiagram}
           onInsertMindMap={handleInsertMindMapFromSelection}
           onInsertNotes={handleInsertNotesFromSelection}
+          onInsert3DScene={handleInsert3DFromSelection}
         />
+
+        {/* Veylentra Simulation Laboratory Modal */}
+        <SimulationLabModal
+          isOpen={simulationLabOpen}
+          onClose={() => setSimulationLabOpen(false)}
+          onInsertSnapshotToBoard={(simTitle, dataUrl) => {
+            const img = new Image();
+            img.src = dataUrl;
+            img.onload = () => {
+              pushHistory();
+              const snapShape: ShapeObj = {
+                id: `sim_${Date.now()}`,
+                type: 'svg_node',
+                x: 150,
+                y: 95,
+                width: 600,
+                height: 360,
+                stroke: '#38bdf8',
+                strokeWidth: 2,
+                text: simTitle,
+                imageObj: img,
+                svgRaw: dataUrl.startsWith('data:image/svg+xml') ? undefined : undefined
+              };
+              setSlides(prev => {
+                const updated = cloneSlides(prev);
+                updated[activeSlideIdx].shapes.push(snapShape);
+                return updated;
+              });
+              setTool('select');
+              setSelectedIds([{ id: snapShape.id, type: 'shape' }]);
+              setAiTip(`Inserted simulation snapshot: "${simTitle}"`);
+            };
+          }}
+        />
+
+        {/* Mind Map Rich Node Editor Modal */}
+        {mindMapEditModal.open && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+            <form
+              onSubmit={handleSaveMindMapNodeEdit}
+              className="bg-slate-900 border border-indigo-500/40 rounded-2xl w-full max-w-md shadow-2xl p-5 text-slate-100 space-y-3.5"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white">Edit Mind Map Node</h3>
+                <button
+                  type="button"
+                  onClick={() => setMindMapEditModal(prev => ({ ...prev, open: false }))}
+                  className="text-slate-400 hover:text-white p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-[84px_1fr] gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Icon</label>
+                  <input
+                    type="text"
+                    value={mindMapEditModal.icon}
+                    onChange={(e) => setMindMapEditModal(prev => ({ ...prev, icon: e.target.value }))}
+                    placeholder="e.g. ⚡"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-sm text-center text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Node Title</label>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={mindMapEditModal.title}
+                    onChange={(e) => setMindMapEditModal(prev => ({ ...prev, title: e.target.value }))}
+                    placeholder="Topic name..."
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Subtitle / Description</label>
+                <input
+                  type="text"
+                  value={mindMapEditModal.description}
+                  onChange={(e) => setMindMapEditModal(prev => ({ ...prev, description: e.target.value }))}
+                  placeholder="Key mechanism or concise subtitle..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Detailed Notes</label>
+                <textarea
+                  rows={2}
+                  value={mindMapEditModal.notes}
+                  onChange={(e) => setMindMapEditModal(prev => ({ ...prev, notes: e.target.value }))}
+                  placeholder="Supporting explanation or study notes..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Reference Link (optional)</label>
+                <input
+                  type="url"
+                  value={mindMapEditModal.link}
+                  onChange={(e) => setMindMapEditModal(prev => ({ ...prev, link: e.target.value }))}
+                  placeholder="https://..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setMindMapEditModal(prev => ({ ...prev, open: false }))}
+                  className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white"
+                >
+                  Save Node
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* AI Diagram / Mermaid / SVG Prompt Modal */}
         {aiPromptOpen && (
@@ -4696,16 +5516,19 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                   <div className="flex items-center justify-end gap-2.5 pt-2">
                     <button
                       type="button"
-                      onClick={() => setMagicPenModal({ open: false, prompt: '', loading: false, error: null })}
-                      className="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 transition"
-                      disabled={magicPenModal.loading}
+                      onClick={() => {
+                        magicPenAbortRef.current?.abort();
+                        magicPenAbortRef.current = null;
+                        setMagicPenModal({ open: false, prompt: '', loading: false, error: null });
+                      }}
+                      className="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 transition cursor-pointer"
                     >
-                      Cancel
+                      {magicPenModal.loading ? 'Stop Request' : 'Cancel'}
                     </button>
                     <button
                       type="submit"
                       disabled={magicPenModal.loading || !magicPenModal.prompt.trim()}
-                      className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg disabled:opacity-50 flex items-center gap-2"
+                      className="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg disabled:opacity-50 flex items-center gap-2 cursor-pointer"
                     >
                       {magicPenModal.loading ? (
                         <>
@@ -4764,6 +5587,58 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         )}
       </div>
 
+      {/* Bottom-Left Slide Navigation & Dedicated + Slide Overlay */}
+      {!isPresentationMode && (
+        <div className="fixed bottom-3 left-3 z-40 flex items-center gap-1 bg-slate-900/95 border border-slate-700/80 rounded-2xl p-1 shadow-xl backdrop-blur-md">
+          <button
+            type="button"
+            disabled={activeSlideIdx <= 0}
+            onClick={() => {
+              setActiveSlideIdx((prev) => Math.max(0, prev - 1));
+              setSelectedObj(null);
+            }}
+            title="Previous Slide"
+            className="p-2 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setThumbnailsOpen((prev) => !prev)}
+            title="Open Slides Overview"
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold transition cursor-pointer ${
+              thumbnailsOpen
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            {activeSlideIdx + 1}/{slides.length}
+          </button>
+          <button
+            type="button"
+            disabled={activeSlideIdx >= slides.length - 1}
+            onClick={() => {
+              setActiveSlideIdx((prev) => Math.min(slides.length - 1, prev + 1));
+              setSelectedObj(null);
+            }}
+            title="Next Slide"
+            className="p-2 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+          <div className="h-5 w-px bg-slate-700/80 mx-0.5" />
+          <button
+            type="button"
+            onClick={handleAddSlide}
+            title="Add New Slide"
+            className="px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Slide</span>
+          </button>
+        </div>
+      )}
+
       {/* Floating Contextual Selection Bar */}
       {!isPresentationMode && (
         <WhiteboardSelectionBar
@@ -4790,6 +5665,12 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           onEditLabel={handleEditSelectedObjectLabel}
           onDuplicate={handleDuplicateSelectedObject}
           onDelete={handleDeleteSelectedObject}
+          onMindMapAddChild={handleMindMapAddChild}
+          onMindMapAddSibling={handleMindMapAddSibling}
+          onMindMapToggleCollapse={handleMindMapToggleCollapse}
+          onMindMapChangeNodeShape={handleMindMapChangeNodeShape}
+          onMindMapUpdateMapSettings={handleMindMapUpdateMapSettings}
+          onMindMapEditNode={handleMindMapOpenEditModal}
         />
       )}
     </div>

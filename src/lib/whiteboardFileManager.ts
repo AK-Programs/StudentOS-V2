@@ -445,6 +445,26 @@ export interface CloudWhiteboardSummary {
   schoolId: string;
   createdAt: string;
   updatedAt: string;
+  revision?: number;
+}
+
+let cachedClientSessionId: string | null = null;
+export function getWhiteboardClientSessionId(): string {
+  if (cachedClientSessionId) return cachedClientSessionId;
+  try {
+    const existing = sessionStorage.getItem('veylentra_wb_session_id');
+    if (existing) {
+      cachedClientSessionId = existing;
+      return existing;
+    }
+    const created = `wbs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    sessionStorage.setItem('veylentra_wb_session_id', created);
+    cachedClientSessionId = created;
+    return created;
+  } catch {
+    cachedClientSessionId = `wbs_${Date.now().toString(36)}`;
+    return cachedClientSessionId;
+  }
 }
 
 /**
@@ -495,24 +515,28 @@ export async function saveWhiteboardToCloud(
   slides: Slide[],
   user?: { id?: string; name?: string; school_id?: string; role?: string },
   docId?: string,
-  expectedUpdatedAt?: string
-): Promise<{ success: boolean; document?: any; error?: string; conflict?: boolean }> {
+  expectedUpdatedAt?: string,
+  expectedRevision?: number
+): Promise<{ success: boolean; document?: any; error?: string; conflict?: boolean; currentUpdatedAt?: string; currentRevision?: number }> {
   try {
     const safeSlides = serializeSlides(slides);
     const cleanTitle = (fileName || 'My Whiteboard').trim();
     const effectiveDocId = docId || 'wb_doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
     const nowIso = new Date().toISOString();
+    const clientSessionId = getWhiteboardClientSessionId();
 
-    const fullDocData: StudentOSWhiteboardDocument = {
+    const fullDocData: StudentOSWhiteboardDocument & { revision?: number; lastEditorSession?: string } = {
       format: WHITEBOARD_FILE_FORMAT,
       version: WHITEBOARD_FILE_VERSION,
       fileName: cleanTitle,
       createdAt: nowIso,
       updatedAt: nowIso,
       slideCount: safeSlides.length,
+      revision: typeof expectedRevision === 'number' ? expectedRevision + 1 : 1,
+      lastEditorSession: clientSessionId,
       metadata: {
         app: 'StudentOS Whiteboard',
-        version: '3.0.0',
+        version: '3.1.0',
       },
       slides: safeSlides,
     };
@@ -520,6 +544,7 @@ export async function saveWhiteboardToCloud(
     const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
     let serverErrMsg = '';
     let conflictDetected = false;
+    let conflictMeta: { currentUpdatedAt?: string; currentRevision?: number } = {};
 
     // 1. Authoritative authenticated backend API upsert (enforces ownership & school isolation)
     try {
@@ -534,13 +559,19 @@ export async function saveWhiteboardToCloud(
           userId: user?.id || 'usr_anonymous',
           userName: user?.name || 'StudentOS User',
           schoolId: user?.school_id || 'default_school',
+          clientSessionId,
           ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
+          ...(typeof expectedRevision === 'number' ? { expectedRevision } : {}),
         }),
       });
       const data = await resp.json().catch(() => null);
       if (resp.status === 409) {
         conflictDetected = true;
         serverErrMsg = data?.error || 'Newer cloud version exists.';
+        conflictMeta = {
+          currentUpdatedAt: data?.currentUpdatedAt,
+          currentRevision: typeof data?.currentRevision === 'number' ? data.currentRevision : undefined,
+        };
       } else if (resp.ok && data?.success && data?.document) {
         return { success: true, document: data.document };
       } else if (data?.error) {
@@ -551,7 +582,7 @@ export async function saveWhiteboardToCloud(
     }
 
     if (conflictDetected) {
-      return { success: false, conflict: true, error: serverErrMsg };
+      return { success: false, conflict: true, error: serverErrMsg, ...conflictMeta };
     }
 
     // 2. Fallback direct Supabase persistence when authenticated user is writing their own document
@@ -566,7 +597,7 @@ export async function saveWhiteboardToCloud(
           school_id: user?.school_id || 'default_school',
           owner_id: ownerId,
           document_data: fullDocData,
-          schema_version: WHITEBOARD_FILE_VERSION,
+          schema_version: 2,
           updated_at: nowIso,
         });
       if (!sbDocErr) {
@@ -587,6 +618,8 @@ export async function saveWhiteboardToCloud(
           schoolId: user?.school_id || 'default_school',
           createdAt: nowIso,
           updatedAt: nowIso,
+          revision: fullDocData.revision,
+          lastEditorSession: clientSessionId,
         },
       };
     }
@@ -707,6 +740,7 @@ export async function loadCloudWhiteboard(id: string): Promise<{ success: boolea
           schoolId: docRow.school_id,
           createdAt: docRow.created_at,
           updatedAt: docRow.updated_at,
+          revision: Number(docRow.revision ?? docData.revision ?? 1),
         },
       };
     }

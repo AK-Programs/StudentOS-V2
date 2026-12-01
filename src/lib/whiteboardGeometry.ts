@@ -140,7 +140,7 @@ export function getShapeLocalBounds(shape: ShapeObj): BoundingBox {
     return { x: -rx, y: -ry, width: rx * 2, height: ry * 2 };
   }
 
-  if (type === 'line' || type === 'arrow') {
+  if (type === 'line' || type === 'arrow' || type === 'mindmap_edge') {
     const pts = Array.isArray(shape.points) && shape.points.length >= 2 ? shape.points : [0, 0, 0, 0];
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (let i = 0; i < pts.length - 1; i += 2) {
@@ -325,7 +325,7 @@ export function isPointHitShape(shape: ShapeObj, worldX: number, worldY: number,
     return nx * nx + ny * ny <= 1;
   }
 
-  if (shape.type === 'line' || shape.type === 'arrow') {
+  if (shape.type === 'line' || shape.type === 'arrow' || shape.type === 'mindmap_edge') {
     const pts = Array.isArray(shape.points) && shape.points.length >= 2 ? shape.points : [0, 0, 0, 0];
     return doesPolylineHitPoint(pts, local.x, local.y, Math.max(10, localTol));
   }
@@ -509,7 +509,7 @@ export function findElementsInMarquee(
 
   for (const sh of slide.shapes) {
     if (!includeLocked && sh.isLocked) continue;
-    if (sh.type === 'line' || sh.type === 'arrow') {
+    if (sh.type === 'line' || sh.type === 'arrow' || sh.type === 'mindmap_edge') {
       const pts = Array.isArray(sh.points) ? sh.points : [0, 0, 0, 0];
       const worldPts: number[] = [];
       for (let i = 0; i < pts.length - 1; i += 2) {

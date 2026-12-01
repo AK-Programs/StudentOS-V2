@@ -2237,33 +2237,12 @@ export default async function handler(req: any, res: any) {
       return sendJson(res, 400, { success: false, error: 'Prompt is required', requestId });
     }
 
-    const systemInstruction = `You are an expert vector illustrator for an educational whiteboard.
-Generate an accurate, recognizable, and COMPLETELY FINISHED vector drawing for the user's prompt: "${String(userPrompt).trim()}".
-Coordinates MUST stay inside a 900x600 design box (x: 40 to 860, y: 40 to 560).
+    const systemInstruction = `Generate compact educational whiteboard vector strokes in JSON inside box x:40..860, y:40..560.
+Use 8 to 26 strokes (curve, polygon, triangle, rect, circle, ellipse, line, arrow, label). Keep labels short.
+Return ONLY valid JSON:
+{"title":"Title","strokes":[{"type":"curve|polygon|triangle|rect|circle|ellipse|line|arrow|label","points":[...],"x":0,"y":0,"width":0,"height":0,"radius":0,"text":"","color":"#hex","size":2,"fill":"transparent"}]}`;
 
-STRICT ACCURACY RULES:
-1. ALWAYS DRAW THE EXACT RECOGNIZABLE SUBJECT requested. Compose complex objects using layered shapes (curves, polygons, triangles, rectangles, circles, ellipses, lines, arrows) and concise labels.
-2. PREFER SMOOTH MULTI-POINT CURVES & FILLED GEOMETRY: Use smooth curve points [x1, y1, x2, y2, ...] and polygon/triangle points for silhouettes, plus circles/ellipses/rects/lines/arrows. Aim for 16 to 48 well-proportioned strokes.
-3. LABELS: Keep labels crisp (size 11-13) positioned cleanly beside parts.
-4. Return ONLY valid JSON.
-
-Schema:
-{
-  "title": "Clear Descriptive Title",
-  "strokes": [
-    { "type": "curve", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 3, "fill": "transparent" },
-    { "type": "polygon", "points": [x1, y1, x2, y2, ...], "color": "#hex", "size": 2, "fill": "#hex" },
-    { "type": "triangle", "points": [x1, y1, x2, y2, x3, y3], "color": "#hex", "size": 2, "fill": "#hex" },
-    { "type": "rect", "x": x, "y": y, "width": w, "height": h, "color": "#hex", "size": 2, "fill": "#hex" },
-    { "type": "circle", "x": center_x, "y": center_y, "radius": r, "color": "#hex", "size": 2, "fill": "transparent" },
-    { "type": "ellipse", "x": center_x, "y": center_y, "width": w, "height": h, "color": "#hex", "size": 2, "fill": "transparent" },
-    { "type": "line", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
-    { "type": "arrow", "points": [x1, y1, x2, y2], "color": "#hex", "size": 2 },
-    { "type": "label", "x": x, "y": y, "text": "Part Label", "color": "#hex", "size": 12 }
-  ]
-}`;
-
-    const fullPrompt = `Generate complete detailed vector drawing JSON strokes for: "${String(userPrompt).trim()}"`;
+    const fullPrompt = `Draw: "${String(userPrompt).trim()}"`;
 
     const parseStrokesFromText = (rawText: string) => {
       if (!rawText) return null;
@@ -2290,11 +2269,11 @@ Schema:
 
     try {
       const magicTargets: Array<{ override: string; maxTokens: number }> = [];
-      if (getZaiApiKey()) magicTargets.push({ override: `zai/${ZAI_SECONDARY_MODEL_ID}`, maxTokens: 16384 });
+      if (getZaiApiKey()) magicTargets.push({ override: `zai/${ZAI_SECONDARY_MODEL_ID}`, maxTokens: 1400 });
       if (getGroqApiKey()) {
         magicTargets.push(
-          { override: 'groq/llama-3.3-70b-versatile', maxTokens: 8192 },
-          { override: 'groq/llama-3.1-8b-instant', maxTokens: 4096 }
+          { override: 'groq/llama-3.1-8b-instant', maxTokens: 1400 },
+          { override: 'groq/llama-3.3-70b-versatile', maxTokens: 1600 }
         );
       }
       if (magicTargets.length === 0) {
@@ -3851,23 +3830,35 @@ Format beautifully in Markdown.`;
 
     if (req.method === 'POST' && !docIdParam) {
       const body = await parseJsonBody(req);
-      const { id, fileName, slides, slideCount, userId, userName, schoolId, expectedUpdatedAt } = body || {};
+      const { id, fileName, slides, slideCount, userId, userName, schoolId, expectedUpdatedAt, expectedRevision, clientSessionId } = body || {};
       if (!fileName || !Array.isArray(slides)) {
         return sendJson(res, 400, { success: false, error: 'Document name and slides are required.', requestId });
       }
       const docId = String(id || '').trim() || ('wb_doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
-      const existing = await loadDocFromSupabase(docId);
+      const existing: any = await loadDocFromSupabase(docId);
       if (existing && actor && !isAdmin && existing.userId && existing.userId !== 'usr_anonymous' && existing.userId !== actor.userId) {
         return sendJson(res, 403, { success: false, error: 'You do not have permission to overwrite this whiteboard.', requestId });
       }
-      if (existing && expectedUpdatedAt && existing.updatedAt && String(expectedUpdatedAt) !== String(existing.updatedAt)) {
-        return sendJson(res, 409, { success: false, error: 'A newer version exists in the cloud.', currentUpdatedAt: existing.updatedAt, requestId });
+      const isSameSession = Boolean(clientSessionId && existing?.lastEditorSession && String(clientSessionId) === String(existing.lastEditorSession));
+      const existingRev = Number(existing?.revision || 1);
+      if (existing && !isSameSession) {
+        if (typeof expectedRevision === 'number' && existingRev > expectedRevision) {
+          return sendJson(res, 409, { success: false, error: 'A newer revision exists in the cloud.', currentUpdatedAt: existing.updatedAt, currentRevision: existingRev, requestId });
+        }
+        if (typeof expectedRevision !== 'number' && expectedUpdatedAt && existing.updatedAt) {
+          const expMs = Date.parse(String(expectedUpdatedAt));
+          const curMs = Date.parse(String(existing.updatedAt));
+          if (Number.isFinite(expMs) && Number.isFinite(curMs) && curMs - expMs > 2000) {
+            return sendJson(res, 409, { success: false, error: 'A newer version exists in the cloud.', currentUpdatedAt: existing.updatedAt, currentRevision: existingRev, requestId });
+          }
+        }
       }
 
       const now = new Date().toISOString();
       const ownerId = String(actor?.userId || userId || existing?.userId || 'usr_anonymous');
       const ownerName = String(actor?.name || userName || existing?.userName || 'StudentOS User');
       const resolvedSchool = String(actor?.schoolId || schoolId || existing?.schoolId || 'school_default');
+      const nextRevision = existing ? existingRev + 1 : 1;
       const newDoc = {
         id: docId,
         fileName: String(fileName).trim(),
@@ -3877,13 +3868,15 @@ Format beautifully in Markdown.`;
         userName: ownerName,
         schoolId: resolvedSchool,
         createdAt: existing?.createdAt || now,
-        updatedAt: now
+        updatedAt: now,
+        revision: nextRevision,
+        ...(clientSessionId ? { lastEditorSession: String(clientSessionId) } : {})
       };
 
       await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/whiteboard_documents?on_conflict=id`, {
         method: 'POST',
         headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
-        body: JSON.stringify({ id: docId, school_id: resolvedSchool, owner_id: ownerId, title: newDoc.fileName, document_data: newDoc, schema_version: 2, updated_at: now })
+        body: JSON.stringify({ id: docId, school_id: resolvedSchool, owner_id: ownerId, title: newDoc.fileName, document_data: newDoc, schema_version: 2, revision: nextRevision, ...(clientSessionId ? { last_editor_session: String(clientSessionId) } : {}), updated_at: now })
       }).catch(() => null);
 
       await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/global_data?on_conflict=id`, {
@@ -3912,6 +3905,71 @@ Format beautifully in Markdown.`;
     }
 
     return sendJson(res, 405, { success: false, error: 'Method not allowed', requestId });
+  }
+
+  // 5b. /api/ai/whiteboard-3d serverless Diagram-to-3D handler
+  if (pathname === '/api/ai/whiteboard-3d' || pathname === '/api/ai/whiteboard-3d/') {
+    const body = await parseJsonBody(req);
+    const { query, sourceContext, imageDataUrl } = body || {};
+    if (!query || !String(query).trim()) {
+      return sendJson(res, 400, { success: false, error: 'Query is required', requestId });
+    }
+    try {
+      const { generateEducational3DScene } = await import('../server/whiteboardVisualEngine.js').catch(() => import('../server/whiteboardVisualEngine'));
+      const scene = await generateEducational3DScene(
+        String(query).trim(),
+        sourceContext ? String(sourceContext) : undefined,
+        typeof imageDataUrl === 'string' ? imageDataUrl : undefined
+      );
+      if (scene) return sendJson(res, 200, { success: true, scene, requestId });
+    } catch {}
+    return sendJson(res, 500, { success: false, error: 'Could not generate 3D educational model.', requestId });
+  }
+
+  // 5c. /api/simulation-requests serverless endpoint
+  if (pathname === '/api/simulation-requests' || pathname === '/api/simulation-requests/') {
+    const cfg = getServerlessSupabaseConfig();
+    if (req.method === 'GET') {
+      const sRes = await fetchServerlessSupabaseWithAnonRetry(
+        `${cfg.url}/rest/v1/simulation_requests?select=*&order=created_at.desc&limit=100`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      const rows = sRes?.ok ? await sRes.json().catch(() => []) : [];
+      return sendJson(res, 200, { success: true, requests: Array.isArray(rows) ? rows : [], requestId });
+    }
+    if (req.method === 'POST') {
+      const body = await parseJsonBody(req);
+      const topic = String(body?.topic || '').trim();
+      if (!topic) return sendJson(res, 400, { success: false, error: 'Simulation topic is required.', requestId });
+      const now = new Date().toISOString();
+      const created = {
+        id: 'simreq_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        subjectArea: String(body?.subjectArea || 'physics'),
+        topic,
+        description: String(body?.description || ''),
+        academicLevel: String(body?.academicLevel || 'High School'),
+        targetParameters: Array.isArray(body?.targetParameters) ? body.targetParameters : [],
+        requesterId: String(body?.requesterId || 'usr_anonymous'),
+        requesterName: String(body?.requesterName || 'StudentOS User'),
+        requesterRole: String(body?.requesterRole || 'student'),
+        schoolId: String(body?.schoolId || 'school_default'),
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now
+      };
+      await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/simulation_requests?on_conflict=id`, {
+        method: 'POST',
+        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+        body: JSON.stringify({
+          id: created.id, subject_area: created.subjectArea, topic: created.topic,
+          description: created.description, academic_level: created.academicLevel,
+          target_parameters: created.targetParameters, requester_id: created.requesterId,
+          requester_name: created.requesterName, requester_role: created.requesterRole,
+          school_id: created.schoolId, status: created.status, created_at: now, updated_at: now
+        })
+      }).catch(() => null);
+      return sendJson(res, 200, { success: true, request: created, requestId });
+    }
   }
 
   // 6. Dynamic load fallback for Express app from dist/server.cjs inside request

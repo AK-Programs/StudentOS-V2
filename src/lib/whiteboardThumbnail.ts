@@ -148,6 +148,24 @@ function renderShapeMiniSvg(sh: ShapeObj): string {
       .join('')}</g>`;
   }
 
+  if (sh.type === 'mindmap_node') {
+    const w = Math.abs(sh.width || 160);
+    const h = Math.abs(sh.height || 58);
+    const rx = sh.mindMapMeta?.nodeShape === 'capsule' || sh.mindMapMeta?.nodeShape === 'circle' || sh.mindMapMeta?.nodeShape === 'ellipse' ? Math.round(h / 2) : 10;
+    return `<g transform="${transform}"><rect x="0" y="0" width="${w}" height="${h}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />${
+      sh.text ? `<text x="${w / 2}" y="${h / 2 + 4}" fill="#f8fafc" font-size="13" font-family="sans-serif" font-weight="bold" text-anchor="middle">${esc(sh.text.slice(0, 24))}</text>` : ''
+    }</g>`;
+  }
+
+  if (sh.type === 'mindmap_edge') {
+    const pts = Array.isArray(sh.points) && sh.points.length >= 4 ? sh.points : [0, 0, 40, 0];
+    const polyPts: string[] = [];
+    for (let i = 0; i < pts.length - 1; i += 2) {
+      polyPts.push(`${pts[i].toFixed(1)},${pts[i + 1].toFixed(1)}`);
+    }
+    return `<g transform="${transform}"><polyline points="${polyPts.join(' ')}" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" /></g>`;
+  }
+
   if (sh.type === 'svg_node' || sh.type === 'mermaid' || sh.type === 'model_3d') {
     const w = Math.abs(sh.width || (sh.type === 'model_3d' ? 540 : 440));
     const h = Math.abs(sh.height || (sh.type === 'model_3d' ? 380 : 300));
