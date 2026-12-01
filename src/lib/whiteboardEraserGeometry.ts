@@ -561,3 +561,259 @@ export function doesRayPolylineIntersectShapeBounds(
   return false;
 }
 
+/**
+ * Analytical intersection of two 2D line segments p1->p2 and q1->q2
+ */
+export function lineSegmentIntersection(
+  p1: Point2D,
+  p2: Point2D,
+  q1: Point2D,
+  q2: Point2D
+): { intersects: boolean; point?: Point2D; tP?: number; tQ?: number } {
+  const dx1 = p2.x - p1.x;
+  const dy1 = p2.y - p1.y;
+  const dx2 = q2.x - q1.x;
+  const dy2 = q2.y - q1.y;
+
+  const denom = dx1 * dy2 - dy1 * dx2;
+  if (Math.abs(denom) < 1e-9) return { intersects: false };
+
+  const s = ((p1.x - q1.x) * dy2 - (p1.y - q1.y) * dx2) / denom;
+  const t = ((p1.x - q1.x) * dy1 - (p1.y - q1.y) * dx1) / denom;
+
+  if (s >= 0 && s <= 1 && t >= 0 && t <= 1) {
+    return {
+      intersects: true,
+      point: { x: p1.x + s * dx1, y: p1.y + s * dy1 },
+      tP: s,
+      tQ: t
+    };
+  }
+  return { intersects: false };
+}
+
+/**
+ * Tests whether a point lies inside a 2D closed polygon using ray casting
+ */
+export function isPointInPolygon(p: Point2D, polygon: Point2D[]): boolean {
+  if (!polygon || polygon.length < 3) return false;
+  let inside = false;
+  const n = polygon.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+
+    const intersect = yi > p.y !== yj > p.y && p.x < ((xj - xi) * (p.y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Detects whether a continuous ray drawn on canvas forms a closed loop.
+ * A loop closes when:
+ * 1. The tip returns close to the start point (distance <= closeTolerancePx), OR
+ * 2. The latest segment intersects any earlier non-adjacent segment of the ray.
+ * Returns the closed polygon vertices if loop is closed, or null.
+ */
+export function detectLassoLoop(
+  rawPoints: number[],
+  closeTolerancePx = 36
+): { isClosed: boolean; polygon: Point2D[] | null; loopStartIdx?: number } {
+  if (!rawPoints || rawPoints.length < 8) {
+    return { isClosed: false, polygon: null };
+  }
+
+  const pts: Point2D[] = [];
+  for (let i = 0; i < rawPoints.length; i += 2) {
+    pts.push({ x: rawPoints[i], y: rawPoints[i + 1] });
+  }
+
+  const total = pts.length;
+  const lastPt = pts[total - 1];
+  const secondLast = pts[total - 2];
+
+  // 1. Proximity to start point check
+  const distToStart = distance(lastPt, pts[0]);
+  if (distToStart <= closeTolerancePx && total >= 6) {
+    const poly = [...pts, { x: pts[0].x, y: pts[0].y }];
+    return { isClosed: true, polygon: poly, loopStartIdx: 0 };
+  }
+
+  // 2. Self-intersection: check segment (secondLast -> lastPt) with earlier segments
+  for (let i = 0; i < total - 3; i++) {
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const hit = lineSegmentIntersection(p1, p2, secondLast, lastPt);
+    if (hit.intersects && hit.point) {
+      // Loop is formed from intersection point through intervening points to intersection point
+      const loopPoly: Point2D[] = [hit.point, ...pts.slice(i + 1, total - 1), hit.point];
+      if (loopPoly.length >= 3) {
+        return { isClosed: true, polygon: loopPoly, loopStartIdx: i };
+      }
+    }
+  }
+
+  return { isClosed: false, polygon: null };
+}
+
+/**
+ * Cuts a line stroke with a closed polygon lasso.
+ * Drops any stroke segments that lie INSIDE the polygon.
+ * Retains and clips pieces that lie OUTSIDE the polygon.
+ */
+export function cutStrokeWithLassoPolygon(
+  strokePoints: number[],
+  polygon: Point2D[]
+): { modified: boolean; remainingPieces: number[][] } {
+  if (!strokePoints || strokePoints.length < 2 || !polygon || polygon.length < 3) {
+    return { modified: false, remainingPieces: [strokePoints] };
+  }
+
+  // If single point
+  if (strokePoints.length === 2) {
+    const isInside = isPointInPolygon({ x: strokePoints[0], y: strokePoints[1] }, polygon);
+    return {
+      modified: isInside,
+      remainingPieces: isInside ? [] : [strokePoints]
+    };
+  }
+
+  const polyEdges: [Point2D, Point2D][] = [];
+  for (let i = 0; i < polygon.length - 1; i++) {
+    polyEdges.push([polygon[i], polygon[i + 1]]);
+  }
+
+  let anyModified = false;
+  const remainingPieces: number[][] = [];
+  let currentPiece: number[] = [];
+
+  const startPiece = (pt: Point2D) => {
+    currentPiece = [pt.x, pt.y];
+  };
+
+  const appendToPiece = (pt: Point2D) => {
+    if (currentPiece.length >= 2) {
+      const lx = currentPiece[currentPiece.length - 2];
+      const ly = currentPiece[currentPiece.length - 1];
+      if (Math.hypot(pt.x - lx, pt.y - ly) > 0.5) {
+        currentPiece.push(pt.x, pt.y);
+      }
+    } else {
+      currentPiece.push(pt.x, pt.y);
+    }
+  };
+
+  const finishPiece = () => {
+    if (currentPiece.length >= 4) {
+      remainingPieces.push([...currentPiece]);
+    }
+    currentPiece = [];
+  };
+
+  for (let i = 0; i < strokePoints.length - 2; i += 2) {
+    const s1: Point2D = { x: strokePoints[i], y: strokePoints[i + 1] };
+    const s2: Point2D = { x: strokePoints[i + 2], y: strokePoints[i + 3] };
+
+    // Find all polygon boundary intersections along this segment s1 -> s2
+    const tValues: number[] = [0, 1];
+    for (const [e1, e2] of polyEdges) {
+      const hit = lineSegmentIntersection(s1, s2, e1, e2);
+      if (hit.intersects && typeof hit.tP === 'number' && hit.tP > 1e-4 && hit.tP < 1 - 1e-4) {
+        tValues.push(hit.tP);
+      }
+    }
+
+    tValues.sort((a, b) => a - b);
+    // Deduplicate close t values
+    const cleanT: number[] = [];
+    for (const t of tValues) {
+      if (cleanT.length === 0 || Math.abs(t - cleanT[cleanT.length - 1]) > 1e-4) {
+        cleanT.push(t);
+      }
+    }
+
+    for (let j = 0; j < cleanT.length - 1; j++) {
+      const tA = cleanT[j];
+      const tB = cleanT[j + 1];
+      const tMid = (tA + tB) * 0.5;
+      const midPt: Point2D = {
+        x: s1.x + tMid * (s2.x - s1.x),
+        y: s1.y + tMid * (s2.y - s1.y)
+      };
+
+      const isInside = isPointInPolygon(midPt, polygon);
+      if (isInside) {
+        anyModified = true;
+        finishPiece();
+      } else {
+        const ptA: Point2D = {
+          x: s1.x + tA * (s2.x - s1.x),
+          y: s1.y + tA * (s2.y - s1.y)
+        };
+        const ptB: Point2D = {
+          x: s1.x + tB * (s2.x - s1.x),
+          y: s1.y + tB * (s2.y - s1.y)
+        };
+
+        if (currentPiece.length === 0) {
+          startPiece(ptA);
+        }
+        appendToPiece(ptB);
+      }
+    }
+  }
+
+  finishPiece();
+
+  const minPieceLen = 4;
+  const filtered = remainingPieces.filter(p => p.length >= 4 && calculatePolylineLength(p) >= minPieceLen);
+
+  return {
+    modified: anyModified || filtered.length === 0,
+    remainingPieces: filtered
+  };
+}
+
+/**
+ * Applies Closed-Loop Lasso Eraser to slides lines.
+ * Erases all stroke segments enclosed by the closed lasso polygon.
+ */
+export function applyClosedLoopLassoEraserToLines(
+  lines: LineObj[],
+  polygon: Point2D[]
+): { updatedLines: LineObj[]; hasModified: boolean } {
+  if (!lines || lines.length === 0 || !polygon || polygon.length < 3) {
+    return { updatedLines: lines, hasModified: false };
+  }
+
+  let hasModified = false;
+  const newLines: LineObj[] = [];
+
+  for (const line of lines) {
+    if (line.tool === 'eraser') {
+      hasModified = true;
+      continue;
+    }
+
+    const cut = cutStrokeWithLassoPolygon(line.points, polygon);
+    if (!cut.modified) {
+      newLines.push(line);
+    } else {
+      hasModified = true;
+      cut.remainingPieces.forEach((pts, pIdx) => {
+        newLines.push({
+          ...line,
+          id: `${line.id}_lasso_${pIdx}_${Date.now()}`,
+          points: pts
+        });
+      });
+    }
+  }
+
+  return { updatedLines: newLines, hasModified };
+}
+
+

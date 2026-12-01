@@ -10,6 +10,19 @@ import React from 'react';
 import { PERIODIC_TABLE_118 } from '../../../lib/simulations/engines/chemistryEngines';
 import type { SimulationDefinition, SimulationStepResult } from '../../../lib/simulations/types';
 import { Simulation3DStage } from './Simulation3DStage';
+import { Math2DSVGVisualStage } from './Math2DSVGVisualStage';
+
+const MATH_2D_SVG_IDS = new Set([
+  'polynomial-explorer',
+  'linear-quadratic',
+  'trigonometry-visualizer',
+  'coordinate-geometry',
+  'calculus-differentiation',
+  'calculus-integration',
+  'probability-statistics',
+  'vectors-operations',
+  'matrices-transformations'
+]);
 
 interface SimulationVisualStageProps {
   sim: SimulationDefinition;
@@ -92,6 +105,17 @@ export const SimulationVisualStage: React.FC<SimulationVisualStageProps> = ({
           </div>
         </div>
       </div>
+    );
+  }
+
+  if (sim.subject === 'mathematics' && MATH_2D_SVG_IDS.has(sim.id)) {
+    return (
+      <Math2DSVGVisualStage
+        sim={sim}
+        result={result}
+        params={params}
+        onCaptureSnapshot={onCaptureSnapshot}
+      />
     );
   }
 

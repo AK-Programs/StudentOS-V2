@@ -4390,17 +4390,47 @@ function repairTruncatedStrokesJson(raw: string): any {
 app.post('/api/ai/magic-draw', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
-    const { prompt: userPrompt } = req.body || {};
+    const { prompt: userPrompt, mode } = req.body || {};
     if (!userPrompt || !String(userPrompt).trim()) {
       return res.status(400).json({ success: false, error: 'Prompt is required' });
     }
 
-    const systemInstruction = `Generate compact educational whiteboard vector strokes in JSON inside box x:40..860, y:40..560.
-Use 8 to 16 strokes (curve, polygon, triangle, rect, circle, ellipse, line, arrow, label). Keep labels short.
+    const trimmedPrompt = String(userPrompt).trim();
+    const is3DIntent =
+      mode === '3d' ||
+      (mode !== '2d' &&
+        /\b(3d|three[-\s]dimensional|3[-\s]d|interactive\s*3d|3d\s*model|3d\s*scene|3d\s*representation|convert\s*(?:this\s*)?to\s*3d|make\s*(?:a\s*)?3d|in\s*3d)\b/i.test(
+          trimmedPrompt
+        ));
+
+    if (is3DIntent) {
+      try {
+        const scene = await generateEducational3DScene(trimmedPrompt);
+        if (scene) {
+          return res.status(200).json({
+            success: true,
+            is3D: true,
+            scene,
+            title: scene.title
+          });
+        }
+      } catch (err3d: any) {
+        console.warn('[Server Magic Draw 3D Intent Notice]', err3d?.message);
+      }
+    }
+
+    const systemInstruction = `You are an expert whiteboard illustrator. Generate accurate, well-proportioned educational vector strokes in JSON.
+Coordinate canvas: x: 60..840, y: 60..540. Center main concept at (450, 280).
+Requirements:
+1. Proportion: Use anatomically or geometrically balanced proportions.
+2. Layout: Keep related components aligned and properly spaced.
+3. Labels: Keep labels attached with non-overlapping offsets.
+4. Colors: Use clear whiteboard colors (#38bdf8, #10b981, #f59e0b, #ec4899, #a855f7, #ffffff).
 Return ONLY valid JSON:
 {"title":"Title","strokes":[{"type":"curve|polygon|triangle|rect|circle|ellipse|line|arrow|label","points":[...],"x":0,"y":0,"width":0,"height":0,"radius":0,"text":"","color":"#hex","size":2,"fill":"transparent"}]}`;
 
-    const fullPrompt = `Draw: "${String(userPrompt).trim()}"`;
+    const fullPrompt = `Accurately draw educational diagram: "${trimmedPrompt}"`;
+
 
     const parseStrokesJson = (rawText: string) => {
       if (!rawText) return null;

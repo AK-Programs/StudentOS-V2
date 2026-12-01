@@ -2260,17 +2260,45 @@ export default async function handler(req: any, res: any) {
   // 2.5 Magic Draw / Magic Pen endpoint — Strictly Z.ai GLM-4.5-Flash (no silent fallback)
   if (pathname === '/api/ai/magic-draw' || pathname === '/api/ai/magic-draw/') {
     const body = await parseJsonBody(req);
-    const { prompt: userPrompt } = body;
+    const { prompt: userPrompt, mode } = body || {};
     if (!userPrompt || !String(userPrompt).trim()) {
       return sendJson(res, 400, { success: false, error: 'Prompt is required', requestId });
     }
 
-    const systemInstruction = `Generate compact educational whiteboard vector strokes in JSON inside box x:40..860, y:40..560.
-Use 8 to 16 strokes (curve, polygon, triangle, rect, circle, ellipse, line, arrow, label). Keep labels concise.
+    const trimmedPrompt = String(userPrompt).trim();
+    const is3DIntent = mode === '3d' || (mode !== '2d' && /\b(3d|three[-\s]dimensional|3[-\s]d|interactive\s*3d|3d\s*model|3d\s*scene|3d\s*representation|convert\s*(?:this\s*)?to\s*3d|make\s*(?:a\s*)?3d|in\s*3d)\b/i.test(trimmedPrompt));
+
+    // Handle 3D Intent
+    if (is3DIntent) {
+      try {
+        const { generateEducational3DScene } = await import('../server/whiteboardVisualEngine.js').catch(() => import('../server/whiteboardVisualEngine'));
+        const scene = await generateEducational3DScene(trimmedPrompt);
+        if (scene) {
+          return sendJson(res, 200, {
+            success: true,
+            is3D: true,
+            scene,
+            title: scene.title,
+            requestId
+          });
+        }
+      } catch (err3d: any) {
+        console.warn('[Magic Draw 3D Intent Notice]', err3d?.message);
+      }
+    }
+
+    const systemInstruction = `You are an expert whiteboard illustrator. Generate accurate, well-proportioned educational vector strokes in JSON.
+Coordinate canvas: x: 60..840, y: 60..540. Center main concept at (450, 280).
+Requirements:
+1. Proportion: Use anatomically or geometrically balanced proportions.
+2. Layout: Keep related components aligned and properly spaced.
+3. Labels: Keep labels attached with non-overlapping offsets.
+4. Colors: Use clear whiteboard colors (#38bdf8, #10b981, #f59e0b, #ec4899, #a855f7, #ffffff).
 Return ONLY valid JSON:
 {"title":"Title","strokes":[{"type":"curve|polygon|triangle|rect|circle|ellipse|line|arrow|label","points":[...],"x":0,"y":0,"width":0,"height":0,"radius":0,"text":"","color":"#hex","size":2,"fill":"transparent"}]}`;
 
-    const fullPrompt = `Draw: "${String(userPrompt).trim()}"`;
+    const fullPrompt = `Accurately draw educational diagram: "${trimmedPrompt}"`;
+
 
     const parseStrokesFromText = (rawText: string) => {
       if (!rawText) return null;

@@ -33,8 +33,12 @@ import {
   applyStrokeEraserToLines,
   doesCircleIntersectStroke,
   applyRayAreaEraserToLines,
-  doesRayPolylineIntersectShapeBounds
+  doesRayPolylineIntersectShapeBounds,
+  detectLassoLoop,
+  isPointInPolygon,
+  applyClosedLoopLassoEraserToLines
 } from '../lib/whiteboardEraserGeometry';
+
 import {
   screenToWorld,
   getShapeLocalBounds,
@@ -722,7 +726,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     prompt: string;
     loading: boolean;
     error: string | null;
-  }>({ open: false, prompt: '', loading: false, error: null });
+    mode: 'auto' | '2d' | '3d';
+  }>({ open: false, prompt: '', loading: false, error: null, mode: 'auto' });
+
 
   const [isMagicPenDrawing, setIsMagicPenDrawing] = useState<string | null>(null);
 
@@ -854,31 +860,101 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     magicPenAbortRef.current = controller;
     setMagicPenModal(prev => ({ ...prev, loading: true, error: null }));
 
+    const is3D =
+      magicPenModal.mode === '3d' ||
+      (magicPenModal.mode !== '2d' &&
+        /\b(3d|three[-\s]dimensional|3[-\s]d|interactive\s*3d|3d\s*model|3d\s*scene|3d\s*representation|convert\s*(?:this\s*)?to\s*3d|make\s*(?:a\s*)?3d|in\s*3d)\b/i.test(
+          promptText
+        ));
+
+    const timeoutId = setTimeout(() => controller.abort(), 75000);
+
+    if (is3D) {
+      try {
+        const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+        const res3D = await fetch('/api/ai/whiteboard-3d', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            query: promptText,
+            prompt: promptText,
+            whiteboardDocId: activeCloudDocId || undefined,
+            ownerId: currentUser?.id || undefined,
+            schoolId: currentUser?.school_id || undefined,
+            actorRole: currentUser?.role || 'student'
+          }),
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
+        const data3D = await res3D.json().catch(() => null);
+        if (res3D.ok && data3D?.success && data3D?.scene) {
+          const repaired3D = validateAndRepairScene3D(data3D.scene);
+          const viewCenterX = (-stagePos.x + canvasSize.width / 2) / stageScale - 290;
+          const viewCenterY = (-stagePos.y + canvasSize.height / 2) / stageScale - 200;
+          insert3DModelOnBoard(repaired3D, Math.round(viewCenterX), Math.round(viewCenterY));
+          setInteractive3DScene(repaired3D as Educational3DScene);
+          setMagicPenModal({ open: false, prompt: '', loading: false, error: null, mode: 'auto' });
+          setAiTip(`✨ Generated 3D model "${repaired3D.title}" on Whiteboard!`);
+          return;
+        } else {
+          setMagicPenModal(prev => ({
+            ...prev,
+            error: data3D?.error || `3D model generation failed (${res3D.status})`,
+            loading: false
+          }));
+          return;
+        }
+      } catch (fErr: any) {
+        clearTimeout(timeoutId);
+        if (fErr?.name === 'AbortError' && magicPenAbortRef.current !== controller) return;
+        setMagicPenModal(prev => ({
+          ...prev,
+          error: fErr?.name === 'AbortError' ? '3D Model generation request timed out.' : 'Could not reach 3D model generator.',
+          loading: false
+        }));
+        return;
+      } finally {
+        if (magicPenAbortRef.current === controller) {
+          magicPenAbortRef.current = null;
+        }
+      }
+    }
+
     try {
       let rawStrokes: any[] = [];
-      const timeoutId = setTimeout(() => controller.abort(), 75000);
 
       try {
         const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
         const res = await fetch('/api/ai/magic-draw', {
           method: 'POST',
           headers: authHeaders,
-          body: JSON.stringify({ prompt: promptText }),
+          body: JSON.stringify({ prompt: promptText, mode: magicPenModal.mode }),
           signal: controller.signal
         });
         clearTimeout(timeoutId);
         const data = await res.json().catch(() => null);
-        if (res.ok && data?.success && Array.isArray(data.strokes) && data.strokes.length >= 1) {
+        if (res.ok && data?.success && data?.is3D && data?.scene) {
+          const repaired3D = validateAndRepairScene3D(data.scene);
+          const viewCenterX = (-stagePos.x + canvasSize.width / 2) / stageScale - 290;
+          const viewCenterY = (-stagePos.y + canvasSize.height / 2) / stageScale - 200;
+          insert3DModelOnBoard(repaired3D, Math.round(viewCenterX), Math.round(viewCenterY));
+          setInteractive3DScene(repaired3D as Educational3DScene);
+          setMagicPenModal({ open: false, prompt: '', loading: false, error: null, mode: 'auto' });
+          setAiTip(`✨ Generated 3D model "${repaired3D.title}" on Whiteboard!`);
+          return;
+        } else if (res.ok && data?.success && Array.isArray(data.strokes) && data.strokes.length >= 1) {
           rawStrokes = data.strokes;
         } else {
           setMagicPenModal({
             open: true,
             prompt: promptText,
+            mode: magicPenModal.mode,
             error: data?.error || `Magic Pen request failed (${res.status})`,
             loading: false
           });
           return;
         }
+
       } catch (fErr: any) {
         clearTimeout(timeoutId);
         if (fErr?.name === 'AbortError' && magicPenAbortRef.current !== controller) {
@@ -899,9 +975,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       }
 
       if (!rawStrokes || rawStrokes.length < 1) {
-        setMagicPenModal({ open: true, prompt: promptText, error: 'Could not generate vector strokes for that prompt.', loading: false });
+        setMagicPenModal({ open: true, prompt: promptText, error: 'Could not generate vector strokes for that prompt.', loading: false, mode: magicPenModal.mode || 'auto' });
         return;
       }
+
 
       type DrawItem = { kind: 'line'; data: LineObj } | { kind: 'shape'; data: ShapeObj };
       const drawItems: DrawItem[] = [];
@@ -1068,12 +1145,13 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           open: true,
           prompt: promptText,
           error: 'Magic Pen received an empty or unsupported drawing structure. Try a more specific prompt.',
-          loading: false
+          loading: false,
+          mode: magicPenModal.mode || 'auto'
         });
         return;
       }
 
-      setMagicPenModal({ open: false, prompt: '', loading: false, error: null });
+      setMagicPenModal({ open: false, prompt: '', loading: false, error: null, mode: 'auto' });
       setIsMagicPenDrawing(promptText);
       pushHistory();
 
@@ -1099,9 +1177,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     } catch (err: any) {
       console.error('Magic Pen drawing error:', err);
       setIsMagicPenDrawing(null);
-      setMagicPenModal({ open: true, prompt: promptText, error: err?.message || 'Magic Pen failed.', loading: false });
+      setMagicPenModal({ open: true, prompt: promptText, error: err?.message || 'Magic Pen failed.', loading: false, mode: magicPenModal.mode || 'auto' });
     }
   };
+
 
   // Single-flight serialized cloud save mutex eliminating false 409 overlaps
   const flushCloudSave = useCallback(async (overrideTitle?: string, overrideDocId?: string | null) => {
@@ -2269,21 +2348,34 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   };
 
   const executeAreaRayErase = (rayPts: number[]) => {
-    if (!rayPts || rayPts.length < 4) return;
+    if (!rayPts || rayPts.length < 8) return;
     const current = slides[activeSlideIdx];
     if (!current) return;
-    const hitTolerance = Math.max(8, Math.round(eraserSize * 0.45));
-    const { updatedLines, hasModified } = applyRayAreaEraserToLines(current.lines, rayPts, hitTolerance);
+
+    // Detect if closed-loop lasso boundary was formed
+    const loopResult = detectLassoLoop(rayPts, Math.max(28, eraserSize * 0.8));
+    if (!loopResult.isClosed || !loopResult.polygon || loopResult.polygon.length < 3) {
+      // Path not closed: cancel and retry without erasing content
+      return;
+    }
+
+    const closedPoly = loopResult.polygon;
+    const { updatedLines, hasModified } = applyClosedLoopLassoEraserToLines(current.lines, closedPoly);
+
     const deletedNodeIds = new Set<string>();
-    const afterRayShapes = current.shapes.filter((sh) => {
+    const afterShapes = current.shapes.filter((sh) => {
       const box = getElementWorldAABB(sh, 'shape');
-      const hit = doesRayPolylineIntersectShapeBounds(box, rayPts, hitTolerance, sh.points);
+      const centerX = box.x + box.width * 0.5;
+      const centerY = box.y + box.height * 0.5;
+      const hit = isPointInPolygon({ x: centerX, y: centerY }, closedPoly);
       if (hit && sh.type === 'mindmap_node') deletedNodeIds.add(sh.id);
       return !hit;
     });
+
     const remainingShapes = deletedNodeIds.size > 0
-      ? afterRayShapes.filter(sh => !(sh.mindMapMeta?.role === 'connector' && (deletedNodeIds.has(sh.mindMapMeta.fromNodeId || '') || deletedNodeIds.has(sh.mindMapMeta.toNodeId || ''))))
-      : afterRayShapes;
+      ? afterShapes.filter(sh => !(sh.mindMapMeta?.role === 'connector' && (deletedNodeIds.has(sh.mindMapMeta.fromNodeId || '') || deletedNodeIds.has(sh.mindMapMeta.toNodeId || ''))))
+      : afterShapes;
+
     const shapesChanged = remainingShapes.length !== current.shapes.length;
     if (hasModified || shapesChanged) {
       pushHistory();
@@ -2293,8 +2385,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         next[activeSlideIdx].shapes = remainingShapes;
         return next;
       });
+      setAiTip('✂️ Erased content enclosed by closed-loop lasso');
     }
   };
+
 
   const commitPendingTouchStroke = () => {
     const pending = pendingTouchStrokeRef.current;
@@ -4324,7 +4418,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             onChangeEraserSize={(sz) => setEraserSize(sz)}
             onOpenMagicPen={() => {
               setSubToolbarOpen(false);
-              setMagicPenModal({ open: true, prompt: '', loading: false, error: null });
+              setMagicPenModal({ open: true, prompt: '', loading: false, error: null, mode: 'auto' });
+
               setMoreMenuOpen(false);
             }}
           />
@@ -4936,19 +5031,37 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                 onTap={(e) => handleObjectClick(e, line.id, 'line')}
               />
             ))}
-            {/* Single-Ray Area Eraser Path Preview (Strictly a ray polyline, NO rectangular box) */}
+            {/* Closed-Loop Lasso Area Eraser Path & Enclosed Region Preview */}
             {areaEraserRayPoints.length >= 2 && (
               <Line
                 points={areaEraserRayPoints}
                 stroke="#fb7185"
-                strokeWidth={Math.max(4, Math.min(10, eraserSize * 0.35))}
+                strokeWidth={Math.max(3, Math.min(8, eraserSize * 0.3))}
                 lineCap="round"
                 lineJoin="round"
-                dash={[10, 6]}
+                dash={[8, 5]}
                 opacity={0.92}
                 listening={false}
               />
             )}
+            {areaEraserRayPoints.length >= 8 && (() => {
+              const loop = detectLassoLoop(areaEraserRayPoints, Math.max(28, eraserSize * 0.8));
+              if (loop.isClosed && loop.polygon && loop.polygon.length >= 3) {
+                const polyFlat = loop.polygon.flatMap(p => [p.x, p.y]);
+                return (
+                  <Line
+                    points={polyFlat}
+                    closed={true}
+                    fill="rgba(251, 113, 133, 0.22)"
+                    stroke="#f43f5e"
+                    strokeWidth={2}
+                    listening={false}
+                  />
+                );
+              }
+              return null;
+            })()}
+
 
             {/* Active Circular Eraser hover brush outline */}
             {isActivelyErasing && activeEraserPos && (
@@ -5488,7 +5601,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           </div>
         )}
 
-        {/* Magic Pen AI Vector Drawing Modal */}
+        {/* Magic Pen AI Vector Drawing & 3D Model Modal */}
         {magicPenModal.open && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
             <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl p-6 text-slate-100 relative">
@@ -5497,9 +5610,46 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                   <Sparkles className="w-5 h-5 text-sky-300" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">Magic Pen Vector Drawing</h3>
-                  <p className="text-xs text-slate-400">Describe what you want drawn directly on the canvas</p>
+                  <h3 className="text-base font-bold text-white">Magic Pen Visual Creation</h3>
+                  <p className="text-xs text-slate-400">Generate 2D vector drawings or interactive 3D models with AI</p>
                 </div>
+              </div>
+
+              {/* Mode Selection Tabs */}
+              <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800 mb-4 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setMagicPenModal(prev => ({ ...prev, mode: 'auto' }))}
+                  className={`py-1.5 rounded-lg transition-all cursor-pointer ${
+                    magicPenModal.mode === 'auto'
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Auto-Detect
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMagicPenModal(prev => ({ ...prev, mode: '2d' }))}
+                  className={`py-1.5 rounded-lg transition-all cursor-pointer ${
+                    magicPenModal.mode === '2d'
+                      ? 'bg-sky-600 text-white shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  2D Drawing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMagicPenModal(prev => ({ ...prev, mode: '3d' }))}
+                  className={`py-1.5 rounded-lg transition-all cursor-pointer ${
+                    magicPenModal.mode === '3d'
+                      ? 'bg-purple-600 text-white shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  3D Model
+                </button>
               </div>
 
               <form onSubmit={handleMagicDrawSubmit}>
@@ -5512,7 +5662,13 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                       type="text"
                       value={magicPenModal.prompt}
                       onChange={(e) => setMagicPenModal(prev => ({ ...prev, prompt: e.target.value }))}
-                      placeholder="e.g. draw a simple plant cell with nucleus and cell wall"
+                      placeholder={
+                        magicPenModal.mode === '3d'
+                          ? 'e.g. 3D DNA double helix, interactive human heart, Bohr atom'
+                          : magicPenModal.mode === '2d'
+                          ? 'e.g. plant cell with nucleus and wall, right triangle with trig ratios'
+                          : 'e.g. plant cell, right triangle, or 3D DNA helix (auto-detects 3D)'
+                      }
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       autoFocus
                       disabled={magicPenModal.loading}
@@ -5531,7 +5687,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                       onClick={() => {
                         magicPenAbortRef.current?.abort();
                         magicPenAbortRef.current = null;
-                        setMagicPenModal({ open: false, prompt: '', loading: false, error: null });
+                        setMagicPenModal({ open: false, prompt: '', loading: false, error: null, mode: 'auto' });
                       }}
                       className="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 transition cursor-pointer"
                     >
@@ -5545,12 +5701,18 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                       {magicPenModal.loading ? (
                         <>
                           <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                          <span>Drawing with AI…</span>
+                          <span>Generating with AI…</span>
                         </>
                       ) : (
                         <>
                           <Sparkles className="w-3.5 h-3.5 text-sky-300" />
-                          <span>Generate Drawing</span>
+                          <span>
+                            {magicPenModal.mode === '3d'
+                              ? 'Generate 3D Model'
+                              : magicPenModal.mode === '2d'
+                              ? 'Generate 2D Drawing'
+                              : 'Generate Visual'}
+                          </span>
                         </>
                       )}
                     </button>
@@ -5560,6 +5722,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             </div>
           </div>
         )}
+
 
         {/* Hidden File Inputs */}
         <input

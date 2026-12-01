@@ -53,7 +53,7 @@ export const SimulationWorkspace: React.FC<SimulationWorkspaceProps> = ({
   onInsertSnapshotToBoard
 }) => {
   const [params, setParams] = useState<Record<string, any>>(() => getDefaultParamsForSimulation(sim));
-  const [running, setRunning] = useState(true);
+  const [running, setRunning] = useState(false);
   const [simSpeed, setSimSpeed] = useState(1);
   const [timeSec, setTimeSec] = useState(0);
   const [showAssumptions, setShowAssumptions] = useState(false);
@@ -63,16 +63,17 @@ export const SimulationWorkspace: React.FC<SimulationWorkspaceProps> = ({
     createInitialVehicleWorld((params.environment as SimulationEnvironmentId) || 'straight_road')
   );
 
-  // Reset state whenever active simulation changes
+  // Reset state whenever active simulation changes — starts strictly in ready/paused state
   useEffect(() => {
     const defaults = getDefaultParamsForSimulation(sim);
     setParams(defaults);
     setTimeSec(0);
-    setRunning(true);
+    setRunning(false);
     if (sim.id === 'vehicle-motion-dynamics') {
       setVehicleWorld(createInitialVehicleWorld((defaults.environment as SimulationEnvironmentId) || 'straight_road'));
     }
   }, [sim]);
+
 
   // Sync top-level environment/gravity/slope params into Vehicle world
   useEffect(() => {
@@ -134,10 +135,12 @@ export const SimulationWorkspace: React.FC<SimulationWorkspaceProps> = ({
 
   const handleReset = () => {
     setTimeSec(0);
+    setRunning(false);
     if (sim.id === 'vehicle-motion-dynamics') {
       setVehicleWorld(createInitialVehicleWorld((params.environment as SimulationEnvironmentId) || 'straight_road'));
     }
   };
+
 
   return (
     <div

@@ -12,9 +12,13 @@ export type SimulationDifficulty = 'Foundation' | 'Intermediate' | 'Advanced';
 export type SimulationEnvironmentId =
   | 'straight_road'
   | 'racing_track'
-  | 'test_track'
   | 'urban_road'
+  | 'mountain_road'
+  | 'railway_env'
+  | 'offroad_env'
+  | 'test_track'
   | 'open_test';
+
 
 export interface SimulationParamOption {
   value: string;
