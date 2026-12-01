@@ -9,7 +9,7 @@
  *   -> File / PDF / Image Layout OCR: glm-ocr via /api/paas/v4/layout_parsing
  *   -> Multimodal Vision fallback: glm-4.6v-flash
  * - Groq (https://api.groq.com/openai/v1/chat/completions):
- *   -> Short / Instant chat: llama-3.1-8b-instant, llama-3.3-70b-versatile, openai/gpt-oss-120b, qwen/qwen3.8-27b
+ *   -> Short / Instant chat: qwen/qwen3.8-27b, llama-3.3-70b-versatile, openai/gpt-oss-120b
  *   -> Vision models: qwen/qwen3.8-27b, meta-llama/llama-4-scout-17b-16e-instruct
  * - Explicit Super Admin model overrides execute strictly on the exact chosen provider & model.
  */
@@ -78,18 +78,6 @@ export const AI_PROVIDER_CATALOG: ProviderModelMetadata[] = [
     contextWindow: 128000,
     maxOutputTokens: 16384,
     notes: 'Native Z.ai vision model for diagrams and scanned pages alongside GLM-OCR.',
-  },
-  {
-    id: 'groq/llama-3.1-8b-instant',
-    provider: 'groq',
-    modelId: 'llama-3.1-8b-instant',
-    label: 'Groq Llama 3.1 8B Instant (Short Fast Chat)',
-    freeTierStatus: 'verified_free',
-    supportsVision: false,
-    supportsStreaming: true,
-    contextWindow: 131072,
-    maxOutputTokens: 8192,
-    notes: 'Ultra-low-latency Groq chat model for short replies.',
   },
   {
     id: 'groq/llama-3.3-70b-versatile',
@@ -185,6 +173,8 @@ export interface AICompletionOptions {
   persona?: string;
   contextLength?: number;
   reasoningMode?: boolean;
+  timeoutMs?: number;
+  maxAttempts?: number;
   images?: { name?: string; mimeType: string; data: string }[];
 }
 
@@ -198,10 +188,9 @@ export function getZaiApiKey(): string {
 }
 
 export const groqModels = [
-  'llama-3.1-8b-instant',
+  'qwen/qwen3.8-27b',
   'llama-3.3-70b-versatile',
   'openai/gpt-oss-120b',
-  'qwen/qwen3.8-27b',
 ];
 
 export const groqVisionModels = [
@@ -217,7 +206,6 @@ export function getNextGroqModel(): string {
 }
 
 const GROQ_MAX_OUTPUT_MAP: Record<string, number> = {
-  'llama-3.1-8b-instant': 8192,
   'llama-3.3-70b-versatile': 32768,
   'openai/gpt-oss-120b': 65536,
   'qwen/qwen3.8-27b': 16384,
@@ -238,13 +226,12 @@ function resolveGroqModel(modelOverride?: string, hasImages = false): { model: s
     const lower = modelOverride.trim().toLowerCase();
     if (lower.includes('llama-4-scout')) return { model: 'meta-llama/llama-4-scout-17b-16e-instruct', explicitModelSelected: true };
     if (lower.includes('llama-3.3-70b')) return { model: 'llama-3.3-70b-versatile', explicitModelSelected: true };
-    if (lower.includes('llama-3.1-8b')) return { model: 'llama-3.1-8b-instant', explicitModelSelected: true };
     if (lower.includes('gpt-oss')) return { model: 'openai/gpt-oss-120b', explicitModelSelected: true };
     if (lower.includes('qwen')) return { model: 'qwen/qwen3.8-27b', explicitModelSelected: true };
-    if (lower.includes('llama')) return { model: hasImages ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'llama-3.1-8b-instant', explicitModelSelected: true };
+    if (lower.includes('llama')) return { model: hasImages ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'llama-3.3-70b-versatile', explicitModelSelected: true };
   }
   return {
-    model: hasImages ? 'qwen/qwen3.8-27b' : 'llama-3.1-8b-instant',
+    model: 'qwen/qwen3.8-27b',
     explicitModelSelected: false,
   };
 }
@@ -421,7 +408,7 @@ export function classifyTaskComplexity(
   }
 
   if (mode === 'short') {
-    if (getGroqApiKey()) return { provider: 'groq', model: 'llama-3.1-8b-instant', tier: 'short' };
+    if (getGroqApiKey()) return { provider: 'groq', model: 'qwen/qwen3.8-27b', tier: 'short' };
     return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'short' };
   }
 
@@ -843,6 +830,8 @@ export async function generateAICompletionWithTelemetry(
     persona,
     contextLength,
     reasoningMode,
+    timeoutMs: overrideTimeoutMs,
+    maxAttempts: overrideMaxAttempts,
     images,
   } = options;
 
@@ -900,7 +889,7 @@ export async function generateAICompletionWithTelemetry(
 
     const clampedBudget = getMaxOutputForProviderModel(p, m, budget);
     const controller = new AbortController();
-    const timeoutMs = p === 'zai' ? 45000 : 35000;
+    const timeoutMs = overrideTimeoutMs ?? (p === 'zai' ? 70000 : 35000);
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
     const payloadBody: Record<string, any> = {
@@ -973,7 +962,7 @@ export async function generateAICompletionWithTelemetry(
 
     for (let mIdx = 0; mIdx < zaiModels.length; mIdx++) {
       const m = zaiModels[mIdx];
-      const maxAttempts = 2;
+      const maxAttempts = overrideMaxAttempts ?? 2;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         if (mIdx > 0 || attempt > 1) retries++;
         try {
@@ -1214,7 +1203,7 @@ export async function streamAICompletion(
 
     const budget = getMaxOutputForProviderModel(p, m, effectiveMaxTokens);
     const requestController = new AbortController();
-    const timeoutId = setTimeout(() => requestController.abort(), p === 'zai' ? 45000 : 35000);
+    const timeoutId = setTimeout(() => requestController.abort(), p === 'zai' ? 70000 : 35000);
     const onExternalAbort = () => requestController.abort();
     abortSignal?.addEventListener('abort', onExternalAbort, { once: true });
 

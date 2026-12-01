@@ -79,12 +79,12 @@ async function runTests() {
       assert.ok(!String(routed.model).includes('glm-5.3'));
     }
 
-    // Rotate across all 4 active Groq models
+    // Rotate across active Groq models (excluding unavailable llama-3.1-8b-instant)
     const rotated = new Set<string>();
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 6; i++) {
       rotated.add(classifyFn(`Question ${i}`, { taskType: 'fast' }).model);
     }
-    for (const expectedModel of ['llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'llama-3.3-70b-versatile']) {
+    for (const expectedModel of ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile']) {
       assert.ok(rotated.has(expectedModel), `${label}: Groq rotation must include ${expectedModel}`);
     }
   }

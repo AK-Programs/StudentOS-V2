@@ -856,7 +856,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
     try {
       let rawStrokes: any[] = [];
-      const timeoutId = setTimeout(() => controller.abort(), 35000);
+      const timeoutId = setTimeout(() => controller.abort(), 75000);
 
       try {
         const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
@@ -1503,14 +1503,26 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           selectionAskQuestion ||
           structuredSummary.description ||
           structuredSummary.texts.join(' ') ||
+          structuredSummary.svgTitles.join(' ') ||
+          structuredSummary.scene3DTitles.join(' ') ||
           'Educational 3D scientific model';
+        const sourceContext = [
+          summaryText ? `Selection Summary: ${summaryText}` : '',
+          structuredSummary.texts.length > 0 ? `Labels/Text: ${structuredSummary.texts.join(', ')}` : '',
+          structuredSummary.shapeTypes.length > 0 ? `Shapes: ${structuredSummary.shapeTypes.join(', ')}` : '',
+        ].filter(Boolean).join('\n');
         const res3D = await fetch('/api/ai/whiteboard-3d', {
           method: 'POST',
           headers,
           body: JSON.stringify({
+            query: topicPrompt,
             prompt: topicPrompt,
+            sourceContext: sourceContext || undefined,
             imageDataUrl: snapshot || undefined,
             selectionSummary: structuredSummary,
+            whiteboardDocId: activeCloudDocId || undefined,
+            ownerId: currentUser?.id || undefined,
+            schoolId: currentUser?.school_id || undefined,
             actorRole: currentUser?.role || 'student'
           })
         });

@@ -273,9 +273,35 @@ async function runTests() {
 
     const aiClientSrc = fs.readFileSync(path.join(rootDir, 'server/aiClient.ts'), 'utf8');
     const visualEngineSrc = fs.readFileSync(path.join(rootDir, 'server/whiteboardVisualEngine.ts'), 'utf8');
+    const apiIndexSrc = fs.readFileSync(path.join(rootDir, 'api/index.ts'), 'utf8');
+    const serverSrc = fs.readFileSync(path.join(rootDir, 'server.ts'), 'utf8');
+    const byteWorkspaceSrc = fs.readFileSync(path.join(rootDir, 'src/components/byte/ByteWorkspace.tsx'), 'utf8');
     for (const banned of ['generativelanguage.googleapis.com', 'integrate.api.nvidia.com', 'api.mistral.ai']) {
       assert.ok(!aiClientSrc.includes(banned), `Banned provider URL ${banned} found in aiClient.ts`);
       assert.ok(!visualEngineSrc.includes(banned), `Banned provider URL ${banned} found in whiteboardVisualEngine.ts`);
+    }
+    for (const [label, src] of [
+      ['server/aiClient.ts', aiClientSrc],
+      ['api/index.ts', apiIndexSrc],
+      ['server.ts', serverSrc],
+      ['src/components/byte/ByteWorkspace.tsx', byteWorkspaceSrc],
+    ]) {
+      assert.ok(!src.includes('llama-3.1-8b-instant'), `Removed Groq 404 model llama-3.1-8b-instant must not appear in ${label}`);
+    }
+
+    // All 41 non-vehicle simulation IDs must have dedicated 3D Three.js builders and no 2D <svg viewBox="0 0 640 300">
+    const visualStageSrc = fs.readFileSync(path.join(rootDir, 'src/components/whiteboard/simulation/SimulationVisualStage.tsx'), 'utf8');
+    assert.ok(!visualStageSrc.includes('<svg viewBox="0 0 640 300"'), 'Shared 2D SVG stage must be replaced with 3D Three.js stages');
+    const sceneFilesSrc = [
+      fs.readFileSync(path.join(rootDir, 'src/components/whiteboard/simulation/scenes/physics3DScenes.ts'), 'utf8'),
+      fs.readFileSync(path.join(rootDir, 'src/components/whiteboard/simulation/scenes/biology3DScenes.ts'), 'utf8'),
+      fs.readFileSync(path.join(rootDir, 'src/components/whiteboard/simulation/scenes/chemistry3DScenes.ts'), 'utf8'),
+      fs.readFileSync(path.join(rootDir, 'src/components/whiteboard/simulation/scenes/math3DScenes.ts'), 'utf8'),
+    ].join('\n');
+    const nonVehicleSims = SIMULATION_CATALOG.filter((s) => s.id !== 'vehicle-motion-dynamics');
+    assert.equal(nonVehicleSims.length, 41, 'Expected 41 non-vehicle simulations');
+    for (const sim of nonVehicleSims) {
+      assert.ok(sceneFilesSrc.includes(`'${sim.id}'`), `Simulation "${sim.id}" must have a 3D Three.js scene builder`);
     }
 
     const sqlMigration = fs.readFileSync(path.join(rootDir, 'supabase-whiteboard-upgrade.sql'), 'utf8');
@@ -283,7 +309,102 @@ async function runTests() {
     assert.ok(sqlMigration.includes('simulation_requests'), 'SQL migration must create simulation_requests');
     assert.ok(sqlMigration.includes('whiteboard_3d_scenes'), 'SQL migration must create whiteboard_3d_scenes');
     assert.ok(sqlMigration.includes('ROW LEVEL SECURITY'), 'SQL migration must configure RLS policies');
-    console.log('✓ 6. Static security, AI provider restriction & SQL migration checks passed');
+    console.log('✓ 6. Static security, model routing, 41-sim 3D coverage & SQL migration checks passed');
+  }
+
+  // 7. Cloud Save verification + missing-column fallback + Convert-to-3D prompt check on api/index.ts
+  {
+    process.env.VITE_SUPABASE_URL = 'https://mock-supabase.local';
+    process.env.VITE_SUPABASE_ANON_KEY = 'mock-anon-key';
+    process.env.GROQ_API_KEY = '';
+    process.env.ZAI_API_KEY = '';
+    const { default: apiHandler } = await import('../api/index.ts');
+
+    const invokeApi = async (method: string, url: string, body?: any) => {
+      let statusCode = 200;
+      let payloadText = '';
+      const req: any = {
+        method,
+        url,
+        headers: { 'content-type': 'application/json' },
+        body,
+      };
+      const res: any = {
+        setHeader: () => {},
+        status: (code: number) => { statusCode = code; return res; },
+        end: (txt?: string) => { if (txt) payloadText += txt; },
+        json: (obj: any) => { payloadText = JSON.stringify(obj); },
+      };
+      await apiHandler(req, res);
+      return { statusCode, data: JSON.parse(payloadText || '{}') };
+    };
+
+    const originalFetch = globalThis.fetch;
+    try {
+      // Case A: revision column missing -> falls back cleanly, read-back confirms row -> 200 verified: true
+      const storedRows = new Map<string, any>();
+      globalThis.fetch = (async (input: any, init?: any) => {
+        const u = String(input);
+        const m = String(init?.method || 'GET').toUpperCase();
+        if (u.includes('/rest/v1/whiteboard_documents') && m === 'POST') {
+          const bodyObj = JSON.parse(String(init?.body || '{}'));
+          if ('revision' in bodyObj) {
+            return new Response(JSON.stringify({ message: "Could not find the 'revision' column" }), { status: 400 });
+          }
+          storedRows.set(bodyObj.id, bodyObj);
+          return new Response(JSON.stringify([bodyObj]), { status: 201 });
+        }
+        if (u.includes('/rest/v1/whiteboard_documents') && m === 'GET') {
+          const match = u.match(/id=eq\.([^&]+)/);
+          const id = match ? decodeURIComponent(match[1]) : '';
+          const row = storedRows.get(id);
+          return new Response(JSON.stringify(row ? [row] : []), { status: 200 });
+        }
+        if (u.includes('/rest/v1/global_data') && m === 'POST') {
+          const bodyObj = JSON.parse(String(init?.body || '{}'));
+          if ('data' in bodyObj) {
+            return new Response(JSON.stringify({ message: "Could not find the 'data' column" }), { status: 400 });
+          }
+          return new Response(JSON.stringify([bodyObj]), { status: 201 });
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      }) as any;
+
+      const saveOk = await invokeApi('POST', '/api/whiteboard/documents', {
+        id: 'wb_test_fallback_1',
+        fileName: 'Physics Lecture',
+        slides: [{ id: 1, name: 'Slide 1', lines: [], shapes: [], stickies: [] }],
+        userId: 'usr_teacher_1',
+      });
+      assert.equal(saveOk.statusCode, 200, `Expected 200 on verified fallback save, got ${saveOk.statusCode}: ${JSON.stringify(saveOk.data)}`);
+      assert.equal(saveOk.data.success, true);
+      assert.equal(saveOk.data.verified, true);
+
+      // Case B: write returns 201 but read-back returns empty -> MUST fail with 502, never fake saved
+      globalThis.fetch = (async (_input: any, init?: any) => {
+        const m = String(init?.method || 'GET').toUpperCase();
+        if (m === 'POST') return new Response(JSON.stringify([{ id: 'wb_ghost' }]), { status: 201 });
+        return new Response(JSON.stringify([]), { status: 200 });
+      }) as any;
+
+      const saveGhost = await invokeApi('POST', '/api/whiteboard/documents', {
+        id: 'wb_ghost',
+        fileName: 'Ghost Board',
+        slides: [{ id: 1, name: 'Slide 1', lines: [], shapes: [], stickies: [] }],
+        userId: 'usr_teacher_1',
+      });
+      assert.equal(saveGhost.statusCode, 502, 'Unverified read-back must return 502 error');
+      assert.equal(saveGhost.data.success, false, 'Unverified read-back must never report success: true');
+
+      // Case C: /api/ai/whiteboard-3d accepts { prompt } instead of failing with 400 Query is required
+      const res3d = await invokeApi('POST', '/api/ai/whiteboard-3d', {
+        prompt: 'Human Heart 4 Chambers',
+      });
+      assert.notEqual(res3d.statusCode, 400, 'whiteboard-3d must accept prompt field without 400 Query is required');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    console.log('✓ 7. Verified Cloud Save read-back, missing-column fallback, & Convert-to-3D route tests passed');
   }
 
   console.log('ALL VEYLENTRA WHITEBOARD MAJOR UPGRADE TESTS PASSED.');

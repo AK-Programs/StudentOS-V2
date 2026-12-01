@@ -22,10 +22,9 @@ export const ZAI_VISION_MODEL_ID = 'glm-4.6v-flash';
 export const ZAI_OCR_MODEL_ID = 'glm-ocr';
 
 const GROQ_MODELS = [
-  'llama-3.1-8b-instant',
-  'openai/gpt-oss-120b',
+  'qwen/qwen3.8-27b',
   'llama-3.3-70b-versatile',
-  'qwen/qwen3.8-27b'
+  'openai/gpt-oss-120b'
 ];
 const GROQ_VISION_MODELS = [
   'qwen/qwen3.8-27b',
@@ -96,7 +95,7 @@ function resolveGroqModel(modelOverride?: string): { model: string; isExplicitMo
       return { model: 'llama-3.3-70b-versatile', isExplicitModel: true };
     }
     if (lower.includes('llama')) {
-      return { model: 'llama-3.1-8b-instant', isExplicitModel: true };
+      return { model: 'llama-3.3-70b-versatile', isExplicitModel: true };
     }
     if (lower.includes('gpt-oss')) {
       return { model: 'openai/gpt-oss-120b', isExplicitModel: true };
@@ -275,7 +274,7 @@ export function classifyTaskComplexity(
   }
   if (mode === 'short') {
     return getGroqApiKey()
-      ? { provider: 'groq', model: 'llama-3.1-8b-instant', tier: 'short' }
+      ? { provider: 'groq', model: 'qwen/qwen3.8-27b', tier: 'short' }
       : { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'short' };
   }
   if (isShortPrompt(clean) && mode !== 'general') {
@@ -483,12 +482,12 @@ async function callGroqCompletion(
     if (i > 0) retries++;
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
+    const timeout = setTimeout(() => controller.abort(), 35000);
     const maxComp = getGroqMaxCompletionTokens(candidateModel, options.maxTokens);
 
     try {
-      const allowJson = Boolean(options.jsonMode && !hasImages);
-      const resp = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
+      let allowJson = Boolean(options.jsonMode && !hasImages);
+      let resp = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${apiKey}`,
@@ -506,6 +505,32 @@ async function callGroqCompletion(
       });
 
       clearTimeout(timeout);
+
+      if (!resp.ok && resp.status === 400 && allowJson) {
+        const rawErr400 = await resp.text().catch(() => '');
+        if (/response_format|json_object|unsupported/i.test(rawErr400)) {
+          allowJson = false;
+          resp = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+              'Accept': 'application/json'
+            },
+            body: JSON.stringify({
+              model: candidateModel,
+              messages,
+              temperature: 0.6,
+              max_completion_tokens: maxComp
+            })
+          });
+        } else {
+          lastStatus = resp.status;
+          lastErrorText = rawErr400 || resp.statusText || 'Groq request failed';
+          if (isExplicitModel) break;
+          continue;
+        }
+      }
 
       if (!resp.ok) {
         const rawErr = await resp.text().catch(() => '');
@@ -560,6 +585,7 @@ async function callZaiCompletion(
     maxTokens?: number;
     requestId?: string;
     timeoutMs?: number;
+    maxAttempts?: number;
     images?: { name?: string; mimeType: string; data: string }[];
   }
 ): Promise<{
@@ -600,7 +626,7 @@ async function callZaiCompletion(
   const modelCap = requestedModel === ZAI_MODEL_ID ? 131072 : requestedModel === ZAI_VISION_MODEL_ID ? 16384 : 98304;
   const defaultTokens = requestedModel === ZAI_MODEL_ID ? 16384 : 8192;
   const effectiveMaxTokens = options?.maxTokens ? Math.min(Math.max(options.maxTokens, 300), modelCap) : defaultTokens;
-  const timeoutMs = options?.timeoutMs || 45000;
+  const timeoutMs = options?.timeoutMs || 70000;
   const modelsToTry = hasImages
     ? [ZAI_VISION_MODEL_ID]
     : isExplicitModel
@@ -612,7 +638,7 @@ async function callZaiCompletion(
 
   for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
     const currentModel = modelsToTry[mIdx];
-    const maxAttempts = mIdx === 0 ? 2 : 1;
+    const maxAttempts = options?.maxAttempts ?? (mIdx === 0 ? 2 : 1);
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (attempt > 1) {
@@ -839,6 +865,8 @@ export async function callRoutedCompletion(
     endpointName?: string;
     mode?: string;
     contextLength?: number;
+    timeoutMs?: number;
+    maxAttempts?: number;
     images?: { name?: string; mimeType: string; data: string }[];
   }
 ): Promise<{
@@ -1006,7 +1034,7 @@ async function streamRoutedCompletion(
       }
 
       const streamController = new AbortController();
-      const streamTimeout = setTimeout(() => streamController.abort(), 35000);
+      const streamTimeout = setTimeout(() => streamController.abort(), target.provider === 'zai' ? 70000 : 35000);
       const tokenField = target.provider === 'groq'
         ? { max_completion_tokens: getGroqMaxCompletionTokens(activeModel, options.maxTokens) }
         : {
@@ -2152,7 +2180,7 @@ export default async function handler(req: any, res: any) {
         { id: 'zai/glm-4.5-flash', label: 'Z.ai GLM-4.5 Flash (Fast Normal Answers)', model: ZAI_SECONDARY_MODEL_ID, configured: Boolean(getZaiApiKey()) },
         { id: 'zai/glm-4.7-flash', label: 'Z.ai GLM-4.7 Flash (Detailed / Complex)', model: ZAI_MODEL_ID, configured: Boolean(getZaiApiKey()) },
         { id: 'zai/glm-4.6v-flash', label: 'Z.ai GLM-4.6V Flash (Vision)', model: ZAI_VISION_MODEL_ID, configured: Boolean(getZaiApiKey()) },
-        { id: 'groq', label: 'Groq Free Tier', model: 'llama-3.1-8b-instant', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) }
+        { id: 'groq', label: 'Groq Free Tier', model: 'qwen/qwen3.8-27b', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) }
       ],
       requestId
     });
@@ -2238,7 +2266,7 @@ export default async function handler(req: any, res: any) {
     }
 
     const systemInstruction = `Generate compact educational whiteboard vector strokes in JSON inside box x:40..860, y:40..560.
-Use 8 to 26 strokes (curve, polygon, triangle, rect, circle, ellipse, line, arrow, label). Keep labels short.
+Use 8 to 16 strokes (curve, polygon, triangle, rect, circle, ellipse, line, arrow, label). Keep labels concise.
 Return ONLY valid JSON:
 {"title":"Title","strokes":[{"type":"curve|polygon|triangle|rect|circle|ellipse|line|arrow|label","points":[...],"x":0,"y":0,"width":0,"height":0,"radius":0,"text":"","color":"#hex","size":2,"fill":"transparent"}]}`;
 
@@ -2268,13 +2296,15 @@ Return ONLY valid JSON:
     };
 
     try {
-      const magicTargets: Array<{ override: string; maxTokens: number }> = [];
-      if (getZaiApiKey()) magicTargets.push({ override: `zai/${ZAI_SECONDARY_MODEL_ID}`, maxTokens: 1400 });
+      const magicTargets: Array<{ override: string; maxTokens: number; timeoutMs: number; maxAttempts: number }> = [];
       if (getGroqApiKey()) {
-        magicTargets.push(
-          { override: 'groq/llama-3.1-8b-instant', maxTokens: 1400 },
-          { override: 'groq/llama-3.3-70b-versatile', maxTokens: 1600 }
-        );
+        magicTargets.push({ override: 'groq/qwen/qwen3.8-27b', maxTokens: 1100, timeoutMs: 28000, maxAttempts: 1 });
+      }
+      if (getZaiApiKey()) {
+        magicTargets.push({ override: `zai/${ZAI_SECONDARY_MODEL_ID}`, maxTokens: 1100, timeoutMs: 65000, maxAttempts: 1 });
+      }
+      if (getGroqApiKey()) {
+        magicTargets.push({ override: 'groq/llama-3.3-70b-versatile', maxTokens: 1200, timeoutMs: 30000, maxAttempts: 1 });
       }
       if (magicTargets.length === 0) {
         return sendJson(res, 500, {
@@ -2296,6 +2326,8 @@ Return ONLY valid JSON:
               modelOverride: target.override,
               jsonMode: true,
               maxTokens: target.maxTokens,
+              timeoutMs: target.timeoutMs,
+              maxAttempts: target.maxAttempts,
               requestId
             }
           );
@@ -2691,7 +2723,7 @@ Tell the user honestly that the attached file could not be read and ask them to 
     } catch (err: any) {
       const statusCode = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
       const errProvider = err?.providerUsed || 'groq';
-      const errModel = err?.modelUsed || 'llama-3.1-8b-instant';
+      const errModel = err?.modelUsed || 'qwen/qwen3.8-27b';
       const errTier = err?.tier || (errProvider === 'zai' ? 'general' : 'fast');
 
       return sendJson(res, statusCode, {
@@ -3727,6 +3759,15 @@ Format beautifully in Markdown.`;
       ? decodeURIComponent(pathname.replace('/api/whiteboard/documents/', '').replace(/\/$/, ''))
       : '';
 
+    const safeParseJson = (val: any) => {
+      if (!val) return null;
+      if (typeof val === 'object') return val;
+      if (typeof val === 'string') {
+        try { return JSON.parse(val); } catch { return null; }
+      }
+      return null;
+    };
+
     const loadDocFromSupabase = async (id: string) => {
       const wbRes = await fetchServerlessSupabaseWithAnonRetry(
         `${cfg.url}/rest/v1/whiteboard_documents?id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
@@ -3742,8 +3783,11 @@ Format beautifully in Markdown.`;
             slideCount: Number(d.slideCount) || (Array.isArray(d.slides) ? d.slides.length : 1),
             slides: Array.isArray(d.slides) ? d.slides : [],
             userId: String(rows[0].owner_id || d.userId || 'usr_anonymous'),
+            clientUserId: d.clientUserId ? String(d.clientUserId) : undefined,
             userName: String(d.userName || 'StudentOS User'),
             schoolId: String(rows[0].school_id || d.schoolId || 'school_default'),
+            revision: Number(rows[0].revision ?? d.revision ?? 1),
+            lastEditorSession: rows[0].last_editor_session || d.lastEditorSession,
             createdAt: String(rows[0].created_at || d.createdAt || new Date().toISOString()),
             updatedAt: String(rows[0].updated_at || d.updatedAt || new Date().toISOString())
           };
@@ -3755,14 +3799,16 @@ Format beautifully in Markdown.`;
       ).catch(() => null);
       if (gRes?.ok) {
         const rows: any[] = await gRes.json().catch(() => []);
-        if (rows?.[0]?.data) return rows[0].data;
+        const parsedData = safeParseJson(rows?.[0]?.data) || safeParseJson(rows?.[0]?.content);
+        if (parsedData) return parsedData;
       }
       return null;
     };
 
     if (req.method === 'GET' && !docIdParam) {
       const urlObj = new URL(url, 'http://localhost');
-      const qUserId = String(actor?.userId || urlObj.searchParams.get('userId') || '').trim();
+      const queryUserId = String(urlObj.searchParams.get('userId') || '').trim();
+      const qUserId = String(actor?.userId || queryUserId || '').trim();
       const qSchoolId = String(actor?.schoolId || urlObj.searchParams.get('schoolId') || '').trim();
       const qRole = String(actor?.role || urlObj.searchParams.get('role') || 'student').toLowerCase();
       const adminList = qRole === 'super_admin' || qRole === 'admin';
@@ -3771,9 +3817,18 @@ Format beautifully in Markdown.`;
         `${cfg.url}/rest/v1/whiteboard_documents?select=id,title,owner_id,school_id,document_data,created_at,updated_at&order=updated_at.desc&limit=200`,
         { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
       ).catch(() => null);
+      if (wbRes && !wbRes.ok) {
+        const errTxt = await wbRes.text().catch(() => '');
+        return sendJson(res, 502, {
+          success: false,
+          error: `Failed to list whiteboards (${wbRes.status}): ${errTxt || wbRes.statusText}`,
+          requestId
+        });
+      }
       const wbRows: any[] = wbRes?.ok ? await wbRes.json().catch(() => []) : [];
+
       const gRes = await fetchServerlessSupabaseWithAnonRetry(
-        `${cfg.url}/rest/v1/global_data?id=like.__wb_doc_*__&select=id,title,data,updated_at&limit=200`,
+        `${cfg.url}/rest/v1/global_data?id=like.__wb_doc_*__&select=*&limit=200`,
         { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
       ).catch(() => null);
       const gRows: any[] = gRes?.ok ? await gRes.json().catch(() => []) : [];
@@ -3787,33 +3842,38 @@ Format beautifully in Markdown.`;
           fileName: String(r.title || d.fileName || 'Whiteboard'),
           slideCount: Number(d.slideCount) || (Array.isArray(d.slides) ? d.slides.length : 1),
           userId: String(r.owner_id || d.userId || 'usr_anonymous'),
+          clientUserId: d.clientUserId ? String(d.clientUserId) : undefined,
           userName: String(d.userName || 'StudentOS User'),
           schoolId: String(r.school_id || d.schoolId || 'school_default'),
+          revision: Number(d.revision ?? 1),
           createdAt: String(r.created_at || d.createdAt || r.updated_at || new Date().toISOString()),
           updatedAt: String(r.updated_at || d.updatedAt || new Date().toISOString())
         });
       });
       gRows.forEach((r) => {
-        const d = r?.data;
+        const d = safeParseJson(r?.data) || safeParseJson(r?.content);
         if (d?.id && !map.has(String(d.id))) {
           map.set(String(d.id), {
             id: String(d.id),
             fileName: String(d.fileName || r.title || 'Whiteboard'),
             slideCount: Number(d.slideCount) || (Array.isArray(d.slides) ? d.slides.length : 1),
             userId: String(d.userId || 'usr_anonymous'),
+            clientUserId: d.clientUserId ? String(d.clientUserId) : undefined,
             userName: String(d.userName || 'StudentOS User'),
             schoolId: String(d.schoolId || 'school_default'),
-            createdAt: String(d.createdAt || r.updated_at || new Date().toISOString()),
-            updatedAt: String(d.updatedAt || r.updated_at || new Date().toISOString())
+            revision: Number(d.revision ?? 1),
+            createdAt: String(d.createdAt || r.created_at || new Date().toISOString()),
+            updatedAt: String(d.updatedAt || r.updated_at || r.created_at || new Date().toISOString())
           });
         }
       });
 
+      const ownerAliases = new Set([qUserId, actor ? '' : queryUserId].filter(Boolean));
       let docs = Array.from(map.values());
-      if (!adminList && qUserId) {
-        docs = docs.filter((d) => d.userId === qUserId);
+      if (!adminList && ownerAliases.size > 0) {
+        docs = docs.filter((d) => ownerAliases.has(d.userId) || (d.clientUserId && ownerAliases.has(d.clientUserId)));
       } else if (adminList && qSchoolId && qSchoolId !== 'default_school' && qSchoolId !== 'school_default') {
-        docs = docs.filter((d) => !d.schoolId || d.schoolId === qSchoolId || d.schoolId === 'default_school' || d.schoolId === 'school_default' || d.userId === qUserId);
+        docs = docs.filter((d) => !d.schoolId || d.schoolId === qSchoolId || d.schoolId === 'default_school' || d.schoolId === 'school_default' || ownerAliases.has(d.userId));
       }
       docs.sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
       return sendJson(res, 200, { success: true, count: docs.length, documents: docs, requestId });
@@ -3822,7 +3882,7 @@ Format beautifully in Markdown.`;
     if (req.method === 'GET' && docIdParam) {
       const doc = await loadDocFromSupabase(docIdParam);
       if (!doc) return sendJson(res, 404, { success: false, error: 'Whiteboard document not found', requestId });
-      if (actor && !isAdmin && doc.userId && doc.userId !== 'usr_anonymous' && doc.userId !== actor.userId) {
+      if (actor && !isAdmin && doc.userId && doc.userId !== 'usr_anonymous' && doc.userId !== actor.userId && doc.clientUserId !== actor.userId) {
         return sendJson(res, 403, { success: false, error: 'Access denied to this whiteboard document.', requestId });
       }
       return sendJson(res, 200, { success: true, document: doc, requestId });
@@ -3834,9 +3894,12 @@ Format beautifully in Markdown.`;
       if (!fileName || !Array.isArray(slides)) {
         return sendJson(res, 400, { success: false, error: 'Document name and slides are required.', requestId });
       }
+      if (!cfg.url || !cfg.key) {
+        return sendJson(res, 503, { success: false, error: 'Supabase configuration is missing on server.', requestId });
+      }
       const docId = String(id || '').trim() || ('wb_doc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
       const existing: any = await loadDocFromSupabase(docId);
-      if (existing && actor && !isAdmin && existing.userId && existing.userId !== 'usr_anonymous' && existing.userId !== actor.userId) {
+      if (existing && actor && !isAdmin && existing.userId && existing.userId !== 'usr_anonymous' && existing.userId !== actor.userId && existing.clientUserId !== actor.userId) {
         return sendJson(res, 403, { success: false, error: 'You do not have permission to overwrite this whiteboard.', requestId });
       }
       const isSameSession = Boolean(clientSessionId && existing?.lastEditorSession && String(clientSessionId) === String(existing.lastEditorSession));
@@ -3856,6 +3919,7 @@ Format beautifully in Markdown.`;
 
       const now = new Date().toISOString();
       const ownerId = String(actor?.userId || userId || existing?.userId || 'usr_anonymous');
+      const clientUserId = userId ? String(userId) : undefined;
       const ownerName = String(actor?.name || userName || existing?.userName || 'StudentOS User');
       const resolvedSchool = String(actor?.schoolId || schoolId || existing?.schoolId || 'school_default');
       const nextRevision = existing ? existingRev + 1 : 1;
@@ -3865,6 +3929,7 @@ Format beautifully in Markdown.`;
         slideCount: Number(slideCount) || slides.length || 1,
         slides,
         userId: ownerId,
+        ...(clientUserId && clientUserId !== ownerId ? { clientUserId } : {}),
         userName: ownerName,
         schoolId: resolvedSchool,
         createdAt: existing?.createdAt || now,
@@ -3873,24 +3938,133 @@ Format beautifully in Markdown.`;
         ...(clientSessionId ? { lastEditorSession: String(clientSessionId) } : {})
       };
 
-      await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/whiteboard_documents?on_conflict=id`, {
-        method: 'POST',
-        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
-        body: JSON.stringify({ id: docId, school_id: resolvedSchool, owner_id: ownerId, title: newDoc.fileName, document_data: newDoc, schema_version: 2, revision: nextRevision, ...(clientSessionId ? { last_editor_session: String(clientSessionId) } : {}), updated_at: now })
-      }).catch(() => null);
+      const upsertJsonHeaders = {
+        apikey: cfg.key,
+        Authorization: `Bearer ${cfg.key}`,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=representation'
+      };
 
-      await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/global_data?on_conflict=id`, {
-        method: 'POST',
-        headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
-        body: JSON.stringify({ id: `__wb_doc_${docId}__`, data: newDoc, title: newDoc.fileName, updated_at: now })
-      }).catch(() => null);
+      const tryUpsertTable = async (tableUrl: string, payloads: Record<string, any>[]) => {
+        let lastErr = '';
+        for (const payload of payloads) {
+          try {
+            const resp = await fetchServerlessSupabaseWithAnonRetry(tableUrl, {
+              method: 'POST',
+              headers: upsertJsonHeaders,
+              body: JSON.stringify(payload)
+            });
+            if (resp.ok) {
+              return { ok: true, error: '' };
+            }
+            const errTxt = await resp.text().catch(() => '');
+            lastErr = `HTTP ${resp.status}: ${errTxt || resp.statusText}`;
+            // Only fall back to fewer columns if error indicates missing column / schema cache mismatch
+            if (resp.status !== 400 && resp.status !== 404 && !/column|PGRST204|schema cache/i.test(errTxt)) {
+              break;
+            }
+          } catch (netErr: any) {
+            lastErr = netErr?.message || 'Network request failed';
+          }
+        }
+        return { ok: false, error: lastErr };
+      };
 
-      return sendJson(res, 200, { success: true, document: newDoc, requestId });
+      const wbWrite = await tryUpsertTable(`${cfg.url}/rest/v1/whiteboard_documents?on_conflict=id`, [
+        {
+          id: docId,
+          school_id: resolvedSchool,
+          owner_id: ownerId,
+          title: newDoc.fileName,
+          document_data: newDoc,
+          schema_version: 2,
+          revision: nextRevision,
+          ...(clientSessionId ? { last_editor_session: String(clientSessionId) } : {}),
+          updated_at: now
+        },
+        {
+          id: docId,
+          school_id: resolvedSchool,
+          owner_id: ownerId,
+          title: newDoc.fileName,
+          document_data: newDoc,
+          schema_version: 2,
+          updated_at: now
+        },
+        {
+          id: docId,
+          school_id: resolvedSchool,
+          owner_id: ownerId,
+          title: newDoc.fileName,
+          document_data: newDoc
+        }
+      ]);
+
+      const globalWrite = await tryUpsertTable(`${cfg.url}/rest/v1/global_data?on_conflict=id`, [
+        { id: `__wb_doc_${docId}__`, title: newDoc.fileName, subject: 'whiteboard_doc', content: JSON.stringify(newDoc) },
+        { id: `__wb_doc_${docId}__`, data: newDoc, title: newDoc.fileName, updated_at: now }
+      ]);
+
+      if (!wbWrite.ok && !globalWrite.ok) {
+        return sendJson(res, 502, {
+          success: false,
+          error: `Cloud save failed: ${wbWrite.error || globalWrite.error || 'Database rejected write.'}`,
+          requestId
+        });
+      }
+
+      // Mandatory read-back verification so we never claim saved if DB didn't retain the row
+      let verifiedRow = false;
+      let verifyError = '';
+      if (wbWrite.ok) {
+        try {
+          const checkRes = await fetchServerlessSupabaseWithAnonRetry(
+            `${cfg.url}/rest/v1/whiteboard_documents?id=eq.${encodeURIComponent(docId)}&select=id,title,owner_id,updated_at&limit=1`,
+            { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+          );
+          if (checkRes.ok) {
+            const rows: any[] = await checkRes.json().catch(() => []);
+            if (Array.isArray(rows) && rows.some((r) => String(r?.id) === docId)) {
+              verifiedRow = true;
+            }
+          } else {
+            verifyError = `Read-back HTTP ${checkRes.status}`;
+          }
+        } catch (vErr: any) {
+          verifyError = vErr?.message || 'Read-back failed';
+        }
+      }
+      if (!verifiedRow && globalWrite.ok) {
+        try {
+          const gCheck = await fetchServerlessSupabaseWithAnonRetry(
+            `${cfg.url}/rest/v1/global_data?id=eq.__wb_doc_${encodeURIComponent(docId)}__&select=id,title&limit=1`,
+            { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+          );
+          if (gCheck.ok) {
+            const rows: any[] = await gCheck.json().catch(() => []);
+            if (Array.isArray(rows) && rows.some((r) => String(r?.id) === `__wb_doc_${docId}__`)) {
+              verifiedRow = true;
+            }
+          }
+        } catch (vErr: any) {
+          verifyError = verifyError || vErr?.message || 'Fallback read-back failed';
+        }
+      }
+
+      if (!verifiedRow) {
+        return sendJson(res, 502, {
+          success: false,
+          error: `Cloud save could not be verified on read-back (${wbWrite.error || verifyError || 'row missing after write'}).`,
+          requestId
+        });
+      }
+
+      return sendJson(res, 200, { success: true, verified: true, document: newDoc, requestId });
     }
 
     if (req.method === 'DELETE' && docIdParam) {
       const existing = await loadDocFromSupabase(docIdParam);
-      if (existing && actor && !isAdmin && existing.userId && existing.userId !== 'usr_anonymous' && existing.userId !== actor.userId) {
+      if (existing && actor && !isAdmin && existing.userId && existing.userId !== 'usr_anonymous' && existing.userId !== actor.userId && existing.clientUserId !== actor.userId) {
         return sendJson(res, 403, { success: false, error: 'Access denied to delete this whiteboard.', requestId });
       }
       await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/whiteboard_documents?id=eq.${encodeURIComponent(docIdParam)}`, {
@@ -3910,20 +4084,56 @@ Format beautifully in Markdown.`;
   // 5b. /api/ai/whiteboard-3d serverless Diagram-to-3D handler
   if (pathname === '/api/ai/whiteboard-3d' || pathname === '/api/ai/whiteboard-3d/') {
     const body = await parseJsonBody(req);
-    const { query, sourceContext, imageDataUrl } = body || {};
-    if (!query || !String(query).trim()) {
+    const { query, prompt, topic, sourceContext, selectionSummary, imageDataUrl, whiteboardDocId, ownerId, schoolId } = body || {};
+    const topicQuery = String(query || prompt || topic || selectionSummary?.description || '').trim();
+    if (!topicQuery) {
       return sendJson(res, 400, { success: false, error: 'Query is required', requestId });
     }
+    const resolvedContext = sourceContext
+      ? String(sourceContext)
+      : selectionSummary
+      ? JSON.stringify(selectionSummary).slice(0, 2000)
+      : undefined;
     try {
       const { generateEducational3DScene } = await import('../server/whiteboardVisualEngine.js').catch(() => import('../server/whiteboardVisualEngine'));
       const scene = await generateEducational3DScene(
-        String(query).trim(),
-        sourceContext ? String(sourceContext) : undefined,
-        typeof imageDataUrl === 'string' ? imageDataUrl : undefined
+        topicQuery,
+        resolvedContext,
+        typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/') ? imageDataUrl : undefined
       );
-      if (scene) return sendJson(res, 200, { success: true, scene, requestId });
-    } catch {}
-    return sendJson(res, 500, { success: false, error: 'Could not generate 3D educational model.', requestId });
+      if (!scene) {
+        return sendJson(res, 422, { success: false, error: 'Could not generate a structured 3D educational model.', requestId });
+      }
+      try {
+        const cfg = getServerlessSupabaseConfig();
+        if (cfg.url && cfg.key) {
+          await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/whiteboard_3d_scenes?on_conflict=id`, {
+            method: 'POST',
+            headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+            body: JSON.stringify({
+              id: scene.id,
+              title: scene.title,
+              subject: scene.subject || 'STEM',
+              scene_type: scene.sceneType || 'science_model',
+              source_query: topicQuery.slice(0, 200),
+              whiteboard_doc_id: whiteboardDocId ? String(whiteboardDocId) : null,
+              owner_id: String(ownerId || 'usr_anonymous'),
+              school_id: String(schoolId || 'school_default'),
+              scene_data: scene,
+              revision: 1,
+              updated_at: new Date().toISOString()
+            })
+          }).catch(() => null);
+        }
+      } catch {}
+      return sendJson(res, 200, { success: true, scene, requestId });
+    } catch (err3d: any) {
+      return sendJson(res, Number(err3d?.status) || 500, {
+        success: false,
+        error: err3d?.message || 'Could not generate 3D educational model.',
+        requestId
+      });
+    }
   }
 
   // 5c. /api/simulation-requests serverless endpoint

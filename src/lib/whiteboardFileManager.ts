@@ -543,10 +543,11 @@ export async function saveWhiteboardToCloud(
 
     const authHeaders = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
     let serverErrMsg = '';
+    let serverStatus = 0;
     let conflictDetected = false;
     let conflictMeta: { currentUpdatedAt?: string; currentRevision?: number } = {};
 
-    // 1. Authoritative authenticated backend API upsert (enforces ownership & school isolation)
+    // 1. Authoritative authenticated backend API upsert (enforces ownership, school isolation, & read-back verification)
     try {
       const resp = await fetch('/api/whiteboard/documents', {
         method: 'POST',
@@ -564,6 +565,7 @@ export async function saveWhiteboardToCloud(
           ...(typeof expectedRevision === 'number' ? { expectedRevision } : {}),
         }),
       });
+      serverStatus = resp.status;
       const data = await resp.json().catch(() => null);
       if (resp.status === 409) {
         conflictDetected = true;
@@ -576,6 +578,8 @@ export async function saveWhiteboardToCloud(
         return { success: true, document: data.document };
       } else if (data?.error) {
         serverErrMsg = data.error;
+      } else if (!resp.ok) {
+        serverErrMsg = `Cloud save failed (HTTP ${resp.status}).`;
       }
     } catch (apiErr: any) {
       serverErrMsg = apiErr?.message || 'Network unavailable';
@@ -585,25 +589,60 @@ export async function saveWhiteboardToCloud(
       return { success: false, conflict: true, error: serverErrMsg, ...conflictMeta };
     }
 
-    // 2. Fallback direct Supabase persistence when authenticated user is writing their own document
+    // Do not bypass explicit permission / validation failures from backend
+    if (serverStatus === 400 || serverStatus === 401 || serverStatus === 403) {
+      return {
+        success: false,
+        error: serverErrMsg || 'Cloud save rejected by server.',
+      };
+    }
+
+    // 2. Fallback direct Supabase persistence when backend API is unreachable or returned 5xx
     let directSbSuccess = false;
+    let directSbError = '';
     const ownerId = user?.id || 'usr_anonymous';
-    try {
-      const { error: sbDocErr } = await supabase
-        .from('whiteboard_documents')
-        .upsert({
-          id: effectiveDocId,
-          title: cleanTitle,
-          school_id: user?.school_id || 'default_school',
-          owner_id: ownerId,
-          document_data: fullDocData,
-          schema_version: 2,
-          updated_at: nowIso,
-        });
-      if (!sbDocErr) {
-        directSbSuccess = true;
+    const sbPayloads: Record<string, any>[] = [
+      {
+        id: effectiveDocId,
+        title: cleanTitle,
+        school_id: user?.school_id || 'default_school',
+        owner_id: ownerId,
+        document_data: fullDocData,
+        schema_version: 2,
+        updated_at: nowIso,
+      },
+      {
+        id: effectiveDocId,
+        title: cleanTitle,
+        school_id: user?.school_id || 'default_school',
+        owner_id: ownerId,
+        document_data: fullDocData,
+      },
+    ];
+    for (const payload of sbPayloads) {
+      try {
+        const { error: sbDocErr } = await supabase
+          .from('whiteboard_documents')
+          .upsert(payload);
+        if (!sbDocErr) {
+          const { data: verifiedRow, error: verifyErr } = await supabase
+            .from('whiteboard_documents')
+            .select('id')
+            .eq('id', effectiveDocId)
+            .maybeSingle();
+          if (!verifyErr && verifiedRow?.id === effectiveDocId) {
+            directSbSuccess = true;
+            break;
+          }
+          directSbError = verifyErr?.message || 'Direct Supabase read-back did not confirm saved row.';
+        } else {
+          directSbError = sbDocErr.message;
+          if (!/column|schema cache/i.test(sbDocErr.message || '')) break;
+        }
+      } catch (e: any) {
+        directSbError = e?.message || 'Direct Supabase fallback failed';
       }
-    } catch {}
+    }
 
     if (directSbSuccess) {
       return {
@@ -626,7 +665,7 @@ export async function saveWhiteboardToCloud(
 
     return {
       success: false,
-      error: serverErrMsg || 'Failed to save whiteboard document to cloud.',
+      error: serverErrMsg || directSbError || 'Failed to save whiteboard document to cloud.',
     };
   } catch (err: any) {
     console.error('[Cloud Save Error]:', err);

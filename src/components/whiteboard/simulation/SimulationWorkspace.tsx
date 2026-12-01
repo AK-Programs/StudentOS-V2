@@ -290,6 +290,7 @@ export const SimulationWorkspace: React.FC<SimulationWorkspaceProps> = ({
                   result={frameResult}
                   params={params}
                   onChangeParam={(k, val) => setParams((p) => ({ ...p, [k]: val }))}
+                  onCaptureSnapshot={onInsertSnapshotToBoard}
                 />
 
                 {frameResult.charts.length > 0 && (

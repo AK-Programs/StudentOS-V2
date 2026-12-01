@@ -130,9 +130,8 @@ const PROVIDER_DISPLAY: Record<string, string> = {
   'zai/glm-4.7-flash': 'Z.ai · GLM-4.7 Flash (Detailed)',
   'zai/glm-4.6v-flash': 'Z.ai · GLM-4.6V Flash (Vision)',
   groq: 'Groq (Auto)',
-  'groq/llama-3.1-8b-instant': 'Groq · Llama 3.1 8B Instant',
-  'groq/llama-3.3-70b-versatile': 'Groq · Llama 3.3 70B Versatile',
   'groq/qwen/qwen3.8-27b': 'Groq · Qwen 3.8 27B',
+  'groq/llama-3.3-70b-versatile': 'Groq · Llama 3.3 70B Versatile',
   'groq/openai/gpt-oss-120b': 'Groq · GPT-OSS 120B',
 };
 
@@ -678,14 +677,11 @@ export const ByteWorkspace: React.FC<ByteWorkspaceProps> = ({
                           <option value="groq" className="bg-slate-900 text-white">
                             Groq (Auto)
                           </option>
-                          <option value="groq/llama-3.1-8b-instant" className="bg-slate-900 text-white">
-                            Groq · Llama 3.1 8B Instant
+                          <option value="groq/qwen/qwen3.8-27b" className="bg-slate-900 text-white">
+                            Groq · Qwen 3.8 27B
                           </option>
                           <option value="groq/llama-3.3-70b-versatile" className="bg-slate-900 text-white">
                             Groq · Llama 3.3 70B Versatile
-                          </option>
-                          <option value="groq/qwen/qwen3.8-27b" className="bg-slate-900 text-white">
-                            Groq · Qwen 3.8 27B
                           </option>
                           <option value="groq/openai/gpt-oss-120b" className="bg-slate-900 text-white">
                             Groq · GPT-OSS 120B
