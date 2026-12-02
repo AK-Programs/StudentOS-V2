@@ -1,0 +1,789 @@
+VEYLENTRA WHITEBOARD — TARGETED REFINEMENT, 3D ASSET UPGRADE & MOBILE FIXES
+
+Implement the following changes in the existing Veylentra Whiteboard and Simulation Laboratory.
+
+DO EVERYTHING AS FAST AS POSSIBLE. DO NOT WASTE TIME, AI CALLS, OR CREDITS. Inspect only the relevant files, identify the actual causes, and make focused changes. Do not spend time rebuilding features that already work.
+
+0. Important rules — preserve what is already working
+
+The Simulation Laboratory and its subject simulations are now working well. Preserve them.
+
+Do not unnecessarily redesign or regress:
+
+- Existing Physics, Biology, Chemistry and Mathematics simulations.
+- Existing simulation graphs and their calculations.
+- Existing simulation controls and working interactions.
+- Existing cloud whiteboard saving and loading.
+- Existing mind maps and previously fixed Whiteboard features.
+- Existing Magic Pen 2D generation that already works.
+
+This is a refinement task, not a rebuild. Make changes only where required by the problems below.
+
+---
+
+1. Mobile vehicle controls — replace the analog joystick
+
+The vehicle simulation's current joystick is unsuitable for mobile. It behaves like a full controller joystick and lets the vehicle move in arbitrary directions.
+
+Replace it with a simple two-button vertical driving control.
+
+Required mobile control design
+
+- A clearly visible Forward button with an up-arrow.
+- A clearly visible Reverse button with a down-arrow.
+- Buttons should be stacked vertically, like a simple driving rocker.
+- No circular analog joystick.
+- No horizontal axis.
+- No diagonal input.
+- No sideways or strafing vehicle movement.
+- The Forward and Reverse buttons must support press-and-hold.
+- Releasing a button must release the input immediately.
+- Pressing Reverse while moving forward must produce realistic braking/deceleration before reversing, rather than instant direction switching.
+- Prevent both buttons from remaining active incorrectly after touch cancellation, pointer loss, or a mobile interruption.
+
+The drive control must only control forward and backward movement. Vehicle steering must work through the vehicle's steering system, not through sideways translation. If steering controls already exist, preserve them. Otherwise, provide a separate, mobile-friendly steering control without introducing lateral movement.
+
+Mobile requirements
+
+- Make controls large enough for comfortable touch interaction.
+- Keep controls away from browser navigation gestures and the main simulation interface.
+- Make them responsive in portrait and landscape orientation.
+- Prevent touch input on the controls from accidentally rotating or zooming the 3D camera.
+- Support touch, mouse, keyboard and gamepad where already applicable.
+- Ensure the simulation remains smooth on ordinary mobile devices.
+
+---
+
+2. Fix the vehicle orientation and movement-direction bug
+
+There is a serious orientation problem.
+
+Currently, I can drive the vehicle in a direction that does not match the direction its front is facing. For example, when the vehicle visually faces horizontally, pressing Forward can still move it vertically.
+
+This must be corrected at the actual coordinate-system and physics level.
+
+Requirements
+
+- Establish one consistent world-coordinate system.
+- Establish and document one standard vehicle-local forward direction.
+- Calibrate every imported model's forward direction when it is loaded.
+- Different GLB models may have different local forward axes. Correct this through a model-specific rotation/pivot offset rather than changing the physics direction arbitrarily.
+- Compute movement using the vehicle's actual world-space forward vector derived from its current orientation/quaternion.
+- Reverse must use the opposite of that forward vector.
+- Steering must change the vehicle's heading and wheel direction correctly.
+- The visual model, physics body, wheels, collision body and camera must agree about the vehicle's orientation.
+- Do not use hard-coded world X or Z movement that ignores the vehicle's rotation.
+- Ensure the vehicle behaves correctly after rotating it to different starting orientations.
+- Ensure model loading, resetting, changing vehicles and switching maps do not reintroduce the orientation bug.
+
+Acceptance test: Rotate the vehicle to several different headings. Forward must always move toward the visual front of the vehicle. Reverse must always move toward its visual rear. This must work at every heading, not just the default starting position.
+
+---
+
+3. Real vehicle physics and road-surface interaction
+
+The vehicle still needs more complete physical behavior. Do not fake physics by moving the model through simple position updates.
+
+Use a proper physics system with stable, consistent simulation updates.
+
+Required physics
+
+- Mass and inertia.
+- Engine force and acceleration.
+- Velocity and momentum.
+- Forward and reverse transmission behavior.
+- Braking force and braking distance.
+- Friction and rolling resistance.
+- Tire grip and traction.
+- Steering angle and turning response.
+- Gravity and ground contact.
+- Slope and ramp interaction.
+- Surface-dependent traction.
+- Appropriate collision response.
+- Stable fixed-timestep physics updates with rendering interpolation where required.
+
+Road types must actually affect vehicle behavior
+
+Changing the map must change more than the lighting or background.
+
+Every road surface must have its own physical properties, including appropriate values for:
+
+- Grip/friction.
+- Rolling resistance.
+- Vehicle acceleration response.
+- Braking response.
+- Traction and sliding behavior.
+- Surface roughness where applicable.
+
+Examples:
+
+- Asphalt: normal road grip and resistance.
+- Wet road: reduced grip and longer braking distance.
+- Gravel: reduced traction and increased rolling resistance.
+- Dirt/off-road: different grip, acceleration and handling.
+- Grass: low grip and noticeably different vehicle behavior.
+- Railway track: rail-specific movement and constraints for trains.
+
+Store surface properties in a clear map/surface configuration instead of scattering arbitrary condition checks throughout the physics code.
+
+Acceptance test: Drive the same vehicle at comparable speeds on different surfaces. The vehicle must visibly and measurably respond differently. Graphs must continue to display actual simulation data, not made-up values.
+
+---
+
+4. Replace placeholder vehicle models with proper 3D vehicle models
+
+The current vehicle models look like assembled geometric shapes. They need to look like actual vehicles.
+
+Use genuine, properly licensed GLB/GLTF models with suitable geometry, materials and component separation.
+
+Required model quality
+
+- Recognizable vehicle bodies and silhouettes.
+- Properly shaped wheels and tires.
+- Windows, headlights, tail lights and vehicle details.
+- Materials that look appropriate for paint, rubber, glass and metal.
+- Correct dimensions and proportions.
+- Proper front/rear orientation.
+- Separate or identifiable wheel meshes when possible.
+- Wheel rotation linked to actual vehicle movement.
+- Steering wheel animations or front-wheel steering where supported.
+- Proper model scale and ground alignment.
+- LOD or optimized versions for mobile devices.
+
+Do not solve this by adding more cubes, cylinders or simple primitive shapes. Do not use an unrelated model and pretend it is a car.
+
+Suggested GitHub model resources
+
+Inspect these as potential assets and examples. Check the actual model, license, file size, compatibility and attribution requirements before integrating anything.
+
+- Collect Cars: https://github.com/drcollect/collect-cars
+  Contains several detailed concept-car GLB models. Check and preserve its CC BY 4.0 attribution requirements.
+
+- Spectral GT RS: https://github.com/JaronKBragg7337/spectral-gt-rs
+  A detailed vehicle asset repository with a GLB model, Blender source and animation clips. Its repository describes the model as CC0. Pay attention to its documented forward-axis convention when integrating it.
+
+- Khronos glTF Sample Assets: https://github.com/KhronosGroup/glTF-Sample-Assets
+  Useful for testing GLTF loading, PBR materials, car models and rendering. Check each model's individual license. Treat sample models as pipeline/testing assets, not automatically as the final realistic vehicle fleet.
+
+- Tevy model catalog and source: https://github.com/iruizsalinas/tevy
+  Explore its browser-oriented GLB asset catalog for vehicles, scenery and other simulation assets. Its catalog assets are described as CC0, but note that the repository fetches the published models from the associated asset site rather than storing every model directly in GitHub.
+
+For train models, use properly licensed, detailed locomotive and carriage assets. A train must not look like a few boxes placed on rails.
+
+Asset handling
+
+- Prefer local, versioned project assets over unreliable third-party runtime URLs.
+- Keep a license/attribution record for every external model and texture.
+- Optimize large models using appropriate compression and LOD.
+- Avoid downloading or bundling multiple unnecessary versions of the same model.
+- Make sure all model assets load successfully in production builds.
+
+---
+
+5. Upgrade vehicle maps — real environments, geometry and road differences
+
+The existing maps still look almost identical, with lighting being the main visible difference. That is not acceptable.
+
+Every existing map must become a genuinely different 3D environment.
+
+Changing maps must change the actual environment geometry, road or track geometry, scenery, surface materials, collision boundaries, and physical surface properties.
+
+Required map characteristics
+
+For every map already offered by the simulation:
+
+- Create a distinct environment and recognizable visual identity.
+- Use different road or track geometry where appropriate.
+- Use different scenery models and environmental objects.
+- Use appropriate surface materials and textures.
+- Add map-specific road markings, road edges, barriers and obstacles.
+- Add appropriate collision geometry.
+- Give each map its own physical surface configuration.
+- Use appropriate terrain, elevation and slopes.
+- Make camera framing and environmental layout suit the selected map.
+
+Examples of environments that should be genuinely distinct:
+
+Racing track
+
+- Proper circuit geometry.
+- Curbs, barriers, track markings and racing scenery.
+- Corners and straights.
+- Asphalt surface physics.
+
+Urban road
+
+- City streets, junctions, sidewalks and road markings.
+- Buildings, streetlights, traffic signs and other urban objects.
+- Real road geometry and collision boundaries.
+
+Mountain road
+
+- Elevated terrain, slopes, curves and hills.
+- Roadside barriers and mountain scenery.
+- Uphill/downhill physics.
+
+Off-road environment
+
+- Dirt paths and uneven terrain.
+- Rocks, grass, vegetation and different ground surfaces.
+- Actual off-road traction behavior.
+
+Test track
+
+- A dedicated testing environment with straights, turns and ramps.
+- Clearly visible measurement or testing areas.
+
+Railway environment
+
+- Actual railway tracks, sleepers, rail geometry and appropriate scenery.
+- Rail-specific vehicle movement.
+
+These examples should be adapted to the maps already present in the project. Do not add meaningless duplicate maps just to increase the count.
+
+Important
+
+Do not just change:
+
+- Skybox.
+- Light intensity.
+- Background color.
+- Fog color.
+- Camera exposure.
+
+The actual scene, models, road geometry, collision surfaces and vehicle handling must change.
+
+Acceptance test: Switch between maps and compare screenshots, scene geometry, road collision shapes and vehicle handling. The difference must be obvious even with lighting held constant.
+
+---
+
+6. Fix ramps, slopes and terrain interaction
+
+Ramps and slopes must interact with the vehicle's physics correctly.
+
+- Vehicle must climb ramps when it has enough speed and traction.
+- Vehicle must slow down while climbing according to its mass, speed and slope.
+- Vehicle must accelerate or gain speed while descending according to gravity and braking.
+- Vehicle must maintain ground contact appropriately.
+- Vehicle orientation should respond to the ramp's slope.
+- Prevent the vehicle from simply passing through ramps or floating above them.
+- Add proper collision geometry and surface properties to ramps.
+- Keep the behavior stable across different frame rates.
+
+---
+
+7. Use the right GitHub 3D libraries, component libraries and animation skills
+
+Before choosing or installing libraries, inspect the existing "package.json", lockfile, React version, Three.js version, Vite configuration and current 3D architecture.
+
+Do not blindly install the latest versions. Use compatible versions and avoid introducing duplicate Three.js instances or conflicting renderers.
+
+These are the recommended GitHub resources to evaluate:
+
+Core 3D rendering
+
+1. Three.js
+   https://github.com/mrdoob/three.js
+   Core 3D rendering, geometry, materials, lights, cameras, model loading, animation and scene management.
+
+2. React Three Fiber
+   https://github.com/pmndrs/react-three-fiber
+   React renderer for Three.js. Use it if it fits the existing React architecture.
+
+3. Drei
+   https://github.com/pmndrs/drei
+   Reusable 3D helpers and components for React Three Fiber, including controls, loaders, environment helpers, text, staging and other scene utilities.
+
+Physics and collision
+
+4. React Three Rapier
+   https://github.com/pmndrs/react-three-rapier
+   Physics integration for React Three Fiber, based on Rapier. Evaluate it for rigid bodies, colliders, forces, contacts, collision events and vehicle-related physics.
+
+5. Three Mesh BVH
+   https://github.com/gkjohnson/three-mesh-bvh
+   Useful for accelerated mesh raycasting and spatial queries. It can complement the physics engine, but do not treat it as a replacement for a proper rigid-body physics system.
+
+3D model integration and components
+
+6. GLTFJSX
+   https://github.com/pmndrs/gltfjsx
+   Convert GLTF/GLB models into reusable React Three Fiber JSX components where appropriate.
+
+7. React Three UIKit
+   https://github.com/pmndrs/uikit
+   A library for 3D interfaces and spatial UI. Use it only where an actual in-scene 3D interface is useful; ordinary Whiteboard and simulation controls should remain accessible HTML UI.
+
+8. React Three Postprocessing
+   https://github.com/pmndrs/react-postprocessing
+   Optional visual effects. Use selectively and avoid expensive effects that make mobile simulation performance poor.
+
+Animation
+
+9. React Spring
+   https://github.com/pmndrs/react-spring
+   Evaluate "@react-spring/three" for smooth 3D animation and spring-driven motion.
+
+Use the appropriate animation method for:
+
+- Vehicle wheels.
+- Train wheels and carriages.
+- Steering components.
+- Doors and moving parts.
+- Mechanical demonstrations.
+- Biological and scientific moving models.
+- Smooth camera transitions.
+
+Do not use an animation library to fake physical movement. Vehicle position and velocity must be controlled by the physics system; visual animation should follow the physical state.
+
+GitHub 3D development skills for the coding agent
+
+Read and use the relevant "SKILL.md" guidance from these repositories before implementing substantial 3D changes:
+
+10. Three.js Skills
+    https://github.com/emiliodominguez/threejs-skills
+    Covers Three.js, React Three Fiber, model inspection, animation, physics and 3D optimization.
+
+11. Three.js + React Skill
+    https://github.com/breakerh/threejs-react-skill
+    Useful for React lifecycle, GLTF integration, rendering verification, model animation, performance and debugging.
+
+Read the relevant skill files and use their guidance. Do not blindly execute unknown installation scripts or copy incompatible code.
+
+Compatibility and dependency rules
+
+- Check React and React Three Fiber major-version compatibility first.
+- Check Rapier's matching version before installation.
+- Reuse the project's existing Three.js renderer if one already exists.
+- Do not create a second Canvas/renderer unnecessarily.
+- Avoid duplicate versions of Three.js.
+- Do not install every library just because it is listed here.
+- Select the smallest compatible set that solves the actual requirement.
+- Check current documentation and APIs for the installed versions.
+- Keep mobile performance and bundle size in mind.
+
+---
+
+8. Improve 3D models and environments in other subject simulations
+
+The other subject simulations are already good. Do not redesign their educational logic.
+
+However, where a simulation genuinely requires 3D, improve its visual models and environment using the selected 3D stack and properly licensed assets.
+
+Examples:
+
+- Biology: detailed cells, organs and anatomical models where appropriate.
+- Chemistry: atom structures, electron shells and molecular models.
+- Physics: mechanical systems, moving objects and laboratory demonstrations.
+- Other relevant 3D concepts: models with appropriate scale, materials, animations and interactions.
+
+Do not force every concept into 3D. Keep 2D visualizations when they are clearer and more appropriate.
+
+For Mathematics, preserve the distinction:
+
+- Use 3D for genuinely spatial concepts.
+- Use accurate 2D SVG/canvas visualizations for concepts that are naturally two-dimensional.
+
+All existing simulations must continue working after the asset and rendering changes.
+
+---
+
+9. Fix the Magic Pen 3D model import error
+
+Magic Pen can generate 2D drawings, but 3D generation is still failing with an error stating that a module cannot be imported from "api/index.ts".
+
+Find the actual failing import and fix the architecture. Do not guess at the missing module.
+
+Required investigation
+
+- Inspect the exact browser console error and server logs.
+- Identify which module fails, where it is imported, and whether the failure is caused by a client/server boundary, missing export, invalid module path, package incompatibility or circular dependency.
+- Inspect the complete import chain for the 3D generation feature.
+- Verify that browser-facing code is not importing server-only modules or the entire server API entry point.
+
+Required architecture
+
+Keep the responsibilities separated:
+
+- Shared types and safe shared utilities belong in appropriate shared modules.
+- Server-only model-generation logic belongs in server modules.
+- The frontend must call an authorized backend/API endpoint for server-side work.
+- API routes should import the precise server module they need, not rely on importing the entire API entry point.
+- Do not expose provider keys or secrets to the browser.
+- Avoid circular imports.
+- Keep the existing 2D Magic Pen generation working.
+
+Required 3D output behavior
+
+When the user explicitly requests a 3D model, Magic Pen must generate a genuine 3D model that can be inspected and rotated in a 3D viewer.
+
+It must not silently return a flat SVG or 2D illustration and call it 3D.
+
+The 3D pipeline must:
+
+- Produce a valid 3D asset or actual 3D scene geometry.
+- Load the generated model successfully.
+- Preserve reasonable dimensions and proportions.
+- Use appropriate materials.
+- Support camera rotation and zoom.
+- Show useful loading and error states.
+- Handle invalid or incomplete model output gracefully.
+
+Acceptance test: Generate a normal 2D drawing and a separate explicitly requested 3D model. Both must work. The 3D result must be genuinely three-dimensional and load without the current import error.
+
+---
+
+10. Fix the figure-eight and self-intersecting Lasso Eraser
+
+The lasso eraser previously worked for simple closed loops, but it fails when the user draws a figure-eight shape.
+
+This is the required behavior:
+
+When I draw one continuous lasso path shaped like the number 8, the contents inside both enclosed loops must be erased.
+
+The current implementation appears to fail when the path crosses itself. Fix the actual geometry and hit-testing logic.
+
+Required lasso behavior
+
+- The user draws one continuous freeform path.
+- The path must return to its starting point or intersect itself in a way that closes the enclosed region.
+- The lasso must support ordinary loops and self-intersecting shapes, including figure-eight paths.
+- Use an even-odd fill interpretation or another reliable region-decomposition method so both enclosed lobes of a figure-eight are recognized correctly.
+- Every eligible stroke or content element inside the closed region must be erased.
+- Content outside the lasso must remain unchanged.
+- The lasso boundary itself must not remain as a permanent drawing.
+- Do not replace it with a rectangle.
+- Do not treat it as a simple object-selection tool.
+
+Partial-stroke behavior
+
+When a stroke crosses the lasso boundary:
+
+- Erase only the portions inside the selected region where supported.
+- Preserve the portions outside the region.
+- Split affected strokes into valid remaining segments.
+- Preserve their color, width, pressure data, pen type and other relevant properties.
+
+Geometry requirements
+
+- Store the lasso path in the Whiteboard's document coordinate system, not raw screen coordinates.
+- Support zoom, pan and canvas transformations.
+- Handle self-intersections and crossing points.
+- Avoid incorrectly treating the center crossing of a figure-eight as an invalid polygon.
+- Use robust path-region and clipping logic instead of relying on a simple point-in-polygon test designed only for non-self-intersecting polygons.
+- Ensure the preview fill and actual erased region use the same geometric rule.
+
+Safety and editing behavior
+
+- An unclosed lasso path must not erase content.
+- Allow cancellation before committing.
+- A completed lasso operation must be one undoable action.
+- Redo must restore the same erased content.
+- Keep the operation compatible with autosave and document persistence.
+
+Acceptance tests
+
+Test:
+
+1. A simple circular lasso.
+2. A rectangular freeform lasso.
+3. An irregular closed lasso.
+4. A figure-eight lasso with both lobes containing strokes.
+5. A self-intersecting lasso with strokes outside the enclosed regions.
+6. Strokes that cross the boundary.
+7. An unclosed lasso.
+8. Undo and redo.
+9. Lasso while zoomed and panned.
+
+The figure-eight test is mandatory.
+
+---
+
+11. Move Clear Current Slide into the Eraser toolbar drop-up
+
+The Clear Current Slide action must be moved out of the Preferences Settings dropdown.
+
+New location
+
+- Put it inside the main Eraser toolbar's drop-up/sub-toolbar.
+- Remove the old Clear Current Slide entry from Preferences.
+- Keep the rest of the eraser controls working.
+
+Destructive-action interaction
+
+The user must slide a confirmation control to clear the slide.
+
+- Use a clear slide-to-confirm slider.
+- The user must drag its thumb fully across the track.
+- A normal click must not clear the slide.
+- Tapping the label must not clear the slide.
+- Do not clear the slide when the eraser toolbar opens.
+- Provide a clear label explaining that the current slide's content will be removed.
+- Reset the slider after completion or cancellation.
+- Make the slider usable on mobile and desktop.
+- Keep the operation undoable through Whiteboard history.
+
+Do not use a simple confirmation button in place of the required slide gesture.
+
+---
+
+12. Add a New Whiteboard action in Preferences Settings
+
+Add a new action called New Whiteboard to the Preferences Settings dropdown.
+
+The purpose is to let a teacher create a completely separate whiteboard without overwriting or modifying another existing whiteboard.
+
+Example scenario
+
+- Teacher A has a whiteboard containing four slides.
+- Teacher B wants to start their own work in a completely new whiteboard.
+- Teacher B selects New Whiteboard.
+- A new independent whiteboard is created with exactly one empty slide.
+- Teacher A's four-slide whiteboard remains unchanged.
+- The new whiteboard must have its own identity and independent slide collection.
+
+New Whiteboard behavior
+
+- Create a genuinely new board/document ID.
+- Create exactly one empty slide.
+- Do not duplicate the previous whiteboard's slides or content.
+- Do not reuse the previous board's ID.
+- Switch the editor to the newly created board.
+- Use a sensible default title such as "Untitled Whiteboard".
+- Allow the teacher to rename it.
+- Preserve the existing board before switching away.
+- Never overwrite the previous board as a side effect of creating a new one.
+
+Make sure ownership, school/tenant context, permissions and access boundaries remain correct. One teacher must not accidentally overwrite another teacher's whiteboard.
+
+---
+
+13. Automatically preserve unsaved whiteboards on the local device
+
+There is one important requirement for unsaved work.
+
+If a teacher creates or edits a whiteboard and it has not successfully been saved to the cloud, its latest content must be preserved locally on that device.
+
+If a whiteboard has already been successfully saved to the cloud, keep using the existing cloud-saving system. Do not create unnecessary duplicate cloud boards.
+
+Local persistence
+
+- Use IndexedDB or another suitable durable local storage mechanism for unsynced whiteboard documents.
+- Do not rely only on component state or temporary browser memory.
+- Store the board ID, title, slides, slide content, timestamps and relevant document metadata.
+- Autosave local changes reliably.
+- Save before creating a new whiteboard or switching documents.
+- Recover unsaved local work after a refresh or browser restart.
+- Handle storage quota and persistence failures gracefully.
+- Avoid corrupting a local file if a save is interrupted.
+
+Cloud and local file distinction
+
+Maintain a clear distinction between:
+
+- Cloud-saved whiteboards.
+- Local-device whiteboards that have not yet been saved to the cloud.
+
+Never mark a local-only document as cloud-saved.
+
+Do not delete a local-only document just because the user opens a different whiteboard.
+
+Account and ownership isolation
+
+- Namespace local files by the authenticated user and appropriate school/tenant context.
+- Keep one user's private local work isolated from another user's work on a shared device.
+- Do not let local device storage bypass cloud authorization or server-side permissions.
+- Do not overwrite another teacher's content when switching accounts.
+
+---
+
+14. Show local-device whiteboards inside the existing Cloud Files modal
+
+The existing Cloud Files modal in the Whiteboard's aside section must also display local-device whiteboards.
+
+Do not create an unrelated file manager or replace the existing modal.
+
+Required presentation
+
+Inside the existing modal, clearly separate:
+
+Cloud Files
+
+- Whiteboards saved to the cloud.
+- Preserve existing cloud file actions and behavior.
+
+On This Device
+
+- Whiteboards saved locally because they are not yet cloud-saved.
+- Clearly label them as local-device files.
+- Display their title and last-modified date.
+- Make them distinguishable from cloud files.
+
+Required actions for local files
+
+- Open a local whiteboard.
+- Rename it where supported.
+- Delete it with an appropriate confirmation.
+- Provide a clear, user-controlled way to save or sync it to the cloud when the account has permission.
+- Show saving/sync status accurately.
+- Avoid creating duplicates when a local file is successfully moved to cloud storage.
+
+Do not present local-only files as if they already exist in the cloud.
+
+The file listing must refresh after local autosave, creating a new whiteboard, renaming, deleting or syncing a document.
+
+---
+
+15. Add pressure-sensitive strokes to every pen type
+
+Pressure sensitivity must work across all existing pen types, not just one pen.
+
+Support pressure-aware strokes for:
+
+- Ballpoint pen.
+- Fountain pen.
+- Brush pen.
+- Marker.
+- Highlighter.
+- Calligraphy pen.
+- Every other existing drawing pen.
+
+Required behavior
+
+- Read real pointer pressure using Pointer Events where supported.
+- Convert pressure into the appropriate stroke properties for each pen.
+- Implement pressure-sensitive width where appropriate.
+- Allow brush-specific pressure effects such as width, opacity or stroke density when appropriate.
+- Apply pressure smoothly rather than producing abrupt width jumps.
+- Preserve the existing appearance and unique behavior of each pen type.
+- Preserve pressure values in saved stroke data.
+- Keep pressure data when copying, editing, undoing, redoing and restoring strokes.
+- Keep the pressure behavior consistent with zoom level and canvas scaling.
+
+Device handling
+
+- Support pressure-sensitive stylus devices.
+- Use real device pressure when available.
+- Support touch pressure where the browser/device exposes it.
+- Use a predictable constant-width fallback for mouse devices that do not provide meaningful pressure.
+- Do not generate fake pressure variation for a mouse.
+- Handle pointer cancellation and lost pointer capture correctly.
+
+Pressure support must not break:
+
+- Two-finger pan and zoom.
+- Existing palm rejection.
+- Eraser behavior.
+- Pointer switching.
+- Existing pen selection and toolbar behavior.
+
+---
+
+16. Recommended implementation order
+
+Work efficiently in this order:
+
+1. Inspect the existing vehicle simulation architecture and mobile input handling.
+2. Replace the analog drive joystick with the two-button forward/reverse control.
+3. Fix vehicle local-forward direction and orientation handling.
+4. Inspect and correct the vehicle physics and surface-dependent handling.
+5. Integrate proper licensed vehicle and train models.
+6. Make map geometry, road types and physical properties genuinely different.
+7. Fix ramp and slope behavior.
+8. Review 3D library compatibility and selectively integrate the required helpers.
+9. Fix the Magic Pen 3D import error and validate genuine 3D generation.
+10. Fix figure-eight and other self-intersecting lasso regions.
+11. Move Clear Current Slide into the Eraser toolbar drop-up with slide-to-confirm.
+12. Add New Whiteboard with a separate document ID and one empty slide.
+13. Add durable local-device autosave and local file listing in Cloud Files.
+14. Add pressure support across all pen types.
+15. Run regression tests on desktop and mobile.
+
+Do not spend time redesigning the already-working subject simulations.
+
+17. Mandatory verification
+
+Do not declare a feature fixed merely because the code compiles.
+
+Vehicle
+
+- Forward and Reverse buttons work on mobile.
+- No diagonal or sideways translation.
+- Steering changes heading, not lateral position.
+- Forward and reverse work at different starting orientations.
+- The physical body and visual model remain aligned.
+- Braking and reversing behave correctly.
+- Different road surfaces produce different handling.
+- Different maps have genuinely different geometry and environments.
+- Ramps and slopes affect the vehicle physically.
+- Realistic vehicle and train models load correctly.
+- Wheels rotate and steering components behave appropriately.
+- Existing graphs continue to show actual physics data.
+
+3D libraries and assets
+
+- No duplicate Three.js runtime.
+- No incompatible package versions.
+- No missing GLB/GLTF files.
+- No broken model imports.
+- No unlicensed assets shipped accidentally.
+- No unnecessary expensive postprocessing on mobile.
+
+Magic Pen
+
+- Existing 2D generation still works.
+- Explicit 3D requests generate actual 3D models.
+- No "api/index.ts" import error.
+- Generated 3D models load in the viewer and can be rotated.
+
+Lasso
+
+- Simple closed regions erase correctly.
+- Figure-eight lasso erases content in both lobes.
+- Self-intersections work.
+- Strokes crossing the boundary are handled correctly.
+- Unclosed lasso does not erase.
+- Undo and redo work.
+- Zoom and pan do not distort the selection region.
+
+Whiteboard files
+
+- Clear Current Slide is in the Eraser toolbar drop-up.
+- It requires a completed slide-to-confirm gesture.
+- New Whiteboard creates a separate board with one empty slide.
+- Existing cloud whiteboards remain unchanged.
+- Unsaved whiteboards persist locally after refresh/restart.
+- Local whiteboards appear in the existing Cloud Files modal.
+- Cloud and local files are clearly distinguished.
+- Local and cloud ownership boundaries are respected.
+
+Pressure
+
+- All pen types respond to stylus pressure.
+- Mouse input remains predictable.
+- Pressure is preserved after save and restore.
+- Pan, zoom, palm rejection and eraser behavior are not regressed.
+
+Run the available tests, TypeScript checks, lint checks and production build. Also perform actual browser/mobile interaction checks for the features above.
+
+18. Final report
+
+At the end, provide a concise report containing:
+
+1. Files changed.
+2. Libraries and versions added or reused.
+3. Models/assets integrated and their licenses.
+4. Vehicle control and orientation fixes.
+5. Physics and road-surface improvements.
+6. Map/environment improvements.
+7. Magic Pen import-error fix and 3D generation result.
+8. Figure-eight lasso fix.
+9. Clear Current Slide and New Whiteboard changes.
+10. Local-device persistence and Cloud Files integration.
+11. Pressure support across pen types.
+12. Tests, build and verification results.
+13. Any genuine limitations that remain.
+
+Do not claim something works unless it has actually been verified.
+
+FINAL PRIORITY: Fix the real causes, preserve all working features, keep the mobile experience smooth, and do not waste time or credits on unnecessary rewrites or repeated AI generation.

@@ -20,7 +20,7 @@ import {
   Download,
   Upload,
   FileText,
-  Trash2,
+  FilePlus2,
   Grid3X3,
   Wand2,
   Check,
@@ -63,7 +63,7 @@ interface WhiteboardStudioTopBarProps {
   onExportPNG: () => void;
   onExportPDF: () => void;
   onTogglePresentation: () => void;
-  onRequestClearCanvas: () => void;
+  onCreateNewWhiteboard: () => void;
   backgroundPattern: 'plain' | 'grid' | 'dot' | 'graph' | 'ruled';
   onChangeBackgroundPattern: (p: 'plain' | 'grid' | 'dot' | 'graph' | 'ruled') => void;
   backgroundColor: string;
@@ -112,7 +112,7 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
   onExportPNG,
   onExportPDF,
   onTogglePresentation,
-  onRequestClearCanvas,
+  onCreateNewWhiteboard,
   backgroundPattern,
   onChangeBackgroundPattern,
   backgroundColor,
@@ -478,22 +478,22 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  onCreateNewWhiteboard();
+                  onCloseMoreMenu();
+                }}
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-emerald-300 hover:bg-emerald-500/15 font-semibold text-left cursor-pointer"
+              >
+                <FilePlus2 className="w-4 h-4 text-emerald-400" /> New Whiteboard
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   onTogglePresentation();
                   onCloseMoreMenu();
                 }}
                 className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-200 hover:bg-slate-800 font-medium text-left cursor-pointer"
               >
                 <Maximize2 className="w-4 h-4 text-slate-300" /> Presentation Mode
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onRequestClearCanvas();
-                  onCloseMoreMenu();
-                }}
-                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-rose-400 hover:bg-rose-500/15 font-medium text-left cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" /> Clear Current Slide
               </button>
             </div>
           )}

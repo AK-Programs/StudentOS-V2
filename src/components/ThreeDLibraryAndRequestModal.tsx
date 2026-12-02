@@ -12,7 +12,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Box, Sparkles, AlertTriangle, Send, CheckCircle2, ShieldAlert, Filter, Clock, FileText, X } from 'lucide-react';
-import { Educational3DScene } from '../../server/whiteboardVisualEngine';
+import { Educational3DScene } from '../lib/scene3dSchema';
 
 export interface ThreeDModelRequestItem {
   id: string;

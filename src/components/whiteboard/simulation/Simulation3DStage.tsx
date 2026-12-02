@@ -154,6 +154,8 @@ const Simulation3DStageInner: React.FC<Simulation3DStageProps> = ({
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.bias = -0.0005;
+      keyLight.shadow.normalBias = 0.02;
     }
     scene.add(keyLight);
     const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.65);

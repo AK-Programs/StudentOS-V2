@@ -78,34 +78,67 @@ export const SimulationWorkspace: React.FC<SimulationWorkspaceProps> = ({
   // Sync top-level environment/gravity/slope params into Vehicle world
   useEffect(() => {
     if (sim.id !== 'vehicle-motion-dynamics') return;
-    setVehicleWorld((prev) => ({
-      ...prev,
-      environment: (params.environment as SimulationEnvironmentId) || prev.environment,
-      gravity: Number(params.gravity ?? 9.81),
-      slopeDeg: Number(params.slopeDeg ?? 0),
-    }));
+    const nextEnv = (params.environment as SimulationEnvironmentId) || 'straight_road';
+    setVehicleWorld((prev) => {
+      if (prev.environment !== nextEnv) {
+        const curVeh = prev.vehicles.find((v) => v.id === prev.activeVehicleId) || prev.vehicles[0];
+        const preferredKind =
+          nextEnv === 'railway_env'
+            ? 'train'
+            : curVeh?.kind === 'train'
+            ? 'sedan'
+            : curVeh?.kind || 'sedan';
+        const fresh = createInitialVehicleWorld(nextEnv, preferredKind);
+        return {
+          ...fresh,
+          gravity: Number(params.gravity ?? 9.81),
+          slopeDeg: Number(params.slopeDeg ?? fresh.slopeDeg),
+        };
+      }
+      return {
+        ...prev,
+        gravity: Number(params.gravity ?? 9.81),
+        slopeDeg: Number(params.slopeDeg ?? 0),
+      };
+    });
   }, [sim.id, params.environment, params.gravity, params.slopeDeg]);
 
-  // Real-time simulation animation loop
+  // Real-time simulation animation loop with fixed-timestep accumulator for rigid-body vehicle physics
   const lastTickRef = useRef<number | null>(null);
+  const physicsAccumulatorRef = useRef<number>(0);
   useEffect(() => {
     if (!running) {
       lastTickRef.current = null;
+      physicsAccumulatorRef.current = 0;
       return;
     }
+    const FIXED_DT = 1 / 60;
     let rafId = 0;
     const tick = (now: number) => {
       if (lastTickRef.current === null) {
         lastTickRef.current = now;
       }
-      const elapsed = Math.min(0.05, (now - lastTickRef.current) / 1000) * simSpeed;
+      const frameDelta = Math.min(0.08, Math.max(0, (now - lastTickRef.current) / 1000)) * simSpeed;
       lastTickRef.current = now;
-      if (elapsed > 0.002) {
-        if (sim.id === 'vehicle-motion-dynamics') {
-          setVehicleWorld((w) => stepVehicleDynamicsWorld(w, elapsed));
-        } else {
-          setTimeSec((t) => t + elapsed);
+
+      if (sim.id === 'vehicle-motion-dynamics') {
+        physicsAccumulatorRef.current = Math.min(0.15, physicsAccumulatorRef.current + frameDelta);
+        let subSteps = 0;
+        if (physicsAccumulatorRef.current >= FIXED_DT) {
+          const stepsCount = Math.min(6, Math.floor(physicsAccumulatorRef.current / FIXED_DT));
+          physicsAccumulatorRef.current -= stepsCount * FIXED_DT;
+          setVehicleWorld((w) => {
+            let next = w;
+            for (let i = 0; i < stepsCount; i++) {
+              next = stepVehicleDynamicsWorld(next, FIXED_DT);
+            }
+            return next;
+          });
+          subSteps = stepsCount;
         }
+        void subSteps;
+      } else if (frameDelta > 0.002) {
+        setTimeSec((t) => t + frameDelta);
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -127,7 +160,7 @@ export const SimulationWorkspace: React.FC<SimulationWorkspaceProps> = ({
         ],
         charts: [],
         visualState: {},
-        statusSummary: vehicleWorld.lastCollisionNote,
+        statusSummary: `${vehicleWorld.currentSurfaceLabel} · ${vehicleWorld.lastCollisionNote}`,
       };
     }
     return evaluateSimulationFrame(sim.id, params, timeSec);
@@ -136,8 +169,15 @@ export const SimulationWorkspace: React.FC<SimulationWorkspaceProps> = ({
   const handleReset = () => {
     setTimeSec(0);
     setRunning(false);
+    physicsAccumulatorRef.current = 0;
     if (sim.id === 'vehicle-motion-dynamics') {
-      setVehicleWorld(createInitialVehicleWorld((params.environment as SimulationEnvironmentId) || 'straight_road'));
+      const curVeh = vehicleWorld.vehicles.find((v) => v.id === vehicleWorld.activeVehicleId) || vehicleWorld.vehicles[0];
+      setVehicleWorld(
+        createInitialVehicleWorld(
+          (params.environment as SimulationEnvironmentId) || 'straight_road',
+          curVeh?.kind || 'sedan'
+        )
+      );
     }
   };
 

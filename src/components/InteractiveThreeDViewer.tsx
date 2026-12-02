@@ -31,24 +31,12 @@ import {
   Check
 } from 'lucide-react';
 
+import type { Primitive3DShape } from '../lib/scene3dSchema';
+
 export interface Educational3DPart {
   id: string;
-  shape:
-    | 'box'
-    | 'sphere'
-    | 'cylinder'
-    | 'cone'
-    | 'pyramid'
-    | 'triangular_prism'
-    | 'hexagonal_prism'
-    | 'capsule'
-    | 'torus'
-    | 'ring'
-    | 'plane'
-    | 'dodecahedron'
-    | 'icosahedron'
-    | 'tube'
-    | 'helix';
+  shape: Primitive3DShape;
+  primitive?: Primitive3DShape;
   label: string;
   description?: string;
   position: [number, number, number];
@@ -73,12 +61,15 @@ export interface Educational3DScene {
   title: string;
   subtitle?: string;
   subject?: string;
+  category?: string;
   sceneType?: string;
   summary?: string;
+  description?: string;
   formulas?: string[];
   parts: Educational3DPart[];
   connections?: Educational3DConnection[];
   educationalNotes?: string[];
+  canConvert?: boolean;
 }
 
 interface InteractiveThreeDViewerProps {

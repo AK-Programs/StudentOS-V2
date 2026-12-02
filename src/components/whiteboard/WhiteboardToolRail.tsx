@@ -20,11 +20,17 @@ import {
   Hexagon,
   Pencil,
   Ban,
-  Slash
+  Slash,
+  ChevronsRight,
+  Trash2
 } from 'lucide-react';
+import { isInkTool as checkIsInkTool, InkToolType } from '../../lib/whiteboardInk';
 
 export type WhiteboardToolType =
   | 'pen'
+  | 'fountain_pen'
+  | 'brush_pen'
+  | 'calligraphy_pen'
   | 'pencil'
   | 'marker'
   | 'highlighter'
@@ -78,6 +84,7 @@ interface WhiteboardToolRailProps {
   onChangeShapeFill: (fill: string) => void;
   onChangeEraserSize: (size: number) => void;
   onOpenMagicPen: () => void;
+  onClearCurrentSlide: () => void;
 }
 
 const SWATCHES = [
@@ -102,11 +109,14 @@ const FILL_SWATCHES = [
   '#1e293b'
 ];
 
-const PEN_TYPES: Array<{ id: 'pen' | 'pencil' | 'marker' | 'highlighter' | 'formula_pen'; label: string; short: string }> = [
-  { id: 'pen', label: 'Academic Ink Pen', short: 'Pen' },
-  { id: 'pencil', label: 'Graphite Pencil', short: 'Pencil' },
+const PEN_TYPES: Array<{ id: InkToolType; label: string; short: string }> = [
+  { id: 'pen', label: 'Ballpoint Ink Pen', short: 'Ballpoint' },
+  { id: 'fountain_pen', label: 'Fountain Pen (Pressure Nib)', short: 'Fountain' },
+  { id: 'brush_pen', label: 'Brush Pen (Expressive Taper)', short: 'Brush' },
+  { id: 'calligraphy_pen', label: 'Calligraphy Chisel Nib (38°)', short: 'Calligraphy' },
+  { id: 'pencil', label: 'Graphite Pencil (Textured)', short: 'Pencil' },
   { id: 'marker', label: 'Dry-Erase Marker', short: 'Marker' },
-  { id: 'highlighter', label: 'Text Highlighter', short: 'Highlighter' },
+  { id: 'highlighter', label: 'Chisel Highlighter', short: 'Highlighter' },
   { id: 'formula_pen', label: 'Formula Pen (OCR)', short: 'Formula' }
 ];
 
@@ -151,19 +161,28 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
   onChangeBrushSize,
   onChangeShapeFill,
   onChangeEraserSize,
-  onOpenMagicPen
+  onOpenMagicPen,
+  onClearCurrentSlide
 }) => {
   const [openPopover, setOpenPopover] = useState<'shapes_more' | null>(null);
+  const [clearSlideProgress, setClearSlideProgress] = useState(0);
+  const [isDraggingClear, setIsDraggingClear] = useState(false);
+  const clearTrackRef = useRef<HTMLDivElement>(null);
+  const clearDragPointerIdRef = useRef<number | null>(null);
+  const clearStartXRef = useRef(0);
   const railWrapperRef = useRef<HTMLDivElement>(null);
 
-  const isInkTool =
-    tool === 'pen' ||
-    tool === 'pencil' ||
-    tool === 'marker' ||
-    tool === 'highlighter' ||
-    tool === 'formula_pen';
+  const isInkTool = checkIsInkTool(tool);
   const isEraserTool = tool === 'eraser' || tool === 'object_eraser' || tool === 'area_eraser';
   const isShapeTool = tool === 'shape' && shapeType !== 'text';
+
+  useEffect(() => {
+    if (!subToolbarOpen || !isEraserTool) {
+      setClearSlideProgress(0);
+      setIsDraggingClear(false);
+      clearDragPointerIdRef.current = null;
+    }
+  }, [subToolbarOpen, isEraserTool]);
 
   useEffect(() => {
     if (!subToolbarOpen && !openPopover) return;
@@ -427,81 +446,166 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
             </>
           )}
 
-          {/* ERASER SUB-CONTROLS: Type & Size */}
+          {/* ERASER SUB-CONTROLS: Type, Size & Slide-to-Confirm Clear Slide */}
           {isEraserTool && (
-            <>
-              <div className="flex items-center gap-1 pr-2 border-r border-slate-700/80">
-                <button
-                  type="button"
-                  onClick={() => onSelectTool('eraser')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
-                    tool === 'eraser'
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  Stroke Eraser
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectTool('object_eraser')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
-                    tool === 'object_eraser'
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  Object Eraser
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectTool('area_eraser')}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors flex items-center gap-1 ${
-                    tool === 'area_eraser'
-                      ? 'bg-rose-600 text-white shadow-xs'
-                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
-                  }`}
-                  title="Draw a single ray across lines and objects to cut/erase intersected parts"
-                >
-                  <Slash className="w-3 h-3" />
-                  Area Eraser (Ray)
-                </button>
+            <div className="flex flex-col gap-2 w-full">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <div className="flex items-center gap-1 pr-2 border-r border-slate-700/80">
+                  <button
+                    type="button"
+                    onClick={() => onSelectTool('eraser')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                      tool === 'eraser'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    Stroke Eraser
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTool('object_eraser')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                      tool === 'object_eraser'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    Object Eraser
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTool('area_eraser')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors flex items-center gap-1 ${
+                      tool === 'area_eraser'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                    }`}
+                    title="Draw a closed lasso loop (or figure-8 loop) to cut/erase enclosed strokes & shapes"
+                  >
+                    <Slash className="w-3 h-3" />
+                    Area Eraser (Lasso)
+                  </button>
+                </div>
+
+                {tool === 'area_eraser' ? (
+                  <span className="text-[11px] text-rose-300 font-medium px-1">
+                    Close a lasso loop (supports figure-8) to erase enclosed area; open paths cancel safely
+                  </span>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Size</span>
+                    {[12, 24, 40, 64].map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => onChangeEraserSize(sz)}
+                        className={`px-2 h-6 rounded-md text-[10px] font-mono font-bold flex items-center justify-center cursor-pointer transition-colors ${
+                          eraserSize === sz
+                            ? 'bg-rose-500/25 text-rose-300 border border-rose-400/60'
+                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
+                    <input
+                      type="range"
+                      min={8}
+                      max={80}
+                      value={eraserSize}
+                      onChange={(e) => onChangeEraserSize(parseInt(e.target.value, 10))}
+                      className="w-20 sm:w-24 accent-rose-500 cursor-pointer"
+                      aria-label="Eraser size"
+                    />
+                    <span className="text-[11px] font-mono text-rose-300 w-8 text-right">{eraserSize}px</span>
+                  </div>
+                )}
               </div>
 
-              {tool === 'area_eraser' ? (
-                <span className="text-[11px] text-rose-300 font-medium px-1">
-                  Draw a single ray to slice intersected strokes & remove hit objects
-                </span>
-              ) : (
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Size</span>
-                  {[12, 24, 40, 64].map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      onClick={() => onChangeEraserSize(sz)}
-                      className={`px-2 h-6 rounded-md text-[10px] font-mono font-bold flex items-center justify-center cursor-pointer transition-colors ${
-                        eraserSize === sz
-                          ? 'bg-rose-500/25 text-rose-300 border border-rose-400/60'
-                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      {sz}
-                    </button>
-                  ))}
-                  <input
-                    type="range"
-                    min={8}
-                    max={80}
-                    value={eraserSize}
-                    onChange={(e) => onChangeEraserSize(parseInt(e.target.value, 10))}
-                    className="w-20 sm:w-24 accent-rose-500 cursor-pointer"
-                    aria-label="Eraser size"
+              {/* Slide-to-Confirm Clear Current Slide Control (requires full drag across track, zero click bypass) */}
+              <div className="pt-1.5 border-t border-slate-800/90 flex items-center justify-center">
+                <div
+                  ref={clearTrackRef}
+                  role="slider"
+                  aria-label="Slide across to clear current slide"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(clearSlideProgress * 100)}
+                  data-testid="clear-slide-confirm-slider"
+                  onPointerMove={(e) => {
+                    if (!isDraggingClear || clearDragPointerIdRef.current !== e.pointerId || !clearTrackRef.current) return;
+                    const rect = clearTrackRef.current.getBoundingClientRect();
+                    const knobWidth = 34;
+                    const usableSpan = Math.max(40, rect.width - knobWidth - 8);
+                    const rawRatio = (e.clientX - clearStartXRef.current) / usableSpan;
+                    const clamped = Math.max(0, Math.min(1, rawRatio));
+                    setClearSlideProgress(clamped);
+                  }}
+                  onPointerUp={(e) => {
+                    if (!isDraggingClear || clearDragPointerIdRef.current !== e.pointerId) return;
+                    try {
+                      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                    } catch {}
+                    const completed = clearSlideProgress >= 0.92;
+                    setIsDraggingClear(false);
+                    clearDragPointerIdRef.current = null;
+                    setClearSlideProgress(0);
+                    if (completed) {
+                      onClearCurrentSlide();
+                    }
+                  }}
+                  onPointerCancel={(e) => {
+                    if (clearDragPointerIdRef.current !== e.pointerId) return;
+                    try {
+                      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                    } catch {}
+                    setIsDraggingClear(false);
+                    clearDragPointerIdRef.current = null;
+                    setClearSlideProgress(0);
+                  }}
+                  className="relative w-full max-w-[300px] h-9 rounded-xl bg-slate-950/90 border border-rose-500/35 overflow-hidden select-none touch-none flex items-center px-1"
+                >
+                  <div
+                    className="absolute inset-y-0 left-0 bg-rose-600/35 transition-none pointer-events-none"
+                    style={{ width: `${Math.round(clearSlideProgress * 100)}%` }}
                   />
-                  <span className="text-[11px] font-mono text-rose-300 w-8 text-right">{eraserSize}px</span>
+                  <span className="w-full text-center pl-6 text-[11px] font-semibold tracking-wide text-rose-200/90 pointer-events-none">
+                    {clearSlideProgress >= 0.92 ? 'Release to Clear Slide!' : 'Slide to Clear Current Slide →'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="clear-slide-drag-handle"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      clearDragPointerIdRef.current = e.pointerId;
+                      clearStartXRef.current = e.clientX;
+                      setIsDraggingClear(true);
+                      setClearSlideProgress(0);
+                      try {
+                        e.currentTarget.parentElement?.setPointerCapture(e.pointerId);
+                      } catch {}
+                    }}
+                    style={{
+                      transform: `translateX(${clearSlideProgress * Math.max(40, (clearTrackRef.current?.clientWidth || 280) - 42)}px)`
+                    }}
+                    className={`relative z-10 w-8 h-7 rounded-lg flex items-center justify-center shadow-md cursor-grab active:cursor-grabbing ${
+                      clearSlideProgress >= 0.92
+                        ? 'bg-rose-500 text-white'
+                        : 'bg-rose-600/90 hover:bg-rose-500 text-white'
+                    } ${isDraggingClear ? '' : 'transition-transform duration-150'}`}
+                    title="Drag all the way right to clear current slide"
+                    aria-label="Drag handle to clear current slide"
+                  >
+                    {clearSlideProgress >= 0.88 ? (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronsRight className="w-4 h-4" />
+                    )}
+                  </button>
                 </div>
-              )}
-            </>
+              </div>
+            </div>
           )}
         </div>
       )}

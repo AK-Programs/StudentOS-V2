@@ -26,14 +26,11 @@ import {
   printAllSlidesAsPdf,
   renderSlideToExportDataUrl,
   saveWhiteboardToCloud,
-  saveWhiteboardRecoverySnapshot,
-  getWhiteboardRecoverySnapshot
+  saveWhiteboardRecoverySnapshot
 } from '../lib/whiteboardFileManager';
 import {
   applyStrokeEraserToLines,
   doesCircleIntersectStroke,
-  applyRayAreaEraserToLines,
-  doesRayPolylineIntersectShapeBounds,
   detectLassoLoop,
   isPointInPolygon,
   applyClosedLoopLassoEraserToLines
@@ -60,7 +57,28 @@ import {
   MindMapLayoutDirection,
   MindMapConnectorStyle
 } from '../lib/whiteboardMindMapLayout';
-import { validateAndRepairScene3D } from '../lib/scene3dSchema';
+import { validateAndRepairScene3D, type Primitive3DShape } from '../lib/scene3dSchema';
+import {
+  isInkTool,
+  normalizePointerPressure,
+  smoothPointerPressure,
+  getInkBaseWidth,
+  shouldUsePressureRenderer,
+  renderPressureLineScene,
+  DEFAULT_MOUSE_PRESSURE
+} from '../lib/whiteboardInk';
+import {
+  getLocalUserScopeKey,
+  generateLocalWhiteboardId,
+  getActiveLocalBoardPointer,
+  setActiveLocalBoardPointer,
+  hasSlideContent,
+  getLocalWhiteboard,
+  listLocalWhiteboards,
+  saveLocalWhiteboard,
+  deleteLocalWhiteboard,
+  type LocalWhiteboardRecord
+} from '../lib/whiteboardLocalStore';
 import { getClientAuthHeaders } from '../lib/authSession';
 import { searchVerifiedAssets } from '../lib/whiteboardAssetRegistry';
 import { soundService } from '../lib/soundService';
@@ -82,8 +100,8 @@ const KonvaImage = KonvaImageComp as any;
 export interface Part3D {
   id: string;
   label: string;
-  shape?: 'box' | 'sphere' | 'cylinder' | 'pyramid' | 'prism' | 'triangular_prism' | 'hexagonal_prism' | 'capsule' | 'torus' | 'ring' | 'cone' | 'plane' | 'dodecahedron' | 'icosahedron' | 'tube' | 'helix';
-  primitive?: 'box' | 'sphere' | 'cylinder' | 'pyramid' | 'prism' | 'torus' | 'cone' | 'plane';
+  shape?: Primitive3DShape;
+  primitive?: Primitive3DShape;
   position: [number, number, number];
   dimensions: [number, number, number];
   rotation?: [number, number, number];
@@ -154,9 +172,10 @@ export interface ShapeObj {
 export interface LineObj {
   id: string;
   points: number[];
+  pressures?: number[];
   color: string;
   brushSize: number;
-  tool: 'pen' | 'pencil' | 'marker' | 'highlighter' | 'eraser' | 'formula_pen';
+  tool: 'pen' | 'fountain_pen' | 'brush_pen' | 'calligraphy_pen' | 'pencil' | 'marker' | 'highlighter' | 'eraser' | 'formula_pen';
   x?: number;
   y?: number;
   groupId?: string;
@@ -512,32 +531,21 @@ export const ERASER_SIZE = 24;
 
 export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   // 1. All Component State & Refs Declared First
-  const [slides, setSlides] = useState<Slide[]>(() => {
-    try {
-      const saved = localStorage.getItem('studentos_smartboard_slides_v3');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-      const snapshot = getWhiteboardRecoverySnapshot();
-      if (snapshot && snapshot.length > 0) {
-        return snapshot;
-      }
-    } catch (_) {}
-    return [{ id: 'slide_1', title: 'Slide 1', name: 'Slide 1', shapes: [], lines: [], stickies: [] }];
-  });
+  const [slides, setSlides] = useState<Slide[]>(() => [
+    { id: 'slide_1', title: 'Slide 1', name: 'Slide 1', shapes: [], lines: [], stickies: [] }
+  ]);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [undoStack, setUndoStack] = useState<Slide[][]>([]);
   const [redoStack, setRedoStack] = useState<Slide[][]>([]);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
   const [isPresentationMode, setIsPresentationMode] = useState(false);
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [thumbnailsOpen, setThumbnailsOpen] = useState(false);
 
-  // Cloud Document Lifecycle & Serialized Autosave State
+  // Cloud + Scoped IndexedDB Local Document Lifecycle & Serialized Autosave State
   const [activeCloudDocId, setActiveCloudDocId] = useState<string | null>(null);
+  const [activeLocalDocId, setActiveLocalDocId] = useState<string>(() =>
+    getActiveLocalBoardPointer(currentUser) || generateLocalWhiteboardId()
+  );
   const [cloudDocTitle, setCloudDocTitle] = useState<string>('Untitled Whiteboard');
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<string | undefined>(undefined);
   const expectedUpdatedAtRef = useRef<string | undefined>(undefined);
@@ -551,12 +559,17 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
   const isCloudDirtyRef = useRef(false);
   const cloudSaveInFlightRef = useRef(false);
   const pendingCloudSaveRef = useRef(false);
+  const localHydratedRef = useRef(false);
   const latestSlidesRef = useRef(slides);
   latestSlidesRef.current = slides;
   const latestCloudTitleRef = useRef(cloudDocTitle);
   latestCloudTitleRef.current = cloudDocTitle;
   const latestCloudDocIdRef = useRef(activeCloudDocId);
   latestCloudDocIdRef.current = activeCloudDocId;
+  const latestLocalDocIdRef = useRef(activeLocalDocId);
+  latestLocalDocIdRef.current = activeLocalDocId;
+  const lastPressureRef = useRef<number>(DEFAULT_MOUSE_PRESSURE);
+  const latestPointerInfoRef = useRef<{ pointerType: string; pressure: number } | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<{ id: string; type: 'shape' | 'line' }[]>([]);
   const selectedIdsRef = useRef<{ id: string; type: 'shape' | 'line' }[]>([]);
@@ -964,6 +977,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         setMagicPenModal({
           open: true,
           prompt: promptText,
+          mode: magicPenModal.mode || 'auto',
           error: fErr?.name === 'AbortError' ? 'Magic Pen request cancelled or timed out.' : 'Could not reach Magic Pen service.',
           loading: false
         });
@@ -1245,11 +1259,97 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
   }, [currentUser]);
 
-  // Persist locally on every edit and trigger serialized debounced cloud autosave when linked to a cloud doc
+  // User & school scoped hydration from durable IndexedDB on mount or user switch
+  useEffect(() => {
+    let cancelled = false;
+    localHydratedRef.current = false;
+    const scopeKey = getLocalUserScopeKey(currentUser);
+
+    const hydrateScopedLocalBoard = async () => {
+      try {
+        const pointerId = getActiveLocalBoardPointer(currentUser);
+        let record: LocalWhiteboardRecord | null = null;
+        if (pointerId) {
+          record = await getLocalWhiteboard(pointerId, currentUser);
+        }
+        if (!record) {
+          const allLocal = await listLocalWhiteboards(currentUser);
+          if (allLocal.length > 0) {
+            record = allLocal[0];
+          }
+        }
+        if (cancelled) return;
+
+        if (record && Array.isArray(record.slides) && record.slides.length > 0) {
+          setSlides(record.slides);
+          setActiveSlideIdx(0);
+          setSelectedIds([]);
+          setActiveCloudDocId(null);
+          latestCloudDocIdRef.current = null;
+          setActiveLocalDocId(record.id);
+          latestLocalDocIdRef.current = record.id;
+          setActiveLocalBoardPointer(currentUser, record.id);
+          setCloudDocTitle(record.title || 'Untitled Whiteboard');
+          setUndoStack([]);
+          setRedoStack([]);
+          reconstructImagesForSlides(record.slides);
+          localHydratedRef.current = true;
+          return;
+        }
+
+        // Scoped legacy fallback ONLY under user/school key (never global)
+        const scopedLegacy = localStorage.getItem(`studentos_smartboard_slides_v3::${scopeKey}`);
+        if (scopedLegacy) {
+          const parsed = JSON.parse(scopedLegacy);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const newId = pointerId || generateLocalWhiteboardId();
+            setSlides(parsed);
+            setActiveSlideIdx(0);
+            setSelectedIds([]);
+            setActiveCloudDocId(null);
+            latestCloudDocIdRef.current = null;
+            setActiveLocalDocId(newId);
+            latestLocalDocIdRef.current = newId;
+            setActiveLocalBoardPointer(currentUser, newId);
+            setCloudDocTitle('Untitled Whiteboard');
+            reconstructImagesForSlides(parsed);
+            localHydratedRef.current = true;
+            return;
+          }
+        }
+
+        // Fresh empty canvas for a clean user session
+        const freshId = generateLocalWhiteboardId();
+        setSlides([{ id: `slide_${Date.now()}`, title: 'Slide 1', name: 'Slide 1', shapes: [], lines: [], stickies: [] }]);
+        setActiveSlideIdx(0);
+        setSelectedIds([]);
+        setActiveCloudDocId(null);
+        latestCloudDocIdRef.current = null;
+        setActiveLocalDocId(freshId);
+        latestLocalDocIdRef.current = freshId;
+        setActiveLocalBoardPointer(currentUser, freshId);
+        setCloudDocTitle('Untitled Whiteboard');
+      } catch {
+        // Leave default empty canvas intact
+      } finally {
+        if (!cancelled) {
+          localHydratedRef.current = true;
+        }
+      }
+    };
+
+    void hydrateScopedLocalBoard();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.school_id]);
+
+  // Persist to user-scoped IndexedDB (when not cloud-saved) and trigger serialized cloud autosave when linked to a cloud doc
   useEffect(() => {
     setSaveState('saving');
     saveSeqRef.current += 1;
     isCloudDirtyRef.current = true;
+    const scopeKey = getLocalUserScopeKey(currentUser);
 
     const localTimer = setTimeout(() => {
       try {
@@ -1257,8 +1357,21 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           ...s,
           shapes: s.shapes.map(({ imageObj, ...rest }) => rest)
         }));
-        localStorage.setItem('studentos_smartboard_slides_v3', JSON.stringify(serializable));
+        localStorage.setItem(`studentos_smartboard_slides_v3::${scopeKey}`, JSON.stringify(serializable));
         saveWhiteboardRecoverySnapshot(slides);
+
+        if (!activeCloudDocId && localHydratedRef.current) {
+          const targetLocalId = latestLocalDocIdRef.current || generateLocalWhiteboardId();
+          if (hasSlideContent(slides) || cloudDocTitle !== 'Untitled Whiteboard') {
+            setActiveLocalBoardPointer(currentUser, targetLocalId);
+            void saveLocalWhiteboard({
+              id: targetLocalId,
+              title: cloudDocTitle || 'Untitled Whiteboard',
+              slides,
+              user: currentUser
+            });
+          }
+        }
       } catch (_) {}
       setSaveState('saved');
       if (!activeCloudDocId) {
@@ -1278,7 +1391,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       clearTimeout(localTimer);
       if (cloudTimer) clearTimeout(cloudTimer);
     };
-  }, [slides, activeCloudDocId, cloudDocTitle, flushCloudSave]);
+  }, [slides, activeCloudDocId, cloudDocTitle, flushCloudSave, currentUser]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2352,10 +2465,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const current = slides[activeSlideIdx];
     if (!current) return;
 
-    // Detect if closed-loop lasso boundary was formed
-    const loopResult = detectLassoLoop(rayPts, Math.max(28, eraserSize * 0.8));
+    // Detect full closed loop including figure-8 & self-intersecting loops; reject unclosed strokes
+    const loopResult = detectLassoLoop(rayPts, Math.max(36, eraserSize));
     if (!loopResult.isClosed || !loopResult.polygon || loopResult.polygon.length < 3) {
-      // Path not closed: cancel and retry without erasing content
       return;
     }
 
@@ -2365,9 +2477,21 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const deletedNodeIds = new Set<string>();
     const afterShapes = current.shapes.filter((sh) => {
       const box = getElementWorldAABB(sh, 'shape');
-      const centerX = box.x + box.width * 0.5;
-      const centerY = box.y + box.height * 0.5;
-      const hit = isPointInPolygon({ x: centerX, y: centerY }, closedPoly);
+      const cx = box.x + box.width * 0.5;
+      const cy = box.y + box.height * 0.5;
+      const probes = [
+        { x: cx, y: cy },
+        { x: box.x + box.width * 0.25, y: box.y + box.height * 0.25 },
+        { x: box.x + box.width * 0.75, y: box.y + box.height * 0.25 },
+        { x: box.x + box.width * 0.25, y: box.y + box.height * 0.75 },
+        { x: box.x + box.width * 0.75, y: box.y + box.height * 0.75 }
+      ];
+      const centerHit = isPointInPolygon(probes[0], closedPoly);
+      let insideProbes = 0;
+      for (const p of probes) {
+        if (isPointInPolygon(p, closedPoly)) insideProbes += 1;
+      }
+      const hit = centerHit || insideProbes >= 2;
       if (hit && sh.type === 'mindmap_node') deletedNodeIds.add(sh.id);
       return !hit;
     });
@@ -2385,7 +2509,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         next[activeSlideIdx].shapes = remainingShapes;
         return next;
       });
-      setAiTip('✂️ Erased content enclosed by closed-loop lasso');
+      setAiTip('✂️ Erased content enclosed by lasso loop');
     }
   };
 
@@ -2747,27 +2871,23 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       return alphaHex && clean.startsWith('#') && clean.length === 7 ? clean + alphaHex : clean;
     };
 
-    if (tool === 'pen' || tool === 'pencil' || tool === 'marker' || tool === 'highlighter' || tool === 'formula_pen') {
+    if (isInkTool(tool)) {
       let colorStr = normalizeHexColor(brushColor);
-      let sizeVal = brushSize;
-
       if (tool === 'pencil') {
-        colorStr = normalizeHexColor(brushColor, 'a0');
-        sizeVal = Math.max(1, Math.round(brushSize * 0.5));
-      } else if (tool === 'marker') {
-        colorStr = normalizeHexColor(brushColor);
-        sizeVal = brushSize * 2.2;
+        colorStr = normalizeHexColor(brushColor, 'c8');
       } else if (tool === 'highlighter') {
         colorStr = normalizeHexColor(brushColor, '40');
-        sizeVal = brushSize * 4.0;
       } else if (tool === 'formula_pen') {
-        colorStr = normalizeHexColor(brushColor);
-        sizeVal = Math.max(2, brushSize);
         if (formulaConvertTimeoutRef.current) {
           clearTimeout(formulaConvertTimeoutRef.current);
           formulaConvertTimeoutRef.current = null;
         }
       }
+
+      const sizeVal = getInkBaseWidth(tool, brushSize);
+      const pointerSrc = latestPointerInfoRef.current || e.evt;
+      const p0 = normalizePointerPressure(pointerSrc);
+      lastPressureRef.current = p0;
 
       const newLineId = Date.now().toString();
       currentDrawingLineIdRef.current = newLineId;
@@ -2782,11 +2902,12 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         x: 0,
         y: 0,
         points: [pos.x - 0.25, pos.y, pos.x + 0.25, pos.y],
+        pressures: [p0, p0],
       };
 
       const isSingleTouchNonStylus =
         Boolean(e.evt?.touches && e.evt.touches.length === 1 && (e.evt.touches[0] as any).touchType !== 'stylus') ||
-        e.evt?.pointerType === 'touch';
+        (latestPointerInfoRef.current?.pointerType === 'touch' || e.evt?.pointerType === 'touch');
 
       if (isSingleTouchNonStylus) {
         // Buffer single touch stroke until moved >3.5px or lifted alone, preventing stray dots when 2nd finger lands
@@ -2796,7 +2917,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           line: newLine,
           startScreenX: scrX,
           startScreenY: scrY,
-          pointerType: e.evt?.pointerType || 'touch'
+          pointerType: latestPointerInfoRef.current?.pointerType || e.evt?.pointerType || 'touch'
         };
       } else {
         pushHistory();
@@ -3057,6 +3178,14 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
     if (tool === 'select' || tool === 'pan') return;
 
+    const pointerSrc = latestPointerInfoRef.current || e.evt;
+    const isMouseInput = String(pointerSrc?.pointerType || '').toLowerCase() === 'mouse';
+    const rawMovePressure = normalizePointerPressure(pointerSrc);
+    const nextSmoothedPressure = isMouseInput
+      ? DEFAULT_MOUSE_PRESSURE
+      : smoothPointerPressure(lastPressureRef.current, rawMovePressure);
+    lastPressureRef.current = nextSmoothedPressure;
+
     // Promote buffered single-touch stroke once user moves >3.5px on a single touch
     if (pendingTouchStrokeRef.current) {
       const pending = pendingTouchStrokeRef.current;
@@ -3064,6 +3193,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       const scrY = e.evt?.touches?.[0]?.clientY ?? e.evt?.clientY ?? point.y;
       const movedPx = Math.hypot(scrX - pending.startScreenX, scrY - pending.startScreenY);
       pending.line.points.push(point.x, point.y);
+      pending.line.pressures = (pending.line.pressures || [DEFAULT_MOUSE_PRESSURE, DEFAULT_MOUSE_PRESSURE]).concat(nextSmoothedPressure);
       if (movedPx < 3.5) {
         return;
       }
@@ -3074,17 +3204,22 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       const updated = [...prev];
       const currentSlide = updated[activeSlideIdx];
 
-      if (tool === 'pen' || tool === 'pencil' || tool === 'marker' || tool === 'highlighter' || tool === 'formula_pen') {
+      if (isInkTool(tool)) {
         const lastLine = currentSlide.lines[currentSlide.lines.length - 1];
         if (lastLine) {
+          const prevPressures = Array.isArray(lastLine.pressures)
+            ? lastLine.pressures
+            : new Array(Math.floor(lastLine.points.length / 2)).fill(DEFAULT_MOUSE_PRESSURE);
           if (
             lastLine.points.length === 4 &&
             Math.abs(lastLine.points[2] - lastLine.points[0] - 0.5) < 0.02 &&
             lastLine.points[1] === lastLine.points[3]
           ) {
             lastLine.points = [lastLine.points[0] + 0.25, lastLine.points[1], point.x, point.y];
+            lastLine.pressures = [prevPressures[0] ?? DEFAULT_MOUSE_PRESSURE, nextSmoothedPressure];
           } else {
             lastLine.points = lastLine.points.concat([point.x, point.y]);
+            lastLine.pressures = prevPressures.concat(nextSmoothedPressure);
           }
         }
       } else if (tool === 'shape') {
@@ -3219,7 +3354,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     }
 
     // AI Predictive Shape Assistant Engine
-    if (aiShapeAssistant && (tool === 'pen' || tool === 'pencil' || tool === 'marker' || tool === 'highlighter')) {
+    if (aiShapeAssistant && isInkTool(tool) && tool !== 'formula_pen') {
       const currentSlide = slides[activeSlideIdx];
       const lastLine = currentSlide.lines[currentSlide.lines.length - 1];
       
@@ -3481,7 +3616,6 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
   const handleClearCanvas = () => {
     pushHistory();
-    // Save snapshot to recovery so accidentally cleared boards can be recovered
     saveWhiteboardRecoverySnapshot(slides);
     setSlides(prev => {
       const updated = cloneSlides(prev);
@@ -3490,8 +3624,57 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       return updated;
     });
     setSelectedIds([]);
-    setConfirmClearOpen(false);
-    setAiTip('🧹 Slide canvas cleared (snapshot saved; use Undo to restore)');
+    setAiTip('🧹 Slide cleared (use Undo to restore)');
+  };
+
+  const handleCreateNewWhiteboard = async () => {
+    // Preserve current open document before switching to a brand new board
+    if (latestCloudDocIdRef.current && isCloudDirtyRef.current) {
+      await flushCloudSave().catch(() => null);
+    } else if (!latestCloudDocIdRef.current && hasSlideContent(latestSlidesRef.current)) {
+      const prevLocalId = latestLocalDocIdRef.current || generateLocalWhiteboardId();
+      await saveLocalWhiteboard({
+        id: prevLocalId,
+        title: latestCloudTitleRef.current || 'Untitled Whiteboard',
+        slides: latestSlidesRef.current,
+        user: currentUser
+      }).catch(() => null);
+    }
+
+    const freshLocalId = generateLocalWhiteboardId();
+    const freshSlide: Slide = {
+      id: `slide_${Date.now()}`,
+      title: 'Slide 1',
+      name: 'Slide 1',
+      backgroundColor,
+      backgroundPattern,
+      shapes: [],
+      lines: [],
+      stickies: []
+    };
+
+    latestCloudDocIdRef.current = null;
+    setActiveCloudDocId(null);
+    expectedUpdatedAtRef.current = undefined;
+    expectedRevisionRef.current = undefined;
+    setExpectedUpdatedAt(undefined);
+
+    latestLocalDocIdRef.current = freshLocalId;
+    setActiveLocalDocId(freshLocalId);
+    setActiveLocalBoardPointer(currentUser, freshLocalId);
+
+    setCloudDocTitle('Untitled Whiteboard');
+    setSlides([freshSlide]);
+    setActiveSlideIdx(0);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedIds([]);
+    setStageScale(1);
+    setStagePos({ x: 0, y: 0 });
+    isCloudDirtyRef.current = false;
+    setCloudSaveStatus('idle');
+    setCloudError(null);
+    setAiTip('🆕 Created new whiteboard (previous board preserved)');
   };
 
   // Slide Manager Actions (support both active slide and thumbnail drawer index)
@@ -4100,6 +4283,11 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
       if (typeof res.document?.revision === 'number') {
         expectedRevisionRef.current = res.document.revision;
       }
+      // Remove local-only draft once verified in Cloud so no duplicate remains
+      if (latestLocalDocIdRef.current) {
+        void deleteLocalWhiteboard(latestLocalDocIdRef.current, currentUser).catch(() => {});
+        setActiveLocalBoardPointer(currentUser, null);
+      }
       setCloudSaveStatus('saved');
       setAiTip(`Saved "${fileName}" to StudentOS Cloud!`);
     } else {
@@ -4126,6 +4314,15 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     if (activeCloudDocId && isCloudDirtyRef.current) {
       try {
         await flushCloudSave();
+      } catch {}
+    } else if (!activeCloudDocId && hasSlideContent(latestSlidesRef.current) && latestLocalDocIdRef.current) {
+      try {
+        await saveLocalWhiteboard({
+          id: latestLocalDocIdRef.current,
+          title: latestCloudTitleRef.current || 'Untitled Whiteboard',
+          slides: latestSlidesRef.current,
+          user: currentUser
+        });
       } catch {}
     }
     onClose?.();
@@ -4163,6 +4360,46 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     setCloudError(null);
     reconstructImagesForSlides(normalizedSlides);
     setAiTip(`Loaded "${title}" from StudentOS Cloud!`);
+  };
+
+  const handleSelectLocalDocument = (record: LocalWhiteboardRecord) => {
+    if (!record || !Array.isArray(record.slides) || record.slides.length === 0) return;
+    pushHistory();
+    setSlides(record.slides);
+    setActiveSlideIdx(0);
+    setSelectedIds([]);
+    latestCloudDocIdRef.current = null;
+    setActiveCloudDocId(null);
+    expectedUpdatedAtRef.current = undefined;
+    expectedRevisionRef.current = undefined;
+    setExpectedUpdatedAt(undefined);
+    latestLocalDocIdRef.current = record.id;
+    setActiveLocalDocId(record.id);
+    setActiveLocalBoardPointer(currentUser, record.id);
+    setCloudDocTitle(record.title || 'Untitled Whiteboard');
+    isCloudDirtyRef.current = false;
+    setCloudSaveStatus('saved');
+    setCloudError(null);
+    reconstructImagesForSlides(record.slides);
+    setAiTip(`Opened local board "${record.title}" from this device`);
+  };
+
+  const handlePromotedLocalToCloud = (
+    localId: string,
+    cloudDoc: { id: string; fileName: string; updatedAt?: string; revision?: number; slides: Slide[] }
+  ) => {
+    if (latestLocalDocIdRef.current === localId) {
+      latestCloudDocIdRef.current = cloudDoc.id;
+      setActiveCloudDocId(cloudDoc.id);
+      setCloudDocTitle(cloudDoc.fileName);
+      expectedUpdatedAtRef.current = cloudDoc.updatedAt;
+      expectedRevisionRef.current = cloudDoc.revision;
+      setExpectedUpdatedAt(cloudDoc.updatedAt);
+      setActiveLocalBoardPointer(currentUser, null);
+      isCloudDirtyRef.current = false;
+      setCloudSaveStatus('saved');
+    }
+    setAiTip(`Synced "${cloudDoc.fileName}" to StudentOS Cloud!`);
   };
 
   const handleLoadDocFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -4348,7 +4585,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           onExportPNG={handleExportPNG}
           onExportPDF={handleExportAllPDF}
           onTogglePresentation={() => setIsPresentationMode((prev) => !prev)}
-          onRequestClearCanvas={() => setConfirmClearOpen(true)}
+          onCreateNewWhiteboard={() => void handleCreateNewWhiteboard()}
           backgroundPattern={backgroundPattern}
           onChangeBackgroundPattern={(p) => setBackgroundPattern(p)}
           backgroundColor={backgroundColor}
@@ -4391,7 +4628,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         </div>
       )}
 
-      {/* 2. STUDIO WORKSPACE (LEFT RAIL + DOMINANT CANVAS + SLIDE DRAWER) */}
+      {/* 2. STUDIO WORKSPACE (BOTTOM TOOL BAR + DOMINANT CANVAS + SLIDE DRAWER) */}
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         {!isPresentationMode && (
           <WhiteboardToolRail
@@ -4422,12 +4659,25 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
 
               setMoreMenuOpen(false);
             }}
+            onClearCurrentSlide={handleClearCanvas}
           />
         )}
 
         {/* 3. DYNAMIC CANVAS DRAWING CONTAINER STAGE */}
         <div
           ref={containerRef}
+          onPointerDownCapture={(e) => {
+            latestPointerInfoRef.current = {
+              pointerType: e.pointerType || 'mouse',
+              pressure: typeof e.pressure === 'number' ? e.pressure : DEFAULT_MOUSE_PRESSURE
+            };
+          }}
+          onPointerMoveCapture={(e) => {
+            latestPointerInfoRef.current = {
+              pointerType: e.pointerType || 'mouse',
+              pressure: typeof e.pressure === 'number' ? e.pressure : DEFAULT_MOUSE_PRESSURE
+            };
+          }}
           onClick={() => {
             if (moreMenuOpen) setMoreMenuOpen(false);
           }}
@@ -4983,55 +5233,59 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               );
             })}
             
-            {/* Fine Inks Rendering */}
-            {currentSlide.lines.map((line) => (
-              <Line
-                key={line.id}
-                id={line.id}
-                name="object"
-                x={line.x || 0}
-                y={line.y || 0}
-                points={line.points}
-                stroke={line.color}
-                strokeWidth={line.brushSize}
-                hitStrokeWidth={Math.max(28, (line.brushSize || 3) + 16)}
-                tension={line.tension ?? 0.4}
-                lineCap="round"
-                lineJoin="round"
-                draggable={tool === 'select' && !line.isLocked}
-                onDragStart={(e) => handleObjectDragStart(e, line.id, 'line')}
-                onDragMove={(e) => handleObjectDragMove(e, line.id)}
-                onDragEnd={(e) => handleObjectDragEnd(e, line.id)}
-                onTransformEnd={(e) => {
-                  const node = e.target;
-                  pushHistory();
-                  setSlides(prev => {
-                    const next = cloneSlides(prev);
-                    const target = next[activeSlideIdx]?.lines.find(l => l.id === line.id);
-                    if (target) {
-                      target.x = node.x();
-                      target.y = node.y();
-                      target.scaleX = node.scaleX();
-                      target.scaleY = node.scaleY();
-                      target.rotation = node.rotation();
+            {/* Fine Inks Rendering (with pressure sensitivity & pen nib dynamics) */}
+            {currentSlide.lines.map((line) => {
+              const usePressureScene = shouldUsePressureRenderer(line);
+              return (
+                <Line
+                  key={line.id}
+                  id={line.id}
+                  name="object"
+                  x={line.x || 0}
+                  y={line.y || 0}
+                  points={line.points}
+                  stroke={line.color}
+                  strokeWidth={line.brushSize}
+                  hitStrokeWidth={Math.max(28, (line.brushSize || 3) + 16)}
+                  tension={line.tension ?? 0.4}
+                  lineCap="round"
+                  lineJoin="round"
+                  sceneFunc={usePressureScene ? (ctx: any, shape: any) => renderPressureLineScene(ctx, shape, line) : undefined}
+                  draggable={tool === 'select' && !line.isLocked}
+                  onDragStart={(e: any) => handleObjectDragStart(e, line.id, 'line')}
+                  onDragMove={(e: any) => handleObjectDragMove(e, line.id)}
+                  onDragEnd={(e: any) => handleObjectDragEnd(e, line.id)}
+                  onTransformEnd={(e: any) => {
+                    const node = e.target;
+                    pushHistory();
+                    setSlides(prev => {
+                      const next = cloneSlides(prev);
+                      const target = next[activeSlideIdx]?.lines.find(l => l.id === line.id);
+                      if (target) {
+                        target.x = node.x();
+                        target.y = node.y();
+                        target.scaleX = node.scaleX();
+                        target.scaleY = node.scaleY();
+                        target.rotation = node.rotation();
+                      }
+                      return next;
+                    });
+                  }}
+                  scaleX={line.scaleX || 1}
+                  scaleY={line.scaleY || 1}
+                  rotation={line.rotation || 0}
+                  onMouseEnter={(e: any) => { 
+                    if (tool === 'object_eraser') {
+                      const container = e.target.getStage()?.container();
+                      if (container) container.style.cursor = 'cell';
                     }
-                    return next;
-                  });
-                }}
-                scaleX={line.scaleX || 1}
-                scaleY={line.scaleY || 1}
-                rotation={line.rotation || 0}
-                onMouseEnter={(e) => { 
-                  if (tool === 'object_eraser') {
-                    const container = e.target.getStage()?.container();
-                    if (container) container.style.cursor = 'cell';
-                  }
-                }}
-                onClick={(e) => handleObjectClick(e, line.id, 'line')}
-                onTap={(e) => handleObjectClick(e, line.id, 'line')}
-              />
-            ))}
-            {/* Closed-Loop Lasso Area Eraser Path & Enclosed Region Preview */}
+                  }}
+                  onClick={(e: any) => handleObjectClick(e, line.id, 'line')}
+                  onTap={(e: any) => handleObjectClick(e, line.id, 'line')}
+                />
+              );
+            })}
+            {/* Closed-Loop Lasso Area Eraser Path & Even-Odd Enclosed Region Preview */}
             {areaEraserRayPoints.length >= 2 && (
               <Line
                 points={areaEraserRayPoints}
@@ -5045,9 +5299,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               />
             )}
             {areaEraserRayPoints.length >= 8 && (() => {
-              const loop = detectLassoLoop(areaEraserRayPoints, Math.max(28, eraserSize * 0.8));
+              const loop = detectLassoLoop(areaEraserRayPoints, Math.max(36, eraserSize));
               if (loop.isClosed && loop.polygon && loop.polygon.length >= 3) {
-                const polyFlat = loop.polygon.flatMap(p => [p.x, p.y]);
+                const poly = loop.polygon;
+                const polyFlat = poly.flatMap(p => [p.x, p.y]);
                 return (
                   <Line
                     points={polyFlat}
@@ -5055,6 +5310,22 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                     fill="rgba(251, 113, 133, 0.22)"
                     stroke="#f43f5e"
                     strokeWidth={2}
+                    sceneFunc={(ctx: any, shape: any) => {
+                      const nativeCtx = ctx._context || ctx;
+                      nativeCtx.save();
+                      nativeCtx.beginPath();
+                      nativeCtx.moveTo(poly[0].x, poly[0].y);
+                      for (let i = 1; i < poly.length; i++) {
+                        nativeCtx.lineTo(poly[i].x, poly[i].y);
+                      }
+                      nativeCtx.closePath();
+                      nativeCtx.fillStyle = 'rgba(251, 113, 133, 0.24)';
+                      nativeCtx.fill('evenodd');
+                      nativeCtx.lineWidth = shape.strokeWidth() || 2;
+                      nativeCtx.strokeStyle = shape.stroke() || '#f43f5e';
+                      nativeCtx.stroke();
+                      nativeCtx.restore();
+                    }}
                     listening={false}
                   />
                 );
@@ -5341,11 +5612,13 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           initialFileName={cloudDocTitle}
         />
 
-        {/* Cloud Whiteboards Browser Modal */}
+        {/* Cloud & On-Device Whiteboards Browser Modal */}
         <CloudWhiteboardBrowserModal
           isOpen={cloudBrowserOpen}
           onClose={() => setCloudBrowserOpen(false)}
           onSelectDocument={handleSelectCloudDocument}
+          onSelectLocalDocument={handleSelectLocalDocument}
+          onPromotedLocalToCloud={handlePromotedLocalToCloud}
           currentUser={currentUser}
         />
 
@@ -5569,34 +5842,6 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                   </button>
                 </div>
               </form>
-            </div>
-          </div>
-        )}
-
-        {/* Confirm Clear Slide Modal */}
-        {confirmClearOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-            <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm shadow-2xl p-5 text-slate-100 space-y-4">
-              <h3 className="text-base font-bold text-white">Clear Current Slide?</h3>
-              <p className="text-xs text-slate-300">
-                This removes all strokes and shapes on Slide {activeSlideIdx + 1}. You can restore them with Undo.
-              </p>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:bg-slate-800"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearCanvas}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white"
-                >
-                  Clear Slide
-                </button>
-              </div>
             </div>
           </div>
         )}

@@ -169,30 +169,72 @@ function cutSegmentWithCircle(
 const MIN_PIECE_LENGTH_PX = 3.5; // Threshold to drop tiny dots, micro-lines and accidental fragments
 
 /**
+ * Slices or interpolates stroke pressures when a segment is cropped between [0..1] vertices.
+ */
+function interpolatePressuresForT(
+  pressures: number[] | undefined,
+  segIdx: number,
+  t: number
+): number | undefined {
+  if (!Array.isArray(pressures) || pressures.length === 0) return undefined;
+  const p1 = typeof pressures[segIdx] === 'number' ? pressures[segIdx] : (pressures[pressures.length - 1] ?? 0.5);
+  const p2 = typeof pressures[segIdx + 1] === 'number' ? pressures[segIdx + 1] : p1;
+  return Math.max(0.08, Math.min(1, p1 + (p2 - p1) * t));
+}
+
+/**
+ * Computes world coordinates for a stroke that may carry translation/rotation/scale.
+ */
+function linePointsToWorld(line: LineObj): { worldPoints: number[]; hasTransform: boolean } {
+  const pts = Array.isArray(line.points) ? line.points : [];
+  const lx = Number((line as any).x) || 0;
+  const ly = Number((line as any).y) || 0;
+  const rot = Number(line.rotation) || 0;
+  const sx = typeof line.scaleX === 'number' && line.scaleX !== 0 ? line.scaleX : 1;
+  const sy = typeof line.scaleY === 'number' && line.scaleY !== 0 ? line.scaleY : 1;
+
+  if (lx === 0 && ly === 0 && rot === 0 && sx === 1 && sy === 1) {
+    return { worldPoints: pts, hasTransform: false };
+  }
+  const rad = (rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const out: number[] = [];
+  for (let i = 0; i < pts.length - 1; i += 2) {
+    const px = pts[i] * sx;
+    const py = pts[i + 1] * sy;
+    out.push(lx + px * cos - py * sin, ly + px * sin + py * cos);
+  }
+  return { worldPoints: out, hasTransform: true };
+}
+
+/**
  * Cuts a stroke with an eraser circle (cx, cy, radius).
- * Returns array of new line point arrays representing the remaining pieces.
- * If stroke is untouched, returns [originalPoints].
- * If stroke is completely erased, returns [].
+ * Returns array of new line point arrays representing remaining pieces, plus sliced pressures if present.
  */
 export function cutStrokeWithEraserCircle(
   originalPoints: number[],
   cx: number,
   cy: number,
-  radius: number
-): { modified: boolean; remainingPieces: number[][] } {
+  radius: number,
+  originalPressures?: number[]
+): { modified: boolean; remainingPieces: number[][]; remainingPressures?: number[][] } {
   if (!originalPoints || originalPoints.length < 4) {
-    // If only 1 point, check if inside circle
     if (originalPoints && originalPoints.length === 2) {
       const isInside = Math.hypot(originalPoints[0] - cx, originalPoints[1] - cy) <= radius;
       return {
         modified: isInside,
-        remainingPieces: isInside ? [] : [originalPoints]
+        remainingPieces: isInside ? [] : [originalPoints],
+        ...(originalPressures ? { remainingPressures: isInside ? [] : [originalPressures] } : {}),
       };
     }
-    return { modified: false, remainingPieces: [originalPoints] };
+    return {
+      modified: false,
+      remainingPieces: [originalPoints],
+      ...(originalPressures ? { remainingPressures: [originalPressures] } : {}),
+    };
   }
 
-  // Quick bounding box + distance check: if stroke is nowhere near the circle, skip fast
   const center: Point2D = { x: cx, y: cy };
   let intersectsAny = false;
   for (let i = 0; i < originalPoints.length - 2; i += 2) {
@@ -205,76 +247,81 @@ export function cutStrokeWithEraserCircle(
   }
 
   if (!intersectsAny) {
-    return { modified: false, remainingPieces: [originalPoints] };
+    return {
+      modified: false,
+      remainingPieces: [originalPoints],
+      ...(originalPressures ? { remainingPressures: [originalPressures] } : {}),
+    };
   }
 
-  // Segment-by-segment analytical cutting
-  const rawPieces: number[][] = [];
-  let currentPiece: number[] = [];
+  const hasPressures = Array.isArray(originalPressures) && originalPressures.length > 0;
+  const rawPieces: { pts: number[]; pressures: number[] }[] = [];
+  let currentPts: number[] = [];
+  let currentPressures: number[] = [];
 
-  const startPoint = (p: Point2D) => {
-    currentPiece = [p.x, p.y];
+  const startPoint = (p: Point2D, pr?: number) => {
+    currentPts = [p.x, p.y];
+    if (hasPressures) currentPressures = [pr ?? 0.5];
   };
 
-  const appendPoint = (p: Point2D) => {
-    if (currentPiece.length >= 2) {
-      const lastX = currentPiece[currentPiece.length - 2];
-      const lastY = currentPiece[currentPiece.length - 1];
+  const appendPoint = (p: Point2D, pr?: number) => {
+    if (currentPts.length >= 2) {
+      const lastX = currentPts[currentPts.length - 2];
+      const lastY = currentPts[currentPts.length - 1];
       if (Math.hypot(p.x - lastX, p.y - lastY) > 0.5) {
-        currentPiece.push(p.x, p.y);
+        currentPts.push(p.x, p.y);
+        if (hasPressures) currentPressures.push(pr ?? 0.5);
       }
     } else {
-      currentPiece.push(p.x, p.y);
+      currentPts.push(p.x, p.y);
+      if (hasPressures) currentPressures.push(pr ?? 0.5);
     }
   };
 
   const closeCurrentPiece = () => {
-    if (currentPiece.length >= 4) {
-      rawPieces.push([...currentPiece]);
+    if (currentPts.length >= 4) {
+      rawPieces.push({ pts: [...currentPts], pressures: [...currentPressures] });
     }
-    currentPiece = [];
+    currentPts = [];
+    currentPressures = [];
   };
 
   for (let i = 0; i < originalPoints.length - 2; i += 2) {
+    const segIdx = i / 2;
     const p1: Point2D = { x: originalPoints[i], y: originalPoints[i + 1] };
     const p2: Point2D = { x: originalPoints[i + 2], y: originalPoints[i + 3] };
 
     const cut = cutSegmentWithCircle(p1, p2, center, radius);
 
     if (!cut.hasCut) {
-      // Entire segment outside eraser
-      if (currentPiece.length === 0) {
-        startPoint(p1);
+      if (currentPts.length === 0) {
+        startPoint(p1, interpolatePressuresForT(originalPressures, segIdx, 0));
       }
-      appendPoint(p2);
+      appendPoint(p2, interpolatePressuresForT(originalPressures, segIdx, 1));
     } else {
-      // Segment intersects or is partly inside eraser
       if (cut.outsideIntervals.length === 0) {
-        // Entire segment inside eraser
         closeCurrentPiece();
       } else {
         for (const [tStart, tEnd] of cut.outsideIntervals) {
           const ptA: Point2D = {
             x: p1.x + tStart * (p2.x - p1.x),
-            y: p1.y + tStart * (p2.y - p1.y)
+            y: p1.y + tStart * (p2.y - p1.y),
           };
           const ptB: Point2D = {
             x: p1.x + tEnd * (p2.x - p1.x),
-            y: p1.y + tEnd * (p2.y - p1.y)
+            y: p1.y + tEnd * (p2.y - p1.y),
           };
+          const prA = interpolatePressuresForT(originalPressures, segIdx, tStart);
+          const prB = interpolatePressuresForT(originalPressures, segIdx, tEnd);
 
-          if (tStart === 0 && currentPiece.length > 0) {
-            appendPoint(ptB);
-            if (tEnd < 1) {
-              closeCurrentPiece();
-            }
+          if (tStart === 0 && currentPts.length > 0) {
+            appendPoint(ptB, prB);
+            if (tEnd < 1) closeCurrentPiece();
           } else {
             closeCurrentPiece();
-            startPoint(ptA);
-            appendPoint(ptB);
-            if (tEnd < 1) {
-              closeCurrentPiece();
-            }
+            startPoint(ptA, prA);
+            appendPoint(ptB, prB);
+            if (tEnd < 1) closeCurrentPiece();
           }
         }
       }
@@ -283,20 +330,19 @@ export function cutStrokeWithEraserCircle(
 
   closeCurrentPiece();
 
-  // Filter out pieces shorter than minimum threshold to drop accidental micro-dots
-  const filteredPieces = rawPieces.filter((piece) => {
-    return piece.length >= 4 && calculatePolylineLength(piece) >= MIN_PIECE_LENGTH_PX;
-  });
+  const filtered = rawPieces.filter(
+    (piece) => piece.pts.length >= 4 && calculatePolylineLength(piece.pts) >= MIN_PIECE_LENGTH_PX
+  );
 
   return {
     modified: true,
-    remainingPieces: filteredPieces
+    remainingPieces: filtered.map((p) => p.pts),
+    ...(hasPressures ? { remainingPressures: filtered.map((p) => p.pressures) } : {}),
   };
 }
 
 /**
  * Applies Stroke Eraser cut across an entire array of slide lines.
- * Returns the new array of lines and a boolean indicating whether any line was cut.
  */
 export function applyStrokeEraserToLines(
   lines: LineObj[],
@@ -304,31 +350,45 @@ export function applyStrokeEraserToLines(
   cy: number,
   brushSize: number
 ): { updatedLines: LineObj[]; hasModified: boolean } {
-  // Use current brushSize as the actual collision radius
   const radius = Math.max(4, Number(brushSize) || 20);
   let hasModified = false;
   const newLines: LineObj[] = [];
 
   for (const line of lines) {
-    // If the line was already created as a legacy eraser line, skip it
     if (line.tool === 'eraser') {
       hasModified = true;
       continue;
     }
 
-    const cutResult = cutStrokeWithEraserCircle(line.points, cx, cy, radius);
+    const { worldPoints, hasTransform } = linePointsToWorld(line);
+    const avgScale = hasTransform
+      ? (Math.abs(line.scaleX || 1) + Math.abs(line.scaleY || 1)) * 0.5
+      : 1;
+
+    const cutResult = cutStrokeWithEraserCircle(worldPoints, cx, cy, radius, line.pressures);
 
     if (!cutResult.modified) {
       newLines.push(line);
     } else {
       hasModified = true;
-      // Reconstruct pieces as independent valid lines
       for (let pIdx = 0; pIdx < cutResult.remainingPieces.length; pIdx++) {
         const piecePts = cutResult.remainingPieces[pIdx];
+        const piecePressures = cutResult.remainingPressures?.[pIdx];
         newLines.push({
           ...line,
-          id: `${line.id}_cut_${pIdx}_${Date.now()}`,
-          points: piecePts
+          id: `${line.id}_cut_${pIdx}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          points: piecePts,
+          ...(hasTransform
+            ? {
+                x: 0,
+                y: 0,
+                scaleX: 1,
+                scaleY: 1,
+                rotation: 0,
+                brushSize: Math.max(1, (line.brushSize || 4) * avgScale),
+              }
+            : {}),
+          ...(piecePressures ? { pressures: piecePressures } : {}),
         });
       }
     }
@@ -336,13 +396,12 @@ export function applyStrokeEraserToLines(
 
   return {
     updatedLines: newLines,
-    hasModified
+    hasModified,
   };
 }
 
 /**
  * Computes segment-to-segment distance and parameter t along segment A (p1->p2)
- * where closest point to segment B (q1->q2) lies, or exact intersection point.
  */
 export function segmentToSegmentMinDistance(
   p1: Point2D,
@@ -416,9 +475,6 @@ export function segmentToSegmentMinDistance(
   return { dist: Math.hypot(dPx, dPy), tA: sc };
 }
 
-/**
- * Checks whether a single ray polyline intersects a 2D line stroke within tolerancePx.
- */
 export function doesRayPolylineIntersectStroke(
   strokePoints: number[],
   rayPoints: number[],
@@ -455,11 +511,6 @@ export function doesRayPolylineIntersectStroke(
   return false;
 }
 
-/**
- * Single-Ray Area Eraser (NO rectangular box!):
- * Cuts freehand ink strokes along a single swept ray polyline by stepping analytical
- * circle cuts densely along the ray path so crossed strokes split cleanly.
- */
 export function applyRayAreaEraserToLines(
   lines: LineObj[],
   rayPoints: number[],
@@ -473,7 +524,6 @@ export function applyRayAreaEraserToLines(
   let workingLines = lines;
   let anyModified = false;
 
-  // Step along ray polyline in tol*0.65 increments so intersecting strokes cut smoothly
   const samplePoints: Point2D[] = [];
   if (rayPoints.length === 2) {
     samplePoints.push({ x: rayPoints[0], y: rayPoints[1] });
@@ -503,13 +553,10 @@ export function applyRayAreaEraserToLines(
 
   return {
     updatedLines: workingLines,
-    hasModified: anyModified
+    hasModified: anyModified,
   };
 }
 
-/**
- * Checks whether a single ray polyline intersects a board shape/object bounding region or segments.
- */
 export function doesRayPolylineIntersectShapeBounds(
   bounds: { x: number; y: number; width: number; height: number },
   rayPoints: number[],
@@ -537,14 +584,13 @@ export function doesRayPolylineIntersectShapeBounds(
     [{ x: minX, y: minY }, { x: maxX, y: minY }],
     [{ x: maxX, y: minY }, { x: maxX, y: maxY }],
     [{ x: maxX, y: maxY }, { x: minX, y: maxY }],
-    [{ x: minX, y: maxY }, { x: minX, y: minY }]
+    [{ x: minX, y: maxY }, { x: minX, y: minY }],
   ];
 
   for (let i = 0; i < rayPoints.length - 2; i += 2) {
     const q1: Point2D = { x: rayPoints[i], y: rayPoints[i + 1] };
     const q2: Point2D = { x: rayPoints[i + 2], y: rayPoints[i + 3] };
 
-    // Inside bounding box directly
     if (
       (q1.x >= minX && q1.x <= maxX && q1.y >= minY && q1.y <= maxY) ||
       (q2.x >= minX && q2.x <= maxX && q2.y >= minY && q2.y <= maxY)
@@ -552,7 +598,6 @@ export function doesRayPolylineIntersectShapeBounds(
       return true;
     }
 
-    // Intersects any edge of the box
     for (const [b1, b2] of boxSegments) {
       const { dist } = segmentToSegmentMinDistance(q1, q2, b1, b2);
       if (dist <= 1) return true;
@@ -586,14 +631,15 @@ export function lineSegmentIntersection(
       intersects: true,
       point: { x: p1.x + s * dx1, y: p1.y + s * dy1 },
       tP: s,
-      tQ: t
+      tQ: t,
     };
   }
   return { intersects: false };
 }
 
 /**
- * Tests whether a point lies inside a 2D closed polygon using ray casting
+ * Tests whether a point lies inside a 2D closed polygon using even-odd ray casting.
+ * Naturally supports multi-lobe and figure-8 self-intersecting polygons (even-odd parity fill rule).
  */
 export function isPointInPolygon(p: Point2D, polygon: Point2D[]): boolean {
   if (!polygon || polygon.length < 3) return false;
@@ -611,73 +657,124 @@ export function isPointInPolygon(p: Point2D, polygon: Point2D[]): boolean {
   return inside;
 }
 
+function getPolygonExtent(pts: Point2D[]): number {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return Math.hypot(maxX - minX, maxY - minY);
+}
+
 /**
- * Detects whether a continuous ray drawn on canvas forms a closed loop.
- * A loop closes when:
- * 1. The tip returns close to the start point (distance <= closeTolerancePx), OR
- * 2. The latest segment intersects any earlier non-adjacent segment of the ray.
- * Returns the closed polygon vertices if loop is closed, or null.
+ * Detects whether a continuous lasso ray forms a closed region, including self-intersecting
+ * figure-8 loops (where multiple lobes exist) using full continuous path closure under even-odd parity.
+ * Does NOT discard earlier lobes on intermediate figure-8 crossings, and rejects unclosed scribbles.
  */
 export function detectLassoLoop(
   rawPoints: number[],
-  closeTolerancePx = 36
+  closeTolerancePx = 42
 ): { isClosed: boolean; polygon: Point2D[] | null; loopStartIdx?: number } {
   if (!rawPoints || rawPoints.length < 8) {
     return { isClosed: false, polygon: null };
   }
 
   const pts: Point2D[] = [];
-  for (let i = 0; i < rawPoints.length; i += 2) {
-    pts.push({ x: rawPoints[i], y: rawPoints[i + 1] });
+  for (let i = 0; i < rawPoints.length - 1; i += 2) {
+    const x = rawPoints[i];
+    const y = rawPoints[i + 1];
+    if (pts.length === 0 || Math.hypot(x - pts[pts.length - 1].x, y - pts[pts.length - 1].y) > 0.5) {
+      pts.push({ x, y });
+    }
   }
 
   const total = pts.length;
-  const lastPt = pts[total - 1];
-  const secondLast = pts[total - 2];
+  if (total < 4 || getPolygonExtent(pts) < 14) {
+    return { isClosed: false, polygon: null };
+  }
 
-  // 1. Proximity to start point check
-  const distToStart = distance(lastPt, pts[0]);
-  if (distToStart <= closeTolerancePx && total >= 6) {
-    const poly = [...pts, { x: pts[0].x, y: pts[0].y }];
+  const firstPt = pts[0];
+  const lastPt = pts[total - 1];
+  const effectiveTol = Math.max(28, closeTolerancePx);
+
+  // 1. Proximity return to start point: closes FULL continuous path (preserving all figure-8 lobes!)
+  const distToStart = distance(lastPt, firstPt);
+  if (distToStart <= effectiveTol && total >= 6) {
+    const poly = [...pts, { x: firstPt.x, y: firstPt.y }];
     return { isClosed: true, polygon: poly, loopStartIdx: 0 };
   }
 
-  // 2. Self-intersection: check segment (secondLast -> lastPt) with earlier segments
-  for (let i = 0; i < total - 3; i++) {
-    const p1 = pts[i];
-    const p2 = pts[i + 1];
-    const hit = lineSegmentIntersection(p1, p2, secondLast, lastPt);
-    if (hit.intersects && hit.point) {
-      // Loop is formed from intersection point through intervening points to intersection point
-      const loopPoly: Point2D[] = [hit.point, ...pts.slice(i + 1, total - 1), hit.point];
-      if (loopPoly.length >= 3) {
-        return { isClosed: true, polygon: loopPoly, loopStartIdx: i };
+  // 2. Scan self-intersections along the stroke.
+  // Pick the EARLIEST earlier segment i crossed by a later non-adjacent segment j near/after loop completion
+  // so that if a user drew a figure-8 and closed back near the stem/second crossing, ALL enclosed lobes stay intact!
+  const intersections: Array<{ earlierIdx: number; laterIdx: number; point: Point2D }> = [];
+  for (let j = total - 2; j >= 2; j--) {
+    const q1 = pts[j];
+    const q2 = pts[j + 1];
+    for (let i = 0; i <= j - 2; i++) {
+      const hit = lineSegmentIntersection(pts[i], pts[i + 1], q1, q2);
+      if (hit.intersects && hit.point) {
+        intersections.push({ earlierIdx: i, laterIdx: j, point: hit.point });
       }
     }
   }
 
+  if (intersections.length > 0) {
+    // Prefer the closure involving the latest stroke tail (largest laterIdx) back to the earliest matching start index,
+    // OR if >= 2 crossings exist (true figure-8!), see if start & end can bridge cleanly if within generous figure-8 proximity (75px)
+    if (intersections.length >= 2 && distToStart <= Math.max(effectiveTol * 1.65, 76)) {
+      const poly = [...pts, { x: firstPt.x, y: firstPt.y }];
+      return { isClosed: true, polygon: poly, loopStartIdx: 0 };
+    }
+
+    // Otherwise check crossings near the end of the path (stem closure of a loop or full figure-8 back to stem)
+    const latestCrossing = intersections[0]; // intersections pushed in descending laterIdx
+    const spanFromCrossingToEnd = pts.length - 1 - latestCrossing.laterIdx;
+
+    if (spanFromCrossingToEnd <= Math.max(6, Math.floor(total * 0.25))) {
+      // Find the earliest earlierIdx that crossed near the end so intermediate lobes aren't clipped off
+      const nearEndHits = intersections.filter((h) => pts.length - 1 - h.laterIdx <= Math.max(6, Math.floor(total * 0.25)));
+      const best = nearEndHits.reduce((acc, cur) => (cur.earlierIdx < acc.earlierIdx ? cur : acc), latestCrossing);
+      const loopPoly: Point2D[] = [
+        best.point,
+        ...pts.slice(best.earlierIdx + 1, best.laterIdx + 1),
+        best.point,
+      ];
+      if (loopPoly.length >= 4 && getPolygonExtent(loopPoly) >= 14) {
+        return { isClosed: true, polygon: loopPoly, loopStartIdx: best.earlierIdx };
+      }
+    }
+  }
+
+  // Open stroke / unclosed figure-8 stem that didn't close back -> do not erase
   return { isClosed: false, polygon: null };
 }
 
 /**
- * Cuts a line stroke with a closed polygon lasso.
- * Drops any stroke segments that lie INSIDE the polygon.
- * Retains and clips pieces that lie OUTSIDE the polygon.
+ * Cuts a line stroke with a closed polygon lasso using even-odd parity.
+ * Drops stroke segments inside enclosed regions and splits crossing strokes while preserving pressures.
  */
 export function cutStrokeWithLassoPolygon(
   strokePoints: number[],
-  polygon: Point2D[]
-): { modified: boolean; remainingPieces: number[][] } {
+  polygon: Point2D[],
+  originalPressures?: number[]
+): { modified: boolean; remainingPieces: number[][]; remainingPressures?: number[][] } {
   if (!strokePoints || strokePoints.length < 2 || !polygon || polygon.length < 3) {
-    return { modified: false, remainingPieces: [strokePoints] };
+    return {
+      modified: false,
+      remainingPieces: [strokePoints],
+      ...(originalPressures ? { remainingPressures: [originalPressures] } : {}),
+    };
   }
 
-  // If single point
   if (strokePoints.length === 2) {
     const isInside = isPointInPolygon({ x: strokePoints[0], y: strokePoints[1] }, polygon);
     return {
       modified: isInside,
-      remainingPieces: isInside ? [] : [strokePoints]
+      remainingPieces: isInside ? [] : [strokePoints],
+      ...(originalPressures ? { remainingPressures: isInside ? [] : [originalPressures] } : {}),
     };
   }
 
@@ -685,39 +782,50 @@ export function cutStrokeWithLassoPolygon(
   for (let i = 0; i < polygon.length - 1; i++) {
     polyEdges.push([polygon[i], polygon[i + 1]]);
   }
+  const firstV = polygon[0];
+  const lastV = polygon[polygon.length - 1];
+  if (Math.hypot(firstV.x - lastV.x, firstV.y - lastV.y) > 0.5) {
+    polyEdges.push([lastV, firstV]);
+  }
 
+  const hasPressures = Array.isArray(originalPressures) && originalPressures.length > 0;
   let anyModified = false;
-  const remainingPieces: number[][] = [];
-  let currentPiece: number[] = [];
+  const remainingPieces: { pts: number[]; pressures: number[] }[] = [];
+  let currentPts: number[] = [];
+  let currentPressures: number[] = [];
 
-  const startPiece = (pt: Point2D) => {
-    currentPiece = [pt.x, pt.y];
+  const startPiece = (pt: Point2D, pr?: number) => {
+    currentPts = [pt.x, pt.y];
+    if (hasPressures) currentPressures = [pr ?? 0.5];
   };
 
-  const appendToPiece = (pt: Point2D) => {
-    if (currentPiece.length >= 2) {
-      const lx = currentPiece[currentPiece.length - 2];
-      const ly = currentPiece[currentPiece.length - 1];
+  const appendToPiece = (pt: Point2D, pr?: number) => {
+    if (currentPts.length >= 2) {
+      const lx = currentPts[currentPts.length - 2];
+      const ly = currentPts[currentPts.length - 1];
       if (Math.hypot(pt.x - lx, pt.y - ly) > 0.5) {
-        currentPiece.push(pt.x, pt.y);
+        currentPts.push(pt.x, pt.y);
+        if (hasPressures) currentPressures.push(pr ?? 0.5);
       }
     } else {
-      currentPiece.push(pt.x, pt.y);
+      currentPts.push(pt.x, pt.y);
+      if (hasPressures) currentPressures.push(pr ?? 0.5);
     }
   };
 
   const finishPiece = () => {
-    if (currentPiece.length >= 4) {
-      remainingPieces.push([...currentPiece]);
+    if (currentPts.length >= 4) {
+      remainingPieces.push({ pts: [...currentPts], pressures: [...currentPressures] });
     }
-    currentPiece = [];
+    currentPts = [];
+    currentPressures = [];
   };
 
   for (let i = 0; i < strokePoints.length - 2; i += 2) {
+    const segIdx = i / 2;
     const s1: Point2D = { x: strokePoints[i], y: strokePoints[i + 1] };
     const s2: Point2D = { x: strokePoints[i + 2], y: strokePoints[i + 3] };
 
-    // Find all polygon boundary intersections along this segment s1 -> s2
     const tValues: number[] = [0, 1];
     for (const [e1, e2] of polyEdges) {
       const hit = lineSegmentIntersection(s1, s2, e1, e2);
@@ -727,7 +835,6 @@ export function cutStrokeWithLassoPolygon(
     }
 
     tValues.sort((a, b) => a - b);
-    // Deduplicate close t values
     const cleanT: number[] = [];
     for (const t of tValues) {
       if (cleanT.length === 0 || Math.abs(t - cleanT[cleanT.length - 1]) > 1e-4) {
@@ -741,7 +848,7 @@ export function cutStrokeWithLassoPolygon(
       const tMid = (tA + tB) * 0.5;
       const midPt: Point2D = {
         x: s1.x + tMid * (s2.x - s1.x),
-        y: s1.y + tMid * (s2.y - s1.y)
+        y: s1.y + tMid * (s2.y - s1.y),
       };
 
       const isInside = isPointInPolygon(midPt, polygon);
@@ -751,17 +858,19 @@ export function cutStrokeWithLassoPolygon(
       } else {
         const ptA: Point2D = {
           x: s1.x + tA * (s2.x - s1.x),
-          y: s1.y + tA * (s2.y - s1.y)
+          y: s1.y + tA * (s2.y - s1.y),
         };
         const ptB: Point2D = {
           x: s1.x + tB * (s2.x - s1.x),
-          y: s1.y + tB * (s2.y - s1.y)
+          y: s1.y + tB * (s2.y - s1.y),
         };
+        const prA = interpolatePressuresForT(originalPressures, segIdx, tA);
+        const prB = interpolatePressuresForT(originalPressures, segIdx, tB);
 
-        if (currentPiece.length === 0) {
-          startPiece(ptA);
+        if (currentPts.length === 0) {
+          startPiece(ptA, prA);
         }
-        appendToPiece(ptB);
+        appendToPiece(ptB, prB);
       }
     }
   }
@@ -769,17 +878,19 @@ export function cutStrokeWithLassoPolygon(
   finishPiece();
 
   const minPieceLen = 4;
-  const filtered = remainingPieces.filter(p => p.length >= 4 && calculatePolylineLength(p) >= minPieceLen);
+  const filtered = remainingPieces.filter(
+    (p) => p.pts.length >= 4 && calculatePolylineLength(p.pts) >= minPieceLen
+  );
 
   return {
     modified: anyModified || filtered.length === 0,
-    remainingPieces: filtered
+    remainingPieces: filtered.map((p) => p.pts),
+    ...(hasPressures ? { remainingPressures: filtered.map((p) => p.pressures) } : {}),
   };
 }
 
 /**
- * Applies Closed-Loop Lasso Eraser to slides lines.
- * Erases all stroke segments enclosed by the closed lasso polygon.
+ * Applies Closed-Loop Lasso Eraser to slide lines (transform-aware and pressure-preserving).
  */
 export function applyClosedLoopLassoEraserToLines(
   lines: LineObj[],
@@ -798,16 +909,33 @@ export function applyClosedLoopLassoEraserToLines(
       continue;
     }
 
-    const cut = cutStrokeWithLassoPolygon(line.points, polygon);
+    const { worldPoints, hasTransform } = linePointsToWorld(line);
+    const avgScale = hasTransform
+      ? (Math.abs(line.scaleX || 1) + Math.abs(line.scaleY || 1)) * 0.5
+      : 1;
+
+    const cut = cutStrokeWithLassoPolygon(worldPoints, polygon, line.pressures);
     if (!cut.modified) {
       newLines.push(line);
     } else {
       hasModified = true;
       cut.remainingPieces.forEach((pts, pIdx) => {
+        const piecePressures = cut.remainingPressures?.[pIdx];
         newLines.push({
           ...line,
-          id: `${line.id}_lasso_${pIdx}_${Date.now()}`,
-          points: pts
+          id: `${line.id}_lasso_${pIdx}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          points: pts,
+          ...(hasTransform
+            ? {
+                x: 0,
+                y: 0,
+                scaleX: 1,
+                scaleY: 1,
+                rotation: 0,
+                brushSize: Math.max(1, (line.brushSize || 4) * avgScale),
+              }
+            : {}),
+          ...(piecePressures ? { pressures: piecePressures } : {}),
         });
       });
     }

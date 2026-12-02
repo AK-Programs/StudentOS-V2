@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getCuratedScientific3DScene, validateAndRepairScene3D, type Educational3DScene } from '../src/lib/scene3dSchema';
 
 /**
  * @license
@@ -2257,6 +2258,121 @@ export default async function handler(req: any, res: any) {
     });
   }
 
+async function generateServerlessEducational3DScene(
+  query: string,
+  sourceContext?: string,
+  imageDataUrl?: string,
+  requestId?: string
+): Promise<Educational3DScene | null> {
+  const id = 'scene3d_' + Math.random().toString(36).substring(2, 10);
+  if (!sourceContext && !imageDataUrl) {
+    const curated = getCuratedScientific3DScene(query, id);
+    if (curated) return curated;
+  }
+
+  const systemInstruction = `You are a STEM 3D Spatial Model Architect for an interactive Three.js educational viewer.
+Convert the requested topic, diagram, or whiteboard sketch into an accurate, multi-part 3D spatial scene JSON.
+STRICT SCHEMA:
+{
+  "title": "Clear Educational Model Title",
+  "subtitle": "Short subtitle highlighting key structures",
+  "subject": "Biology | Chemistry | Physics | Mathematics | Engineering | Geography",
+  "sceneType": "anatomical | organelle | molecular | physical_system | geometry | science_model | infographic_3d",
+  "summary": "2-sentence scientific summary",
+  "formulas": ["Optional key equations"],
+  "educationalNotes": ["Key spatial insight"],
+  "parts": [
+    {
+      "id": "unique_snake_id",
+      "shape": "box | sphere | cylinder | cone | pyramid | triangular_prism | hexagonal_prism | capsule | torus | ring | plane | dodecahedron | icosahedron | helix",
+      "label": "Clear Part Name",
+      "description": "Short 1-sentence scientific role of this part",
+      "position": [x, y, z],
+      "dimensions": [w, h, d],
+      "rotation": [rxDeg, ryDeg, rzDeg],
+      "color": "#hex6",
+      "opacity": 0.94,
+      "glass": false
+    }
+  ],
+  "connections": [
+    { "fromId": "part_1", "toId": "part_2", "label": "Interaction / Flow", "color": "#38bdf8" }
+  ]
+}
+COORDINATE RULES:
+- Center main assembly near [0, 0, 0]; positions strictly within [-95, 95] on x/y/z.
+- Dimensions strictly between [6, 120]. Compose 4 to 12 clearly arranged parts so inner cores use transparent shells or non-overlapping offsets.
+- Output ONLY raw valid JSON (no markdown fences).`;
+
+  const prompt = [
+    `Target Topic / Diagram to Convert to 3D: "${query}"`,
+    sourceContext ? `Whiteboard Selection / Diagram Context:\n${sourceContext.slice(0, 2000)}` : '',
+    imageDataUrl ? 'Analyze the attached whiteboard drawing/diagram snapshot and reconstruct its spatial structures in 3D.' : ''
+  ].filter(Boolean).join('\n\n');
+
+  let parsedImages: { name?: string; mimeType: string; data: string }[] | undefined;
+  if (imageDataUrl && imageDataUrl.startsWith('data:image/')) {
+    const commaIdx = imageDataUrl.indexOf(',');
+    if (commaIdx > 0) {
+      const header = imageDataUrl.slice(5, commaIdx);
+      const mimeType = header.split(';')[0] || 'image/png';
+      const base64Data = imageDataUrl.slice(commaIdx + 1);
+      if (base64Data) {
+        parsedImages = [{ name: 'whiteboard-selection.png', mimeType, data: base64Data }];
+      }
+    }
+  }
+
+  let providerError: any = null;
+  try {
+    const completion = await callRoutedCompletion(prompt, systemInstruction, [], {
+      modelOverride: parsedImages ? undefined : 'zai/glm-4.5-flash',
+      taskType: 'tool',
+      jsonMode: true,
+      maxTokens: 3200,
+      timeoutMs: 32000,
+      requestId,
+      endpointName: 'whiteboard-3d',
+      images: parsedImages
+    });
+
+    let cleaned = String(completion?.text || '').trim();
+    if (cleaned.startsWith('```')) {
+      cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
+    }
+    const startIdx = cleaned.indexOf('{');
+    const endIdx = cleaned.lastIndexOf('}');
+    if (startIdx >= 0 && endIdx > startIdx) {
+      cleaned = cleaned.slice(startIdx, endIdx + 1);
+    }
+
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.parts) && parsed.parts.length > 0) {
+      const validated = validateAndRepairScene3D({ ...parsed, id }, query);
+      return {
+        ...validated,
+        subtitle: validated.subtitle || 'Interactive 3D Educational Model',
+        canConvert: true
+      };
+    }
+  } catch (err: any) {
+    providerError = err;
+    console.warn('[Serverless Whiteboard 3D] AI synthesis notice:', err?.message || err);
+  }
+
+  const fallbackCurated = getCuratedScientific3DScene(query, id);
+  if (fallbackCurated) return fallbackCurated;
+
+  if (providerError) {
+    throw Object.assign(
+      new Error(providerError?.message || '3D AI model generation failed.'),
+      { status: Number(providerError?.status) || 502 }
+    );
+  }
+
+  return null;
+}
+
   // 2.5 Magic Draw / Magic Pen endpoint — Strictly Z.ai GLM-4.5-Flash (no silent fallback)
   if (pathname === '/api/ai/magic-draw' || pathname === '/api/ai/magic-draw/') {
     const body = await parseJsonBody(req);
@@ -2268,11 +2384,10 @@ export default async function handler(req: any, res: any) {
     const trimmedPrompt = String(userPrompt).trim();
     const is3DIntent = mode === '3d' || (mode !== '2d' && /\b(3d|three[-\s]dimensional|3[-\s]d|interactive\s*3d|3d\s*model|3d\s*scene|3d\s*representation|convert\s*(?:this\s*)?to\s*3d|make\s*(?:a\s*)?3d|in\s*3d)\b/i.test(trimmedPrompt));
 
-    // Handle 3D Intent
+    // Handle 3D Intent directly via self-contained serverless generator (no broken ../server/ imports)
     if (is3DIntent) {
       try {
-        const { generateEducational3DScene } = await import('../server/whiteboardVisualEngine.js').catch(() => import('../server/whiteboardVisualEngine'));
-        const scene = await generateEducational3DScene(trimmedPrompt);
+        const scene = await generateServerlessEducational3DScene(trimmedPrompt, undefined, undefined, requestId);
         if (scene) {
           return sendJson(res, 200, {
             success: true,
@@ -2282,8 +2397,17 @@ export default async function handler(req: any, res: any) {
             requestId
           });
         }
+        return sendJson(res, 422, {
+          success: false,
+          error: 'Could not generate a structured 3D model for that prompt.',
+          requestId
+        });
       } catch (err3d: any) {
-        console.warn('[Magic Draw 3D Intent Notice]', err3d?.message);
+        return sendJson(res, Number(err3d?.status) || 502, {
+          success: false,
+          error: err3d?.message || '3D model generation failed.',
+          requestId
+        });
       }
     }
 
@@ -4123,11 +4247,11 @@ Format beautifully in Markdown.`;
       ? JSON.stringify(selectionSummary).slice(0, 2000)
       : undefined;
     try {
-      const { generateEducational3DScene } = await import('../server/whiteboardVisualEngine.js').catch(() => import('../server/whiteboardVisualEngine'));
-      const scene = await generateEducational3DScene(
+      const scene = await generateServerlessEducational3DScene(
         topicQuery,
         resolvedContext,
-        typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/') ? imageDataUrl : undefined
+        typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/') ? imageDataUrl : undefined,
+        requestId
       );
       if (!scene) {
         return sendJson(res, 422, { success: false, error: 'Could not generate a structured 3D educational model.', requestId });

@@ -3,23 +3,23 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Interactive Three.js 3D Driving Simulator for Vehicle Motion & Dynamics
- * Real driving simulator with:
- * - Virtual analog steering joystick & touch/keyboard driving controls
- * - Train vehicle type with 3D locomotive & connected carriages
- * - 6 genuinely distinct environments (Straight Track, Racing Circuit, Urban Road, Mountain Road, Railway, Off-road)
- * - Endless procedural road chunk generation
- * - Inclined ramp climbing/descending physics & visual tilting
- * - Momentum-conserving collision physics for vehicles, trains & obstacles
- * - 4 live synchronized telemetry charts
+ * - Vertical two-button Forward (▲) / Reverse (▼) mobile driving rocker (zero analog circular joystick)
+ * - Separate rotational Left/Right steering controls (no lateral strafing)
+ * - Calibrated local GLB vehicle & locomotive+coach assets (+Z local forward)
+ * - 6 genuinely distinct 3D environments (Test Track, Racing Circuit, Urban Grid, Mountain Switchbacks, Railway Corridor, Off-road Trail)
+ * - Synchronized heading, vectors, wheels, terrain/ramp elevation, and 4 live Recharts graphs
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Camera,
   Car,
   Compass,
-  Eye,
   Moon,
   OctagonAlert,
   Pause,
@@ -29,8 +29,6 @@ import {
   Sun,
   Trash2,
   Train,
-  Sliders,
-  ShieldAlert,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -45,11 +43,25 @@ import {
   type VehicleDynamicsWorld,
   type VehicleKind,
   type ObstacleKind,
-  VEHICLE_PRESETS,
+  type ObstacleEntity,
+  type VehicleEntity,
   ENVIRONMENT_SURFACE_PROPERTIES,
+  ROAD_SURFACE_PROPERTIES,
+  RACING_HALF_STRAIGHT,
+  RACING_TURN_RADIUS,
+  getVehicleForwardXZ,
+  getVehicleRightXZ,
+  getMountainRoadCenterZ,
+  getMountainTerrainElevation,
+  getOffroadTrailCenterZ,
+  getOffroadTerrainElevation,
   createVehicleEntity,
   createObstacleEntity,
 } from '../../../lib/simulations/engines/vehicleDynamicsEngine';
+import {
+  loadCalibratedVehicleRig,
+  type CalibratedVehicleRig,
+} from '../../../lib/simulations/vehicleAssetLoader';
 import type { SimulationEnvironmentId } from '../../../lib/simulations/types';
 
 type CameraPreset = 'follow' | 'orbit' | 'top' | 'cockpit' | 'side';
@@ -63,6 +75,487 @@ interface VehicleMotion3DStageProps {
   onResetWorld: () => void;
   onUpdateWorld: (updater: (prev: VehicleDynamicsWorld) => VehicleDynamicsWorld) => void;
   onCaptureSnapshot?: (dataUrl: string) => void;
+}
+
+interface VisualVehicleEntry {
+  group: THREE.Group;
+  rig: CalibratedVehicleRig | null;
+  coaches: CalibratedVehicleRig[];
+  loading: boolean;
+  kind: VehicleKind;
+}
+
+function buildDistinctEnvironmentGeometry(
+  envType: SimulationEnvironmentId,
+  dayMode: boolean
+): THREE.Group {
+  const envGroup = new THREE.Group();
+
+  if (envType === 'racing_track') {
+    // Grass infield & surround
+    const grass = new THREE.Mesh(
+      new THREE.PlaneGeometry(340, 260),
+      new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.96 })
+    );
+    grass.rotateX(-Math.PI / 2);
+    grass.position.y = -0.04;
+    grass.receiveShadow = true;
+    envGroup.add(grass);
+
+    // Closed Oval Asphalt Circuit (2 straights + 2 semicircles)
+    const tarmacMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.78 });
+    const innerR = RACING_TURN_RADIUS - 7;
+    const outerR = RACING_TURN_RADIUS + 7;
+    const shape = new THREE.Shape();
+    shape.absarc(RACING_HALF_STRAIGHT, 0, outerR, -Math.PI / 2, Math.PI / 2, false);
+    shape.lineTo(-RACING_HALF_STRAIGHT, outerR);
+    shape.absarc(-RACING_HALF_STRAIGHT, 0, outerR, Math.PI / 2, (Math.PI * 3) / 2, false);
+    shape.closePath();
+
+    const hole = new THREE.Path();
+    hole.absarc(RACING_HALF_STRAIGHT, 0, innerR, -Math.PI / 2, Math.PI / 2, false);
+    hole.lineTo(-RACING_HALF_STRAIGHT, innerR);
+    hole.absarc(-RACING_HALF_STRAIGHT, 0, innerR, Math.PI / 2, (Math.PI * 3) / 2, false);
+    hole.closePath();
+    shape.holes.push(hole);
+
+    const trackGeo = new THREE.ShapeGeometry(shape, 48);
+    trackGeo.rotateX(-Math.PI / 2);
+    const trackMesh = new THREE.Mesh(trackGeo, tarmacMat);
+    trackMesh.position.y = 0.01;
+    trackMesh.receiveShadow = true;
+    envGroup.add(trackMesh);
+
+    // Alternating red/white apex curbs along straights and hairpins
+    const curbRed = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.7 });
+    const curbWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.7 });
+    for (let x = -RACING_HALF_STRAIGHT; x < RACING_HALF_STRAIGHT; x += 6) {
+      const mat = Math.floor((x + 100) / 6) % 2 === 0 ? curbRed : curbWhite;
+      [RACING_TURN_RADIUS + 7.2, RACING_TURN_RADIUS - 7.2, -RACING_TURN_RADIUS + 7.2, -RACING_TURN_RADIUS - 7.2].forEach((cz) => {
+        const block = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.1, 0.75), mat);
+        block.position.set(x + 3, 0.05, cz);
+        envGroup.add(block);
+      });
+    }
+    for (let a = 0; a < 24; a++) {
+      const ang = -Math.PI / 2 + (a / 24) * Math.PI;
+      const mat = a % 2 === 0 ? curbRed : curbWhite;
+      [1, -1].forEach((side) => {
+        const cx = side * (RACING_HALF_STRAIGHT + Math.cos(ang) * (outerR + 0.4));
+        const cz = Math.sin(ang) * (outerR + 0.4);
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 3.8), mat);
+        curb.position.set(cx, 0.06, cz);
+        curb.rotation.y = side > 0 ? -ang : ang;
+        envGroup.add(curb);
+      });
+    }
+
+    // Start/Finish Gantry Arch & Grandstands
+    const gantryMat = new THREE.MeshStandardMaterial({ color: '#0f172a', metalness: 0.6, roughness: 0.35 });
+    const postL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 7.5, 0.9), gantryMat);
+    postL.position.set(-15, 3.75, RACING_TURN_RADIUS - 8);
+    const postR = postL.clone();
+    postR.position.set(-15, 3.75, RACING_TURN_RADIUS + 8);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 17.5), new THREE.MeshStandardMaterial({ color: '#ef4444' }));
+    beam.position.set(-15, 7.2, RACING_TURN_RADIUS);
+    envGroup.add(postL, postR, beam);
+
+    // Grandstand seating on main straight
+    for (let tier = 0; tier < 4; tier++) {
+      const stand = new THREE.Mesh(
+        new THREE.BoxGeometry(46, 0.8, 2.0),
+        new THREE.MeshStandardMaterial({ color: tier % 2 === 0 ? '#334155' : '#475569' })
+      );
+      stand.position.set(5, 0.6 + tier * 0.9, RACING_TURN_RADIUS + 13 + tier * 1.8);
+      envGroup.add(stand);
+    }
+
+    return envGroup;
+  }
+
+  if (envType === 'urban_road') {
+    const baseGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(360, 220),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.9 })
+    );
+    baseGround.rotateX(-Math.PI / 2);
+    baseGround.position.y = -0.02;
+    envGroup.add(baseGround);
+
+    // Main East-West Avenue
+    const mainRoad = new THREE.Mesh(
+      new THREE.PlaneGeometry(340, 15),
+      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.78 })
+    );
+    mainRoad.rotateX(-Math.PI / 2);
+    mainRoad.position.y = 0.01;
+    envGroup.add(mainRoad);
+
+    // Intersecting North-South Cross Streets at x = -60 and x = +60
+    [-60, 60].forEach((cx) => {
+      const cross = new THREE.Mesh(
+        new THREE.PlaneGeometry(13, 140),
+        new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.78 })
+      );
+      cross.rotateX(-Math.PI / 2);
+      cross.position.set(cx, 0.015, 0);
+      envGroup.add(cross);
+
+      // Zebra Crosswalks
+      for (let z = -5.5; z <= 5.5; z += 1.6) {
+        const stripe = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.4, 0.7),
+          new THREE.MeshStandardMaterial({ color: '#f8fafc' })
+        );
+        stripe.rotateX(-Math.PI / 2);
+        stripe.position.set(cx - 8.2, 0.03, z);
+        envGroup.add(stripe);
+      }
+
+      // Traffic signal gantry
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.2, 6.2, 10),
+        new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.7 })
+      );
+      pole.position.set(cx - 7.8, 3.1, 8.2);
+      const sigLamp = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 10, 10),
+        new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#10b981', emissiveIntensity: 1.5 })
+      );
+      sigLamp.position.set(cx - 7.8, 5.4, 6.4);
+      envGroup.add(pole, sigLamp);
+    });
+
+    // Yellow Double Center Lines & Sidewalks
+    [-0.18, 0.18].forEach((lz) => {
+      const line = new THREE.Mesh(
+        new THREE.PlaneGeometry(340, 0.15),
+        new THREE.MeshStandardMaterial({ color: '#f59e0b' })
+      );
+      line.rotateX(-Math.PI / 2);
+      line.position.set(0, 0.025, lz);
+      envGroup.add(line);
+    });
+
+    // City Blocks with Raised Sidewalks, Buildings & Streetlights
+    const blockStarts = [-110, -45, -10, 24, 76, 112, 148];
+    blockStarts.forEach((bx, idx) => {
+      [-1, 1].forEach((side) => {
+        const sw = new THREE.Mesh(
+          new THREE.BoxGeometry(28, 0.28, 12),
+          new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.85 })
+        );
+        sw.position.set(bx, 0.14, side * 14);
+        envGroup.add(sw);
+
+        const bH = 10 + ((idx * 5 + (side > 0 ? 3 : 7)) % 18);
+        const bldg = new THREE.Mesh(
+          new THREE.BoxGeometry(22, bH, 10),
+          new THREE.MeshStandardMaterial({
+            color: idx % 2 === 0 ? '#1e293b' : '#334155',
+            roughness: 0.45,
+            metalness: 0.2,
+          })
+        );
+        bldg.position.set(bx, 0.28 + bH * 0.5, side * 18.5);
+        envGroup.add(bldg);
+
+        // Glowing window bands
+        const winBand = new THREE.Mesh(
+          new THREE.BoxGeometry(22.15, bH * 0.72, 10.15),
+          new THREE.MeshStandardMaterial({
+            color: '#0f172a',
+            emissive: dayMode ? '#38bdf8' : '#fde047',
+            emissiveIntensity: dayMode ? 0.18 : 0.45,
+            roughness: 0.15,
+          })
+        );
+        winBand.position.copy(bldg.position);
+        envGroup.add(winBand);
+
+        // Streetlight pole
+        const lp = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.1, 0.12, 5.2, 8),
+          new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.8 })
+        );
+        lp.position.set(bx - 10, 2.6, side * 8.6);
+        const bulb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.24, 8, 8),
+          new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#fef08a', emissiveIntensity: 1.6 })
+        );
+        bulb.position.set(bx - 10, 5.2, side * 7.8);
+        envGroup.add(lp, bulb);
+      });
+    });
+
+    return envGroup;
+  }
+
+  if (envType === 'mountain_road') {
+    // Displaced Alpine Terrain Mesh directly matching physics elevation y(x, z)
+    const segX = 100;
+    const segZ = 34;
+    const geo = new THREE.PlaneGeometry(320, 120, segX, segZ);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(105, 0, 0);
+    const posAttr = geo.attributes.position;
+    const colors: number[] = [];
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const z = posAttr.getZ(i);
+      const y = getMountainTerrainElevation(x, z);
+      posAttr.setY(i, y);
+
+      const onRoad = Math.abs(z - getMountainRoadCenterZ(x)) <= 5.8;
+      if (onRoad) {
+        colors.push(0.16, 0.17, 0.20); // Mountain asphalt
+      } else if (y > 6.5) {
+        colors.push(0.55, 0.58, 0.62); // High stone ridge
+      } else {
+        colors.push(0.10, 0.28, 0.17); // Pine slope
+      }
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const terrain = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 })
+    );
+    terrain.receiveShadow = true;
+    envGroup.add(terrain);
+
+    // Wooden Guardrail Posts & Alpine Pines along winding road
+    const postMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.85 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.9 });
+    for (let x = -35; x <= 245; x += 9) {
+      const cz = getMountainRoadCenterZ(x);
+      const ry = getMountainTerrainElevation(x, cz);
+      [-5.9, 5.9].forEach((offset) => {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.95, 0.28), postMat);
+        post.position.set(x, ry + 0.48, cz + offset);
+        envGroup.add(post);
+      });
+
+      const treeZ = cz + (Math.abs(x) % 18 === 0 ? 14 : -14);
+      const treeY = getMountainTerrainElevation(x, treeZ);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(2.4, 7.2, 7), leafMat);
+      crown.position.set(x, treeY + 4.4, treeZ);
+      envGroup.add(crown);
+    }
+
+    return envGroup;
+  }
+
+  if (envType === 'offroad_env') {
+    // Undulating Dirt & Mud Highlands Mesh directly matching physics elevation
+    const geo = new THREE.PlaneGeometry(310, 100, 96, 32);
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(95, 0, 0);
+    const posAttr = geo.attributes.position;
+    const colors: number[] = [];
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const z = posAttr.getZ(i);
+      const y = getOffroadTerrainElevation(x, z);
+      posAttr.setY(i, y);
+
+      const onTrail = Math.abs(z - getOffroadTrailCenterZ(x)) <= 6.2;
+      if (onTrail) {
+        colors.push(0.45, 0.24, 0.11); // Packed dirt trail
+      } else {
+        colors.push(0.18, 0.34, 0.12); // Brush & grass
+      }
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const terrain = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98 })
+    );
+    terrain.receiveShadow = true;
+    envGroup.add(terrain);
+
+    // Rocks, Trees & Trail Boundary Markers
+    const rockMat = new THREE.MeshStandardMaterial({ color: '#57534e', roughness: 0.95 });
+    const bushMat = new THREE.MeshStandardMaterial({ color: '#3f6212', roughness: 0.92 });
+    for (let x = -30; x <= 220; x += 12) {
+      const tz = getOffroadTrailCenterZ(x);
+      const rockZ = tz + (x % 24 === 0 ? 11 : -11);
+      const ry = getOffroadTerrainElevation(x, rockZ);
+      const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(1.9, 1), rockMat);
+      boulder.position.set(x, ry + 0.9, rockZ);
+      envGroup.add(boulder);
+
+      const bush = new THREE.Mesh(new THREE.ConeGeometry(1.7, 4.2, 7), bushMat);
+      bush.position.set(x + 5, getOffroadTerrainElevation(x + 5, tz - 13) + 2.0, tz - 13);
+      envGroup.add(bush);
+    }
+
+    return envGroup;
+  }
+
+  if (envType === 'railway_env') {
+    const grass = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, 180),
+      new THREE.MeshStandardMaterial({ color: '#14331d', roughness: 0.96 })
+    );
+    grass.rotateX(-Math.PI / 2);
+    grass.position.set(30, -0.05, 0);
+    envGroup.add(grass);
+
+    // Crushed stone ballast embankment (-170m to +230m)
+    const ballast = new THREE.Mesh(
+      new THREE.BoxGeometry(400, 0.18, 7.6),
+      new THREE.MeshStandardMaterial({ color: '#3f3f46', roughness: 0.95 })
+    );
+    ballast.position.set(30, 0.04, 0);
+    envGroup.add(ballast);
+
+    // Dual Standard-Gauge Steel Rails (1.435m spacing)
+    [-0.72, 0.72].forEach((rz) => {
+      const rail = new THREE.Mesh(
+        new THREE.BoxGeometry(400, 0.16, 0.11),
+        new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.88, roughness: 0.22 })
+      );
+      rail.position.set(30, 0.17, rz);
+      envGroup.add(rail);
+    });
+
+    // Wooden Sleepers / Ties
+    const sleeperMat = new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.92 });
+    for (let x = -165; x <= 225; x += 1.6) {
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 2.7), sleeperMat);
+      tie.position.set(x, 0.12, 0);
+      envGroup.add(tie);
+    }
+
+    // Station Platform + Canopy at x = -15..+25
+    const platform = new THREE.Mesh(
+      new THREE.BoxGeometry(42, 1.05, 5.4),
+      new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.75 })
+    );
+    platform.position.set(5, 0.52, -5.2);
+    const canopy = new THREE.Mesh(
+      new THREE.BoxGeometry(34, 0.25, 4.8),
+      new THREE.MeshStandardMaterial({ color: '#0ea5e9', metalness: 0.4, roughness: 0.35 })
+    );
+    canopy.position.set(5, 4.3, -5.2);
+    envGroup.add(platform, canopy);
+
+    // Overhead Catenary Masts, Contact Wire & Track Signals
+    const mastMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.75 });
+    for (let x = -150; x <= 210; x += 30) {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 6.4, 8), mastMat);
+      mast.position.set(x, 3.2, 3.6);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 4.2), mastMat);
+      arm.position.set(x, 6.0, 1.5);
+      envGroup.add(mast, arm);
+    }
+    const wire = new THREE.Mesh(
+      new THREE.BoxGeometry(380, 0.04, 0.04),
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.4 })
+    );
+    wire.position.set(30, 5.85, 0);
+    envGroup.add(wire);
+
+    return envGroup;
+  }
+
+  // Straight Proving Ground & Skid Test Track ('straight_road' / 'test_track' / 'open_test')
+  const infield = new THREE.Mesh(
+    new THREE.PlaneGeometry(460, 160),
+    new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.95 })
+  );
+  infield.rotateX(-Math.PI / 2);
+  infield.position.set(90, -0.04, 0);
+  envGroup.add(infield);
+
+  const asphaltRoad = new THREE.Mesh(
+    new THREE.PlaneGeometry(440, 16),
+    new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.82 })
+  );
+  asphaltRoad.rotateX(-Math.PI / 2);
+  asphaltRoad.position.set(90, 0.01, 0);
+  envGroup.add(asphaltRoad);
+
+  // Visible Wet Skid Pad (x = 42..72)
+  const wetPad = new THREE.Mesh(
+    new THREE.PlaneGeometry(30, 11),
+    new THREE.MeshStandardMaterial({ color: '#0c4a6e', roughness: 0.08, metalness: 0.55 })
+  );
+  wetPad.rotateX(-Math.PI / 2);
+  wetPad.position.set(57, 0.025, 0);
+  envGroup.add(wetPad);
+
+  // Visible Loose Gravel Braking Strip (x = 80..102, z = 2.2..7.5)
+  const gravelStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(22, 5.3),
+    new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.98 })
+  );
+  gravelStrip.rotateX(-Math.PI / 2);
+  gravelStrip.position.set(91, 0.03, 4.85);
+  envGroup.add(gravelStrip);
+
+  // Calibrated Distance Measurement Markers every 25m
+  for (let x = -50; x <= 250; x += 25) {
+    const markerLine = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.45, 16),
+      new THREE.MeshStandardMaterial({ color: x % 50 === 0 ? '#f59e0b' : '#cbd5e1' })
+    );
+    markerLine.rotateX(-Math.PI / 2);
+    markerLine.position.set(x, 0.035, 0);
+    envGroup.add(markerLine);
+
+    const pillar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 2.2, 0.4),
+      new THREE.MeshStandardMaterial({ color: '#f59e0b' })
+    );
+    pillar.position.set(x, 1.1, -9.2);
+    envGroup.add(pillar);
+  }
+
+  return envGroup;
+}
+
+function buildObstacleMesh(obs: ObstacleEntity): THREE.Object3D {
+  let geo: THREE.BufferGeometry;
+  if (obs.kind === 'cone') {
+    geo = new THREE.ConeGeometry(obs.widthM * 0.5, obs.heightM, 16);
+  } else if (obs.kind === 'ramp') {
+    const shape = new THREE.Shape();
+    const halfW = obs.widthM * 0.5;
+    if (obs.doubleSidedRamp) {
+      shape.moveTo(-halfW, 0);
+      shape.lineTo(-halfW + obs.widthM * 0.42, obs.heightM);
+      shape.lineTo(-halfW + obs.widthM * 0.58, obs.heightM);
+      shape.lineTo(halfW, 0);
+    } else {
+      shape.moveTo(-halfW, 0);
+      shape.lineTo(halfW, 0);
+      shape.lineTo(halfW, obs.heightM);
+    }
+    shape.closePath();
+    geo = new THREE.ExtrudeGeometry(shape, { depth: obs.depthM, bevelEnabled: false });
+    geo.translate(0, 0, -obs.depthM * 0.5);
+  } else {
+    geo = new THREE.BoxGeometry(obs.widthM, obs.heightM, obs.depthM);
+  }
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(obs.color),
+    roughness: 0.42,
+    metalness: obs.kind === 'barrier' ? 0.15 : 0.25,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  if (obs.kind === 'ramp') {
+    mesh.position.set(obs.x, obs.y, obs.z);
+    mesh.rotation.y = -(obs.yawRad || 0);
+  } else {
+    mesh.position.set(obs.x, obs.y + obs.heightM * 0.5, obs.z);
+  }
+  return mesh;
 }
 
 export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
@@ -81,14 +574,13 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const worldRef = useRef<VehicleDynamicsWorld>(world);
   const cameraPresetRef = useRef<CameraPreset>('follow');
-  const orbitAnglesRef = useRef({ yaw: -0.75, pitch: 0.38, dist: 22 });
+  const orbitAnglesRef = useRef({ yaw: -0.75, pitch: 0.36, dist: 20 });
   const pointerDownRef = useRef(false);
   const pointerLastRef = useRef({ x: 0, y: 0 });
 
   const envGroupRef = useRef<THREE.Group | null>(null);
-  const vehicleGroupsRef = useRef<Map<string, THREE.Group>>(new Map());
+  const vehicleEntriesRef = useRef<Map<string, VisualVehicleEntry>>(new Map());
   const obstacleMeshesRef = useRef<Map<string, THREE.Object3D>>(new Map());
-  const roadChunksRef = useRef<Map<number, THREE.Group>>(new Map());
 
   const velocityArrowRef = useRef<THREE.ArrowHelper | null>(null);
   const accelArrowRef = useRef<THREE.ArrowHelper | null>(null);
@@ -96,17 +588,23 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
   const trailLineRef = useRef<THREE.Line | null>(null);
 
   const [cameraMode, setCameraMode] = useState<CameraPreset>('follow');
-  const [dayMode, setDayMode] = useState(false);
+  const [dayMode, setDayMode] = useState(true);
   const [showVectors, setShowVectors] = useState(true);
   const [showSpeedMode, setShowSpeedMode] = useState<'velocity' | 'speed'>('velocity');
   const [newVehicleKind, setNewVehicleKind] = useState<VehicleKind>('sports');
-  const [newObstacleKind, setNewObstacleKind] = useState<ObstacleKind>('box');
-  const [rampHeightM, setRampHeightM] = useState(1.6);
+  const [newObstacleKind, setNewObstacleKind] = useState<ObstacleKind>('ramp');
+  const [rampHeightM, setRampHeightM] = useState(1.8);
+  const [modelsLoadingCount, setModelsLoadingCount] = useState(0);
 
-  // Virtual Joystick Touch/Mouse State
-  const [joystickActive, setJoystickActive] = useState(false);
-  const [joystickPos, setJoystickPos] = useState({ x: 0, y: 0 }); // -1..1
-  const joystickBaseRef = useRef<HTMLDivElement>(null);
+  // Mobile/Touch Input State: Vertical Two-Button Forward/Reverse Rocker + Separate Steer Left/Right
+  const driveStateRef = useRef({
+    forwardHold: false,
+    reverseHold: false,
+    brakeHold: false,
+    steerLeftHold: false,
+    steerRightHold: false,
+  });
+  const [uiDriveState, setUiDriveState] = useState(driveStateRef.current);
 
   const showVectorsRef = useRef(showVectors);
   useEffect(() => {
@@ -121,31 +619,63 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
     cameraPresetRef.current = cameraMode;
   }, [cameraMode]);
 
-  // Keyboard Driving Controls
-  useEffect(() => {
-    const keysDown = new Set<string>();
-    const syncKeys = () => {
-      const forward = keysDown.has('KeyW') || keysDown.has('ArrowUp');
-      const backward = keysDown.has('KeyS') || keysDown.has('ArrowDown');
-      const left = keysDown.has('KeyA') || keysDown.has('ArrowLeft');
-      const right = keysDown.has('KeyD') || keysDown.has('ArrowRight');
-      const space = keysDown.has('Space');
+  const applyDriveControlState = useCallback(
+    (patch: Partial<typeof driveStateRef.current>) => {
+      const next = { ...driveStateRef.current, ...patch };
+      driveStateRef.current = next;
+      setUiDriveState(next);
 
-      let targetThrottle = 0;
-      if (forward) targetThrottle = 1.0;
-      else if (backward) targetThrottle = -0.8;
-
-      let targetSteer = 0;
-      if (left) targetSteer = -1.0;
-      else if (right) targetSteer = 1.0;
+      const throttle = next.forwardHold ? 1.0 : next.reverseHold ? -1.0 : 0;
+      const steerInput =
+        next.steerLeftHold && !next.steerRightHold
+          ? -1.0
+          : next.steerRightHold && !next.steerLeftHold
+          ? 1.0
+          : 0;
 
       onUpdateWorld((prev) => ({
         ...prev,
-        throttle: targetThrottle,
-        braking: space,
-        handbrake: space,
-        steerInput: targetSteer,
+        throttle,
+        braking: next.brakeHold,
+        steerInput,
       }));
+    },
+    [onUpdateWorld]
+  );
+
+  const releaseAllDriveControls = useCallback(() => {
+    applyDriveControlState({
+      forwardHold: false,
+      reverseHold: false,
+      brakeHold: false,
+      steerLeftHold: false,
+      steerRightHold: false,
+    });
+  }, [applyDriveControlState]);
+
+  // Safety release on window blur / visibility change / mobile interruptions
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) releaseAllDriveControls();
+    };
+    window.addEventListener('blur', releaseAllDriveControls);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', releaseAllDriveControls);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [releaseAllDriveControls]);
+
+  // Keyboard & Gamepad Driving Controls
+  useEffect(() => {
+    const keysDown = new Set<string>();
+    const syncKeys = () => {
+      const forwardHold = keysDown.has('KeyW') || keysDown.has('ArrowUp');
+      const reverseHold = keysDown.has('KeyS') || keysDown.has('ArrowDown');
+      const steerLeftHold = keysDown.has('KeyA') || keysDown.has('ArrowLeft');
+      const steerRightHold = keysDown.has('KeyD') || keysDown.has('ArrowRight');
+      const brakeHold = keysDown.has('Space');
+      applyDriveControlState({ forwardHold, reverseHold, steerLeftHold, steerRightHold, brakeHold });
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -158,14 +688,16 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
           return;
         e.preventDefault();
       }
-      keysDown.add(e.code);
-      if (
-        ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(
-          e.code
-        )
-      ) {
-        if (!running) onToggleRunning();
-        syncKeys();
+      if (!keysDown.has(e.code)) {
+        keysDown.add(e.code);
+        if (
+          ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(
+            e.code
+          )
+        ) {
+          if (!running) onToggleRunning();
+          syncKeys();
+        }
       }
     };
 
@@ -181,64 +713,39 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
+  }, [applyDriveControlState, running, onToggleRunning]);
+
+  // Gamepad polling when connected
+  useEffect(() => {
+    let raf = 0;
+    let hadPadInput = false;
+    const pollGamepad = () => {
+      const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = pads?.[0];
+      if (pad) {
+        const rt = pad.buttons[7]?.value || 0;
+        const lt = pad.buttons[6]?.value || 0;
+        const stickX = Math.abs(pad.axes[0] || 0) > 0.15 ? pad.axes[0] : 0;
+        const fwdBtn = pad.buttons[12]?.pressed || rt > 0.2;
+        const revBtn = pad.buttons[13]?.pressed || lt > 0.2;
+        if (fwdBtn || revBtn || Math.abs(stickX) > 0.15) {
+          hadPadInput = true;
+          if (!running) onToggleRunning();
+          onUpdateWorld((prev) => ({
+            ...prev,
+            throttle: fwdBtn ? Math.max(0.6, rt) : revBtn ? -Math.max(0.6, lt) : 0,
+            steerInput: stickX,
+          }));
+        } else if (hadPadInput) {
+          hadPadInput = false;
+          onUpdateWorld((prev) => ({ ...prev, throttle: 0, steerInput: 0 }));
+        }
+      }
+      raf = requestAnimationFrame(pollGamepad);
+    };
+    raf = requestAnimationFrame(pollGamepad);
+    return () => cancelAnimationFrame(raf);
   }, [onUpdateWorld, running, onToggleRunning]);
-
-  // Virtual Joystick Pointer Handlers
-  const handleJoystickPointerDown = (e: React.PointerEvent) => {
-    e.stopPropagation();
-    setJoystickActive(true);
-    if (!running) onToggleRunning();
-    updateJoystickFromPointer(e);
-  };
-
-  const updateJoystickFromPointer = (e: React.PointerEvent) => {
-    if (!joystickBaseRef.current) return;
-    const rect = joystickBaseRef.current.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
-    const maxR = rect.width / 2;
-
-    const dx = e.clientX - centerX;
-    const dy = e.clientY - centerY;
-    const dist = Math.hypot(dx, dy);
-    const clampedDist = Math.min(maxR, dist);
-    const angle = Math.atan2(dy, dx);
-
-    const normX = (Math.cos(angle) * clampedDist) / maxR;
-    const normY = (Math.sin(angle) * clampedDist) / maxR;
-
-    setJoystickPos({ x: normX, y: normY });
-
-    // In joystick: vertical drag up is negative dy -> positive throttle
-    const throttleVal = -normY;
-    const steerVal = normX;
-
-    onUpdateWorld((prev) => ({
-      ...prev,
-      throttle: throttleVal > 0.05 ? throttleVal : throttleVal < -0.15 ? throttleVal : 0,
-      braking: throttleVal < -0.65,
-      steerInput: Math.abs(steerVal) > 0.05 ? steerVal : 0,
-    }));
-  };
-
-  const handleJoystickPointerMove = (e: React.PointerEvent) => {
-    if (!joystickActive) return;
-    e.stopPropagation();
-    updateJoystickFromPointer(e);
-  };
-
-  const handleJoystickPointerUp = (e: React.PointerEvent) => {
-    e.stopPropagation();
-    setJoystickActive(false);
-    setJoystickPos({ x: 0, y: 0 });
-    onUpdateWorld((prev) => ({
-      ...prev,
-      throttle: 0,
-      braking: false,
-      handbrake: false,
-      steerInput: 0,
-    }));
-  };
 
   // Three.js Scene Setup & Render Loop
   useEffect(() => {
@@ -246,30 +753,28 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
     if (!container) return;
 
     const width = container.clientWidth || 720;
-    const height = Math.max(300, container.clientHeight || 360);
+    const height = Math.max(300, container.clientHeight || 380);
 
     const scene = new THREE.Scene();
     const env = worldRef.current.environment;
 
-    // Environment-specific sky & fog colors
-    const envColors: Record<SimulationEnvironmentId, { sky: string; fog: string; ground: string }> = {
-      straight_road: { sky: dayMode ? '#7dd3fc' : '#090d16', fog: dayMode ? '#bae6fd' : '#090d16', ground: '#1e293b' },
-      racing_track: { sky: dayMode ? '#93c5fd' : '#050814', fog: dayMode ? '#bfdbfe' : '#050814', ground: '#0f172a' },
-      urban_road: { sky: dayMode ? '#cbd5e1' : '#0b0f19', fog: dayMode ? '#e2e8f0' : '#0b0f19', ground: '#1e293b' },
-      mountain_road: { sky: dayMode ? '#86efac' : '#061a14', fog: dayMode ? '#bbf7d0' : '#061a14', ground: '#14291f' },
-      railway_env: { sky: dayMode ? '#bfdbfe' : '#0b1120', fog: dayMode ? '#dbeafe' : '#0b1120', ground: '#1e1b2e' },
-      offroad_env: { sky: dayMode ? '#fed7aa' : '#1c1008', fog: dayMode ? '#ffedd5' : '#1c1008', ground: '#3a2312' },
-      test_track: { sky: dayMode ? '#94a3b8' : '#0a0e17', fog: dayMode ? '#cbd5e1' : '#0a0e17', ground: '#1e293b' },
-      open_test: { sky: dayMode ? '#bae6fd' : '#090d16', fog: dayMode ? '#e0f2fe' : '#090d16', ground: '#1e293b' },
+    const skyPalette: Record<SimulationEnvironmentId, { sky: string; fog: string }> = {
+      straight_road: { sky: dayMode ? '#bae6fd' : '#090d16', fog: dayMode ? '#dbeafe' : '#090d16' },
+      racing_track: { sky: dayMode ? '#93c5fd' : '#050814', fog: dayMode ? '#bfdbfe' : '#050814' },
+      urban_road: { sky: dayMode ? '#cbd5e1' : '#0b0f19', fog: dayMode ? '#e2e8f0' : '#0b0f19' },
+      mountain_road: { sky: dayMode ? '#a7f3d0' : '#061a14', fog: dayMode ? '#d1fae5' : '#061a14' },
+      railway_env: { sky: dayMode ? '#bfdbfe' : '#0b1120', fog: dayMode ? '#dbeafe' : '#0b1120' },
+      offroad_env: { sky: dayMode ? '#fed7aa' : '#1c1008', fog: dayMode ? '#ffedd5' : '#1c1008' },
+      test_track: { sky: dayMode ? '#bae6fd' : '#0a0e17', fog: dayMode ? '#dbeafe' : '#0a0e17' },
+      open_test: { sky: dayMode ? '#bae6fd' : '#090d16', fog: dayMode ? '#dbeafe' : '#090d16' },
     };
 
-    const curEnvColor = envColors[env] || envColors.straight_road;
-    scene.background = new THREE.Color(curEnvColor.sky);
-    scene.fog = new THREE.FogExp2(curEnvColor.fog, env === 'mountain_road' ? 0.0075 : 0.0048);
+    const curSky = skyPalette[env] || skyPalette.straight_road;
+    scene.background = new THREE.Color(curSky.sky);
+    scene.fog = new THREE.FogExp2(curSky.fog, env === 'mountain_road' ? 0.0045 : 0.0032);
     threeSceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.4, 800);
-    camera.position.set(-16, 8, 14);
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.4, 900);
     cameraRef.current = camera;
 
     let renderer: THREE.WebGLRenderer;
@@ -281,23 +786,29 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = dayMode ? 1.05 : 1.2;
     rendererRef.current = renderer;
 
     while (container.firstChild) container.removeChild(container.firstChild);
     container.appendChild(renderer.domElement);
 
-    const ambient = new THREE.AmbientLight(0xffffff, dayMode ? 1.2 : 0.72);
-    scene.add(ambient);
+    const hemi = new THREE.HemisphereLight(
+      dayMode ? 0xe0f2fe : 0x334155,
+      dayMode ? 0x1e293b : 0x090d16,
+      dayMode ? 1.15 : 0.8
+    );
+    scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(dayMode ? 0xfffbeb : 0xbfdbfe, dayMode ? 1.9 : 1.4);
+    const sun = new THREE.DirectionalLight(dayMode ? 0xfffbeb : 0xbfdbfe, dayMode ? 2.1 : 1.5);
     sun.position.set(60, 95, 45);
+    sun.castShadow = true;
     scene.add(sun);
 
-    const envGroup = new THREE.Group();
+    const envGroup = buildDistinctEnvironmentGeometry(env, dayMode);
     envGroupRef.current = envGroup;
     scene.add(envGroup);
 
-    // Vector arrows
     const vArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 2.4, 0), 3, 0x10b981, 0.9, 0.5);
     const fArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 3.0, 0), 3, 0x38bdf8, 0.9, 0.5);
     const aArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 3.6, 0), 3, 0xf59e0b, 0.9, 0.5);
@@ -306,8 +817,7 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
     accelArrowRef.current = aArrow;
     scene.add(vArrow, fArrow, aArrow);
 
-    // Tire trail line
-    const trailGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.15, 0), new THREE.Vector3(0.1, 0.15, 0)]);
+    const trailGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.2, 0), new THREE.Vector3(0.1, 0.2, 0)]);
     const trailLine = new THREE.Line(
       trailGeo,
       new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 })
@@ -315,405 +825,109 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
     trailLineRef.current = trailLine;
     scene.add(trailLine);
 
-    // Helper: Build 3D Car Model
-    const buildCarMesh = (kind: VehicleKind, color: string, lengthM: number, widthM: number) => {
-      const grp = new THREE.Group();
-      const bodyHeight = kind === 'truck' ? 1.6 : kind === 'sports' ? 0.65 : 0.85;
+    let disposed = false;
 
-      const bodyGeo = new THREE.BoxGeometry(lengthM, bodyHeight, widthM);
-      const bodyMesh = new THREE.Mesh(
-        bodyGeo,
-        new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: 0.25, metalness: 0.4 })
-      );
-      bodyMesh.position.y = 0.55 + bodyHeight * 0.5;
-      grp.add(bodyMesh);
+    const ensureVehicleVisual = (v: VehicleEntity): VisualVehicleEntry => {
+      const existing = vehicleEntriesRef.current.get(v.id);
+      if (existing) return existing;
 
-      const cabinLen = kind === 'truck' ? lengthM * 0.35 : lengthM * 0.52;
-      const cabinGeo = new THREE.BoxGeometry(cabinLen, bodyHeight * 0.75, widthM * 0.88);
-      const cabinMesh = new THREE.Mesh(
-        cabinGeo,
-        new THREE.MeshStandardMaterial({
-          color: '#cbd5e1',
-          roughness: 0.1,
-          metalness: 0.2,
-          transparent: true,
-          opacity: 0.82,
-        })
-      );
-      cabinMesh.position.set(
-        kind === 'truck' ? lengthM * 0.22 : -lengthM * 0.05,
-        0.55 + bodyHeight + bodyHeight * 0.36,
-        0
-      );
-      grp.add(cabinMesh);
+      const outerGroup = new THREE.Group();
+      outerGroup.rotation.order = 'YXZ';
+      scene.add(outerGroup);
 
-      // 4 Wheels
-      const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 16);
-      wheelGeo.rotateX(Math.PI / 2);
-      const wheelMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.85 });
-      const wheelOffsets: [number, number, boolean][] = [
-        [lengthM * 0.32, widthM * 0.5, true], // Front left
-        [lengthM * 0.32, -widthM * 0.5, true], // Front right
-        [-lengthM * 0.32, widthM * 0.5, false], // Rear left
-        [-lengthM * 0.32, -widthM * 0.5, false], // Rear right
-      ];
-      wheelOffsets.forEach(([wx, wz, isFront], idx) => {
-        const wNode = new THREE.Group();
-        wNode.position.set(wx, 0.42, wz);
-        const wMesh = new THREE.Mesh(wheelGeo, wheelMat);
-        wNode.add(wMesh);
-        wNode.userData = { isWheelGroup: true, isFront, idx };
-        grp.add(wNode);
-      });
+      const entry: VisualVehicleEntry = {
+        group: outerGroup,
+        rig: null,
+        coaches: [],
+        loading: true,
+        kind: v.kind,
+      };
+      vehicleEntriesRef.current.set(v.id, entry);
+      setModelsLoadingCount((c) => c + 1);
 
-      return grp;
-    };
-
-    // Helper: Build 3D Train Locomotive & Carriages
-    const buildTrainMesh = (color: string, lengthM: number, widthM: number) => {
-      const grp = new THREE.Group();
-      const locoHeight = 2.4;
-
-      // Locomotive Body
-      const bodyMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(lengthM, locoHeight, widthM),
-        new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: 0.3, metalness: 0.45 })
-      );
-      bodyMesh.position.y = 0.6 + locoHeight * 0.5;
-      grp.add(bodyMesh);
-
-      // Aerodynamic front nose
-      const noseMesh = new THREE.Mesh(
-        new THREE.ConeGeometry(widthM * 0.5, 2.2, 16),
-        new THREE.MeshStandardMaterial({ color: '#0369a1', roughness: 0.25 })
-      );
-      noseMesh.rotateZ(-Math.PI / 2);
-      noseMesh.position.set(lengthM * 0.5 + 0.8, 1.4, 0);
-      grp.add(noseMesh);
-
-      // Roof Pantograph
-      const panto = new THREE.Mesh(
-        new THREE.BoxGeometry(2.4, 0.4, 1.2),
-        new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.8 })
-      );
-      panto.position.set(0, 0.6 + locoHeight + 0.2, 0);
-      grp.add(panto);
-
-      // Steel Flanged Wheels
-      const railWheelGeo = new THREE.CylinderGeometry(0.48, 0.48, 0.24, 16);
-      railWheelGeo.rotateX(Math.PI / 2);
-      const railWheelMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.85, roughness: 0.2 });
-      [-lengthM * 0.38, -lengthM * 0.15, lengthM * 0.15, lengthM * 0.38].forEach((wx) => {
-        [-widthM * 0.48, widthM * 0.48].forEach((wz) => {
-          const w = new THREE.Mesh(railWheelGeo, railWheelMat);
-          w.position.set(wx, 0.48, wz);
-          grp.add(w);
-        });
-      });
-
-      // Connected Carriages
-      [1, 2].forEach((carIdx) => {
-        const cGrp = new THREE.Group();
-        const carLen = 10.5;
-        const carBody = new THREE.Mesh(
-          new THREE.BoxGeometry(carLen, locoHeight * 0.95, widthM * 0.95),
-          new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.32, metalness: 0.35 })
-        );
-        carBody.position.y = 0.6 + locoHeight * 0.48;
-        cGrp.add(carBody);
-
-        // Windows strip
-        const winStrip = new THREE.Mesh(
-          new THREE.BoxGeometry(carLen * 0.9, 0.6, widthM + 0.05),
-          new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.1 })
-        );
-        winStrip.position.set(0, 1.8, 0);
-        cGrp.add(winStrip);
-
-        cGrp.userData = { isCarriage: true, carIdx };
-        grp.add(cGrp);
-      });
-
-      return grp;
-    };
-
-    // Helper: Build Obstacle Mesh (including Ramps & Barriers)
-    const buildObstacleMesh = (obs: ObstacleEntity) => {
-      let geo: THREE.BufferGeometry;
-      if (obs.kind === 'cone') {
-        geo = new THREE.ConeGeometry(obs.widthM * 0.52, obs.heightM, 16);
-      } else if (obs.kind === 'ramp') {
-        // Wedge geometry for realistic ramp climbing
-        const shape = new THREE.Shape();
-        shape.moveTo(-obs.widthM * 0.5, 0);
-        shape.lineTo(obs.widthM * 0.5, 0);
-        shape.lineTo(obs.widthM * 0.5, obs.heightM);
-        shape.closePath();
-        geo = new THREE.ExtrudeGeometry(shape, { depth: obs.depthM, bevelEnabled: false });
-        geo.translate(0, 0, -obs.depthM * 0.5);
-      } else {
-        geo = new THREE.BoxGeometry(obs.widthM, obs.heightM, obs.depthM);
-      }
-
-      const mat = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(obs.color),
-        roughness: 0.35,
-        metalness: obs.kind === 'barrier' ? 0.1 : 0.25,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      if (obs.kind !== 'ramp') {
-        mesh.position.set(obs.x, obs.y + obs.heightM * 0.5, obs.z);
-      } else {
-        mesh.position.set(obs.x, obs.y, obs.z);
-      }
-      return mesh;
-    };
-
-    // Helper: Procedural Road Chunk Generator (50m chunks)
-    const createRoadChunk = (chunkIdx: number, envType: SimulationEnvironmentId): THREE.Group => {
-      const chunkGrp = new THREE.Group();
-      const chunkX = chunkIdx * 60;
-
-      if (envType === 'railway_env') {
-        // Railway tracks & ballast bed
-        const ballast = new THREE.Mesh(
-          new THREE.PlaneGeometry(60, 8),
-          new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.95 })
-        );
-        ballast.rotateX(-Math.PI / 2);
-        ballast.position.set(chunkX, 0.02, 0);
-        chunkGrp.add(ballast);
-
-        // Steel Rails (gauge = 1.435m)
-        [-0.72, 0.72].forEach((rz) => {
-          const rail = new THREE.Mesh(
-            new THREE.BoxGeometry(60, 0.12, 0.08),
-            new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.85, roughness: 0.2 })
-          );
-          rail.position.set(chunkX, 0.08, rz);
-          chunkGrp.add(rail);
-        });
-
-        // Wooden Ties / Sleepers every 1.5m
-        for (let ox = -30; ox <= 30; ox += 1.5) {
-          const tie = new THREE.Mesh(
-            new THREE.BoxGeometry(0.3, 0.08, 2.6),
-            new THREE.MeshStandardMaterial({ color: '#573318', roughness: 0.9 })
-          );
-          tie.position.set(chunkX + ox, 0.05, 0);
-          chunkGrp.add(tie);
-        }
-
-        // Catenary overhead mast every 30m
-        if (chunkIdx % 2 === 0) {
-          const mast = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.12, 0.12, 5.5, 8),
-            new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.6 })
-          );
-          mast.position.set(chunkX, 2.75, 3.2);
-          chunkGrp.add(mast);
-
-          const arm = new THREE.Mesh(
-            new THREE.BoxGeometry(0.1, 0.1, 3.4),
-            new THREE.MeshStandardMaterial({ color: '#64748b' })
-          );
-          arm.position.set(chunkX, 5.2, 1.5);
-          chunkGrp.add(arm);
-        }
-      } else if (envType === 'urban_road') {
-        // City Road with sidewalks & 3D buildings
-        const road = new THREE.Mesh(
-          new THREE.PlaneGeometry(60, 14),
-          new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.8 })
-        );
-        road.rotateX(-Math.PI / 2);
-        road.position.set(chunkX, 0.02, 0);
-        chunkGrp.add(road);
-
-        // Sidewalks
-        [-8.2, 8.2].forEach((swZ) => {
-          const sw = new THREE.Mesh(
-            new THREE.BoxGeometry(60, 0.2, 2.4),
-            new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.7 })
-          );
-          sw.position.set(chunkX, 0.1, swZ);
-          chunkGrp.add(sw);
-        });
-
-        // Buildings along urban road
-        [-16, 16].forEach((bZ, sideIdx) => {
-          const bH = 12 + ((Math.abs(chunkIdx * 7 + sideIdx) % 5) * 6);
-          const bldg = new THREE.Mesh(
-            new THREE.BoxGeometry(22, bH, 12),
-            new THREE.MeshStandardMaterial({
-              color: sideIdx === 0 ? '#1e293b' : '#0f172a',
-              roughness: 0.35,
-              metalness: 0.2,
+      const loadPromise =
+        v.kind === 'train'
+          ? Promise.all([
+              loadCalibratedVehicleRig('train', renderer, v.lengthM),
+              loadCalibratedVehicleRig('train_coach', renderer, 14.4),
+              loadCalibratedVehicleRig('train_coach', renderer, 14.4),
+            ]).then(([loco, c1, c2]) => {
+              if (disposed) return;
+              outerGroup.add(loco.root);
+              entry.rig = loco;
+              entry.coaches = [c1, c2];
+              [c1, c2].forEach((c) => {
+                c.root.rotation.order = 'YXZ';
+                scene.add(c.root);
+              });
+              entry.loading = false;
             })
-          );
-          bldg.position.set(chunkX, bH * 0.5, bZ);
-          chunkGrp.add(bldg);
-        });
-      } else if (envType === 'mountain_road') {
-        // Mountain road with undulating terrain and guard rails
-        const road = new THREE.Mesh(
-          new THREE.PlaneGeometry(60, 11),
-          new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.9 })
-        );
-        road.rotateX(-Math.PI / 2);
-        road.position.set(chunkX, 0.02, 0);
-        chunkGrp.add(road);
+          : loadCalibratedVehicleRig(v.kind, renderer, v.lengthM).then((rig) => {
+              if (disposed) return;
+              outerGroup.add(rig.root);
+              entry.rig = rig;
+              entry.loading = false;
+            });
 
-        // Wooden guardrail
-        [-5.8, 5.8].forEach((gz) => {
-          const rail = new THREE.Mesh(
-            new THREE.BoxGeometry(60, 0.5, 0.15),
-            new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.85 })
-          );
-          rail.position.set(chunkX, 0.55, gz);
-          chunkGrp.add(rail);
+      loadPromise
+        .catch((err) => {
+          console.error('[Vehicle 3D Asset Error]', err);
+        })
+        .finally(() => {
+          if (!disposed) setModelsLoadingCount((c) => Math.max(0, c - 1));
         });
 
-        // Boulders/rocks
-        const rock = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(3.2, 1),
-          new THREE.MeshStandardMaterial({ color: '#3f3f46', roughness: 0.95 })
-        );
-        rock.position.set(chunkX + 12, 1.8, chunkIdx % 2 === 0 ? 10 : -10);
-        chunkGrp.add(rock);
-      } else if (envType === 'offroad_env') {
-        // Rough dirt track
-        const dirt = new THREE.Mesh(
-          new THREE.PlaneGeometry(60, 16),
-          new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.98 })
-        );
-        dirt.rotateX(-Math.PI / 2);
-        dirt.position.set(chunkX, 0.02, 0);
-        chunkGrp.add(dirt);
-
-        // Dirt mounds
-        const mound = new THREE.Mesh(
-          new THREE.ConeGeometry(2.4, 0.8, 12),
-          new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.95 })
-        );
-        mound.position.set(chunkX - 8, 0.4, 3.5);
-        chunkGrp.add(mound);
-      } else {
-        // Straight Test Track & Racing Circuit
-        const road = new THREE.Mesh(
-          new THREE.PlaneGeometry(60, 14),
-          new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.82 })
-        );
-        road.rotateX(-Math.PI / 2);
-        road.position.set(chunkX, 0.02, 0);
-        chunkGrp.add(road);
-
-        // Distance stripes every 10m
-        for (let ox = -20; ox <= 20; ox += 10) {
-          const mark = new THREE.Mesh(
-            new THREE.BoxGeometry(3.5, 0.03, 0.28),
-            new THREE.MeshStandardMaterial({ color: (chunkX + ox) % 50 === 0 ? '#f59e0b' : '#e2e8f0' })
-          );
-          mark.position.set(chunkX + ox, 0.04, 0);
-          chunkGrp.add(mark);
-        }
-
-        // Apex kerbs on racing track
-        if (envType === 'racing_track') {
-          [-7.2, 7.2].forEach((kz) => {
-            const kerb = new THREE.Mesh(
-              new THREE.BoxGeometry(60, 0.1, 0.6),
-              new THREE.MeshStandardMaterial({ color: chunkIdx % 2 === 0 ? '#ef4444' : '#f8fafc' })
-            );
-            kerb.position.set(chunkX, 0.06, kz);
-            chunkGrp.add(kerb);
-          });
-        }
-      }
-
-      return chunkGrp;
+      return entry;
     };
 
     let rafId = 0;
     const renderFrame = () => {
       rafId = requestAnimationFrame(renderFrame);
       const wState = worldRef.current;
-      const activeVeh = wState.vehicles.find((v) => v.id === wState.activeVehicleId) || wState.vehicles[0];
 
-      // Procedural Road Chunks: maintain chunks around active vehicle x
-      if (activeVeh) {
-        const curChunkIdx = Math.floor(activeVeh.x / 60);
-        const desiredChunkIndices = new Set<number>();
-        for (let i = curChunkIdx - 3; i <= curChunkIdx + 7; i++) {
-          desiredChunkIndices.add(i);
-        }
-
-        // Remove distant chunks
-        roadChunksRef.current.forEach((grp, idx) => {
-          if (!desiredChunkIndices.has(idx)) {
-            envGroup.remove(grp);
-            roadChunksRef.current.delete(idx);
-          }
-        });
-
-        // Add newly needed chunks
-        desiredChunkIndices.forEach((idx) => {
-          if (!roadChunksRef.current.has(idx)) {
-            const chunk = createRoadChunk(idx, wState.environment);
-            envGroup.add(chunk);
-            roadChunksRef.current.set(idx, chunk);
-          }
-        });
-      }
-
-      // Sync 3D Vehicle Models
-      const activeVehIds = new Set(wState.vehicles.map((v) => v.id));
-      vehicleGroupsRef.current.forEach((grp, id) => {
-        if (!activeVehIds.has(id)) {
-          scene.remove(grp);
-          vehicleGroupsRef.current.delete(id);
+      // Remove deleted vehicles
+      const activeIds = new Set(wState.vehicles.map((v) => v.id));
+      vehicleEntriesRef.current.forEach((entry, id) => {
+        if (!activeIds.has(id)) {
+          scene.remove(entry.group);
+          entry.coaches.forEach((c) => scene.remove(c.root));
+          vehicleEntriesRef.current.delete(id);
         }
       });
 
+      // Sync vehicle positions, orientations (local +Z calibrated), wheels & coaches
       wState.vehicles.forEach((v) => {
-        let grp = vehicleGroupsRef.current.get(v.id);
-        if (!grp) {
-          grp =
-            v.kind === 'train'
-              ? buildTrainMesh(v.color, v.lengthM, v.widthM)
-              : buildCarMesh(v.kind, v.color, v.lengthM, v.widthM);
-          scene.add(grp);
-          vehicleGroupsRef.current.set(v.id, grp);
+        const entry = ensureVehicleVisual(v);
+        entry.group.position.set(v.x, v.y, v.z);
+        // Right-handed YXZ: yaw around +Y, nose-up incline around local +X is -pitchRad, body roll around +Z
+        entry.group.rotation.set(-v.pitchRad, v.yawRad, v.rollRad);
+
+        if (entry.rig) {
+          entry.rig.frontSteerPivots.forEach((pivot) => {
+            pivot.rotation.y = v.steeringAngleRad;
+          });
+          entry.rig.spinWheels.forEach((wheel) => {
+            wheel.rotation.x = v.wheelAngleRad;
+          });
+          if (entry.rig.steeringWheel) {
+            entry.rig.steeringWheel.rotation.z = -v.steeringAngleRad * 2.2;
+          }
         }
 
-        // Set position & physical orientation (pitch on ramp, yaw heading, body roll)
-        grp.position.set(v.x, v.y, v.z);
-        grp.rotation.set(v.rollRad, -v.yawRad, v.pitchRad);
-
-        // Steer front wheels & spin all wheels
-        grp.children.forEach((child) => {
-          if (child.userData?.isWheelGroup) {
-            if (child.userData.isFront) {
-              child.rotation.y = -v.steeringAngleRad;
-            }
-            const wheelMesh = child.children[0];
-            if (wheelMesh) {
-              wheelMesh.rotation.z = -v.wheelAngleRad;
-            }
-          }
-          // Sync trailing train carriages
-          if (child.userData?.isCarriage && v.carriages) {
-            const cIdx = child.userData.carIdx;
-            const carData = v.carriages[cIdx - 1];
-            if (carData) {
-              child.position.set(carData.x - v.x, carData.y - v.y, carData.z - v.z);
-              child.rotation.set(0, 0, carData.pitchRad);
-            }
-          }
-        });
+        if (v.carriages && entry.coaches.length > 0) {
+          v.carriages.forEach((carData, idx) => {
+            const coachRig = entry.coaches[idx];
+            if (!coachRig) return;
+            coachRig.root.position.set(carData.x, carData.y, carData.z);
+            coachRig.root.rotation.set(-carData.pitchRad, carData.yawRad, 0);
+            coachRig.spinWheels.forEach((ws) => {
+              ws.rotation.x = v.wheelAngleRad;
+            });
+          });
+        }
       });
 
-      // Sync 3D Obstacles
+      // Sync obstacles & ramps
       const obsIds = new Set(wState.obstacles.map((o) => o.id));
       obstacleMeshesRef.current.forEach((m, id) => {
         if (!obsIds.has(id)) {
@@ -736,27 +950,37 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
         }
       });
 
-      // Sync Vector Arrows & Camera
+      // Sync vector arrows along ACTUAL heading & camera relative to ACTUAL vehicle orientation
+      const activeVeh = wState.vehicles.find((v) => v.id === wState.activeVehicleId) || wState.vehicles[0];
       if (activeVeh) {
+        const fwd = getVehicleForwardXZ(activeVeh.yawRad);
+        const right = getVehicleRightXZ(activeVeh.yawRad);
+        const fwdDir = new THREE.Vector3(
+          fwd.fx * Math.cos(activeVeh.pitchRad),
+          Math.sin(activeVeh.pitchRad),
+          fwd.fz * Math.cos(activeVeh.pitchRad)
+        ).normalize();
+        const revDir = fwdDir.clone().negate();
+
         const showVecs = showVectorsRef.current;
         if (velocityArrowRef.current) {
           velocityArrowRef.current.visible = showVecs && Math.abs(activeVeh.vx) > 0.2;
           velocityArrowRef.current.position.set(activeVeh.x, activeVeh.y + 2.4, activeVeh.z);
-          velocityArrowRef.current.setDirection(new THREE.Vector3(Math.sign(activeVeh.vx) || 1, 0, 0));
+          velocityArrowRef.current.setDirection(activeVeh.vx >= 0 ? fwdDir : revDir);
           velocityArrowRef.current.setLength(Math.min(12, Math.max(1.2, Math.abs(activeVeh.vx) * 0.35)), 0.8, 0.45);
         }
 
         if (forceArrowRef.current) {
           forceArrowRef.current.visible = showVecs && Math.abs(activeVeh.driveForceN) > 40;
           forceArrowRef.current.position.set(activeVeh.x, activeVeh.y + 3.0, activeVeh.z);
-          forceArrowRef.current.setDirection(new THREE.Vector3(Math.sign(activeVeh.driveForceN) || 1, 0, 0));
-          forceArrowRef.current.setLength(Math.min(10, Math.max(1.2, Math.abs(activeVeh.driveForceN) / 1500)), 0.75, 0.4);
+          forceArrowRef.current.setDirection(activeVeh.driveForceN >= 0 ? fwdDir : revDir);
+          forceArrowRef.current.setLength(Math.min(10, Math.max(1.2, Math.abs(activeVeh.driveForceN) / 1600)), 0.75, 0.4);
         }
 
         if (accelArrowRef.current) {
           accelArrowRef.current.visible = showVecs && Math.abs(activeVeh.ax) > 0.2;
           accelArrowRef.current.position.set(activeVeh.x, activeVeh.y + 3.6, activeVeh.z);
-          accelArrowRef.current.setDirection(new THREE.Vector3(Math.sign(activeVeh.ax) || 1, 0, 0));
+          accelArrowRef.current.setDirection(activeVeh.ax >= 0 ? fwdDir : revDir);
           accelArrowRef.current.setLength(Math.min(9, Math.max(1.0, Math.abs(activeVeh.ax) * 0.8)), 0.7, 0.36);
         }
 
@@ -768,25 +992,46 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
 
         const preset = cameraPresetRef.current;
         if (preset === 'follow') {
-          camera.position.set(activeVeh.x - 14, activeVeh.y + 6.2, activeVeh.z + 9.5);
-          camera.lookAt(activeVeh.x + 5.5, activeVeh.y + 1.2, activeVeh.z);
+          const backDist = activeVeh.kind === 'train' ? 24 : 13.5;
+          camera.position.set(
+            activeVeh.x - fwd.fx * backDist + right.rx * 2.5,
+            activeVeh.y + (activeVeh.kind === 'train' ? 9.5 : 5.4),
+            activeVeh.z - fwd.fz * backDist + right.rz * 2.5
+          );
+          camera.lookAt(
+            activeVeh.x + fwd.fx * 6.0,
+            activeVeh.y + 1.3,
+            activeVeh.z + fwd.fz * 6.0
+          );
         } else if (preset === 'top') {
-          camera.position.set(activeVeh.x, 38, activeVeh.z + 0.01);
-          camera.lookAt(activeVeh.x, 0, activeVeh.z);
+          camera.position.set(activeVeh.x, activeVeh.y + 42, activeVeh.z + 0.01);
+          camera.lookAt(activeVeh.x, activeVeh.y, activeVeh.z);
         } else if (preset === 'cockpit') {
-          camera.position.set(activeVeh.x + 0.5, activeVeh.y + 1.4, activeVeh.z);
-          camera.lookAt(activeVeh.x + 18, activeVeh.y + 1.2, activeVeh.z);
+          camera.position.set(
+            activeVeh.x + fwd.fx * (activeVeh.lengthM * 0.16),
+            activeVeh.y + (activeVeh.kind === 'train' ? 2.9 : 1.35),
+            activeVeh.z + fwd.fz * (activeVeh.lengthM * 0.16)
+          );
+          camera.lookAt(
+            activeVeh.x + fwd.fx * 22,
+            activeVeh.y + 1.2 + Math.sin(activeVeh.pitchRad) * 20,
+            activeVeh.z + fwd.fz * 22
+          );
         } else if (preset === 'side') {
-          camera.position.set(activeVeh.x + 2, 4.5, 20);
-          camera.lookAt(activeVeh.x + 2, 1.4, 0);
+          camera.position.set(
+            activeVeh.x + right.rx * 18,
+            activeVeh.y + 4.4,
+            activeVeh.z + right.rz * 18
+          );
+          camera.lookAt(activeVeh.x + fwd.fx * 2, activeVeh.y + 1.4, activeVeh.z + fwd.fz * 2);
         } else {
           const { yaw, pitch, dist } = orbitAnglesRef.current;
           camera.position.set(
             activeVeh.x + Math.cos(yaw) * Math.cos(pitch) * dist,
-            Math.max(2, Math.sin(pitch) * dist),
+            activeVeh.y + Math.max(2, Math.sin(pitch) * dist),
             activeVeh.z + Math.sin(yaw) * Math.cos(pitch) * dist
           );
-          camera.lookAt(activeVeh.x, 1.2, activeVeh.z);
+          camera.lookAt(activeVeh.x, activeVeh.y + 1.2, activeVeh.z);
         }
       }
 
@@ -807,11 +1052,11 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
     ro.observe(container);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       ro.disconnect();
-      vehicleGroupsRef.current.clear();
+      vehicleEntriesRef.current.clear();
       obstacleMeshesRef.current.clear();
-      roadChunksRef.current.clear();
       renderer.dispose();
       if (container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
@@ -823,6 +1068,7 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
   const speedMs = Math.abs(activeVehicle?.vx || 0);
   const velMs = activeVehicle?.vx || 0;
   const isTrain = activeVehicle?.kind === 'train';
+  const headingDeg = Math.round((((activeVehicle?.yawRad || 0) * 180) / Math.PI + 360) % 360);
 
   return (
     <div className="flex flex-col gap-3">
@@ -916,8 +1162,8 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
         </div>
       </div>
 
-      {/* Main 3D Viewport with Integrated Analog Joystick */}
-      <div className="relative w-full h-[320px] sm:h-[380px] rounded-xl border border-slate-800 bg-slate-950 overflow-hidden">
+      {/* Main 3D Viewport with Vertical Forward/Reverse Rocker + Separate Steering Pads */}
+      <div className="relative w-full h-[350px] sm:h-[420px] rounded-xl border border-slate-800 bg-slate-950 overflow-hidden select-none">
         <div
           ref={mountRef}
           onPointerDown={(e) => {
@@ -936,103 +1182,29 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
           onPointerUp={() => {
             pointerDownRef.current = false;
           }}
+          onPointerCancel={() => {
+            pointerDownRef.current = false;
+          }}
           onWheel={(e) => {
-            orbitAnglesRef.current.dist = Math.max(8, Math.min(80, orbitAnglesRef.current.dist + e.deltaY * 0.02));
+            orbitAnglesRef.current.dist = Math.max(8, Math.min(85, orbitAnglesRef.current.dist + e.deltaY * 0.02));
           }}
           className="w-full h-full cursor-grab active:cursor-grabbing"
+          style={{ touchAction: 'none' }}
         />
 
-        {/* Real Driving Heads-Up Virtual Joystick Overlay (Bottom Left, Non-Obstructive) */}
-        <div className="absolute bottom-3 left-3 flex items-end gap-3 select-none pointer-events-auto">
-          {/* Virtual Steering & Throttle Joystick Pad */}
-          <div className="flex flex-col items-center gap-1 p-2 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-slate-700/60 shadow-xl">
-            <span className="text-[10px] font-bold text-slate-300 uppercase tracking-wider">
-              {isTrain ? 'Train Throttle' : 'Driving Joystick'}
-            </span>
-            <div
-              ref={joystickBaseRef}
-              onPointerDown={handleJoystickPointerDown}
-              onPointerMove={handleJoystickPointerMove}
-              onPointerUp={handleJoystickPointerUp}
-              onPointerCancel={handleJoystickPointerUp}
-              className="w-24 h-24 rounded-full bg-slate-900 border-2 border-slate-700 relative flex items-center justify-center cursor-pointer shadow-inner touch-none"
-            >
-              {/* Center Crosshairs */}
-              <div className="absolute w-full h-[1px] bg-slate-800 pointer-events-none" />
-              {!isTrain && <div className="absolute h-full w-[1px] bg-slate-800 pointer-events-none" />}
-
-              {/* Movable Joystick Knob */}
-              <div
-                className={`w-10 h-10 rounded-full border-2 transition-transform duration-75 shadow-lg flex items-center justify-center ${
-                  joystickActive
-                    ? 'bg-sky-500 border-white text-white scale-110'
-                    : 'bg-slate-800 border-slate-600 text-slate-400'
-                }`}
-                style={{
-                  transform: `translate(${joystickPos.x * 32}px, ${joystickPos.y * 32}px)`,
-                }}
-              >
-                <div className="w-3 h-3 rounded-full bg-white/70" />
-              </div>
-            </div>
-            <div className="flex justify-between w-full px-1 text-[9px] text-slate-400 font-mono">
-              <span>{isTrain ? 'Track' : 'L / R'}</span>
-              <span>Acc / Brk</span>
-            </div>
+        {modelsLoadingCount > 0 && (
+          <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-slate-950/85 border border-sky-500/40 text-[11px] font-semibold text-sky-300 pointer-events-none">
+            Loading 3D vehicle GLB asset…
           </div>
+        )}
 
-          {/* Quick Driving Action Buttons */}
-          <div className="flex flex-col gap-1.5 p-2 rounded-2xl bg-slate-950/80 backdrop-blur-md border border-slate-700/60 shadow-xl">
-            <button
-              type="button"
-              onPointerDown={() => {
-                if (!running) onToggleRunning();
-                onUpdateWorld((w) => ({ ...w, throttle: 1.0, braking: false, handbrake: false }));
-              }}
-              onPointerUp={() => onUpdateWorld((w) => ({ ...w, throttle: 0 }))}
-              className="px-2.5 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600 text-emerald-200 border border-emerald-500/40 font-bold text-[11px] active:scale-95 cursor-pointer"
-            >
-              Accelerate (+F)
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => {
-                if (!running) onToggleRunning();
-                onUpdateWorld((w) => ({ ...w, throttle: 0, braking: true, handbrake: false }));
-              }}
-              onPointerUp={() => onUpdateWorld((w) => ({ ...w, braking: false }))}
-              className="px-2.5 py-1 rounded-lg bg-rose-600/30 hover:bg-rose-600 text-rose-200 border border-rose-500/40 font-bold text-[11px] active:scale-95 cursor-pointer"
-            >
-              Brake (−F)
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => {
-                if (!running) onToggleRunning();
-                onUpdateWorld((w) => ({ ...w, throttle: -0.75, braking: false, handbrake: false }));
-              }}
-              onPointerUp={() => onUpdateWorld((w) => ({ ...w, throttle: 0 }))}
-              className="px-2.5 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600 text-amber-200 border border-amber-500/40 font-bold text-[11px] active:scale-95 cursor-pointer"
-            >
-              Reverse (R)
-            </button>
-            <button
-              type="button"
-              onClick={() => onUpdateWorld((w) => ({ ...w, handbrake: !w.handbrake }))}
-              className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] cursor-pointer ${
-                world.handbrake
-                  ? 'bg-rose-600 border-white text-white ring-2 ring-rose-400'
-                  : 'bg-slate-800 border-slate-700 text-slate-300'
-              }`}
-            >
-              Handbrake {world.handbrake ? 'ON' : 'OFF'}
-            </button>
+        {/* Top-Right Telemetry HUD */}
+        <div className="absolute top-3 right-3 p-2.5 rounded-xl bg-slate-950/85 backdrop-blur-md border border-slate-700/70 shadow-lg text-right pointer-events-none">
+          <div className="flex items-center justify-end gap-1.5 text-[10px] uppercase font-bold text-slate-400">
+            <span>Gear {activeVehicle?.gear || 'N'}</span>
+            <span>·</span>
+            <span>Hdg {headingDeg}°</span>
           </div>
-        </div>
-
-        {/* Live HUD Speedometer Overlay (Top Right) */}
-        <div className="absolute top-3 right-3 p-2.5 rounded-xl bg-slate-950/80 backdrop-blur-md border border-slate-700/60 shadow-lg text-right">
-          <div className="text-[10px] uppercase font-bold text-slate-400">Telemetry Speed</div>
           <div className="text-xl font-black font-mono text-sky-400 leading-tight">
             {(speedMs * 3.6).toFixed(1)}{' '}
             <span className="text-xs font-normal text-slate-300">km/h</span>
@@ -1041,19 +1213,169 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
             {velMs >= 0 ? '+' : ''}
             {velMs.toFixed(2)} m/s
           </div>
+          <div className="text-[10px] font-medium text-amber-300 mt-0.5">
+            {world.currentSurfaceLabel}
+          </div>
+        </div>
+
+        {/* Bottom-Left: Steering Controls (pure rotation via bicycle dynamics — NO sideways strafing) + Brake */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="absolute bottom-3 left-3 flex items-end gap-2 touch-none pointer-events-auto"
+          style={{ touchAction: 'none' }}
+        >
+          {!isTrain && (
+            <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-950/85 backdrop-blur-md border border-slate-700/80 shadow-xl">
+              <button
+                type="button"
+                aria-label="Steer Left"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                  if (!running) onToggleRunning();
+                  applyDriveControlState({ steerLeftHold: true, steerRightHold: false });
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  applyDriveControlState({ steerLeftHold: false });
+                }}
+                onPointerCancel={() => applyDriveControlState({ steerLeftHold: false })}
+                onPointerLeave={() => applyDriveControlState({ steerLeftHold: false })}
+                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-xl border-2 flex flex-col items-center justify-center font-bold transition-colors cursor-pointer touch-none ${
+                  uiDriveState.steerLeftHold
+                    ? 'bg-sky-500 border-white text-white scale-95'
+                    : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <ArrowLeft className="w-5 h-5" />
+                <span className="text-[9px] uppercase">Left</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Steer Right"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                  if (!running) onToggleRunning();
+                  applyDriveControlState({ steerRightHold: true, steerLeftHold: false });
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  applyDriveControlState({ steerRightHold: false });
+                }}
+                onPointerCancel={() => applyDriveControlState({ steerRightHold: false })}
+                onPointerLeave={() => applyDriveControlState({ steerRightHold: false })}
+                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-xl border-2 flex flex-col items-center justify-center font-bold transition-colors cursor-pointer touch-none ${
+                  uiDriveState.steerRightHold
+                    ? 'bg-sky-500 border-white text-white scale-95'
+                    : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <ArrowRight className="w-5 h-5" />
+                <span className="text-[9px] uppercase">Right</span>
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            aria-label="Hold Brake"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+              if (!running) onToggleRunning();
+              applyDriveControlState({ brakeHold: true });
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              applyDriveControlState({ brakeHold: false });
+            }}
+            onPointerCancel={() => applyDriveControlState({ brakeHold: false })}
+            onPointerLeave={() => applyDriveControlState({ brakeHold: false })}
+            className={`px-3.5 h-14 rounded-2xl border-2 font-bold text-xs flex flex-col items-center justify-center shadow-xl cursor-pointer touch-none ${
+              uiDriveState.brakeHold
+                ? 'bg-rose-600 border-white text-white scale-95'
+                : 'bg-slate-950/85 border-rose-500/50 text-rose-300 hover:bg-rose-600/30'
+            }`}
+          >
+            <span>BRAKE</span>
+            <span className="text-[9px] opacity-80">Hold</span>
+          </button>
+        </div>
+
+        {/* Bottom-Right: Required Vertical Two-Button Forward / Reverse Driving Rocker */}
+        <div
+          data-testid="mobile-drive-rocker"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="absolute bottom-3 right-3 flex flex-col gap-1.5 p-1.5 rounded-2xl bg-slate-950/90 backdrop-blur-md border border-slate-700/80 shadow-2xl touch-none pointer-events-auto"
+          style={{ touchAction: 'none' }}
+        >
+          <button
+            type="button"
+            aria-label="Drive Forward"
+            data-testid="drive-forward-btn"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+              if (!running) onToggleRunning();
+              applyDriveControlState({ forwardHold: true, reverseHold: false });
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              applyDriveControlState({ forwardHold: false });
+            }}
+            onPointerCancel={() => applyDriveControlState({ forwardHold: false })}
+            onPointerLeave={() => applyDriveControlState({ forwardHold: false })}
+            className={`w-20 h-14 sm:w-24 sm:h-16 rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 font-extrabold transition-colors cursor-pointer touch-none ${
+              uiDriveState.forwardHold
+                ? 'bg-emerald-500 border-white text-slate-950 shadow-lg scale-95'
+                : 'bg-emerald-600/25 border-emerald-400/60 text-emerald-200 hover:bg-emerald-600/40'
+            }`}
+          >
+            <ArrowUp className="w-6 h-6 stroke-[2.75]" />
+            <span className="text-[10px] uppercase tracking-wider">Forward</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Drive Reverse"
+            data-testid="drive-reverse-btn"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+              if (!running) onToggleRunning();
+              applyDriveControlState({ reverseHold: true, forwardHold: false });
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              applyDriveControlState({ reverseHold: false });
+            }}
+            onPointerCancel={() => applyDriveControlState({ reverseHold: false })}
+            onPointerLeave={() => applyDriveControlState({ reverseHold: false })}
+            className={`w-20 h-14 sm:w-24 sm:h-16 rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 font-extrabold transition-colors cursor-pointer touch-none ${
+              uiDriveState.reverseHold
+                ? 'bg-amber-500 border-white text-slate-950 shadow-lg scale-95'
+                : 'bg-amber-600/25 border-amber-400/60 text-amber-200 hover:bg-amber-600/40'
+            }`}
+          >
+            <ArrowDown className="w-6 h-6 stroke-[2.75]" />
+            <span className="text-[10px] uppercase tracking-wider">Reverse</span>
+          </button>
         </div>
       </div>
 
       {/* Vehicle Management & Interactive Obstacles Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
-        {/* Vehicles Selection & Adding */}
         <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-bold text-slate-200 flex items-center gap-1.5">
               <Car className="w-4 h-4 text-sky-400" /> Active Vehicle ({world.vehicles.length})
             </span>
             <span className="font-mono text-slate-300 text-[11px]">
-              Mass: {activeVehicle?.massKg} kg · Throttle: {Math.round(world.throttle * 100)}%
+              Mass: {activeVehicle?.massKg} kg · Gear: {activeVehicle?.gear || 'N'}
             </span>
           </div>
 
@@ -1064,20 +1386,23 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
               className="px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
             >
               <option value="sedan">Sedan GT (1450 kg)</option>
-              <option value="sports">Aero Coupe RS (1280 kg)</option>
-              <option value="truck">Heavy Hauler (4400 kg)</option>
-              <option value="ev">Flux EV Prototype (1750 kg)</option>
-              <option value="train">Express Train + Carriages (18,500 kg)</option>
+              <option value="sports">Aero Hypercar RS (1280 kg)</option>
+              <option value="truck">Heavy Pickup (3400 kg)</option>
+              <option value="ev">Electric GT (1750 kg)</option>
+              <option value="train">Diesel Express Train (18,500 kg)</option>
             </select>
 
             <button
               type="button"
               onClick={() =>
                 onUpdateWorld((w) => {
-                  const lastV = w.vehicles[w.vehicles.length - 1];
+                  const lastV = w.vehicles.find((v) => v.id === w.activeVehicleId) || w.vehicles[0];
+                  const fwd = getVehicleForwardXZ(lastV?.yawRad ?? Math.PI / 2);
                   const newV = createVehicleEntity(newVehicleKind, {
-                    x: (lastV?.x || 0) + (newVehicleKind === 'train' ? 32 : 16),
-                    z: newVehicleKind === 'train' ? 0 : w.vehicles.length % 2 === 0 ? -3.0 : 3.0,
+                    x: (lastV?.x || 0) + fwd.fx * (newVehicleKind === 'train' ? 28 : 12),
+                    z: newVehicleKind === 'train' ? 0 : (lastV?.z || 0) + fwd.fz * 12 + (w.vehicles.length % 2 === 0 ? -3.2 : 3.2),
+                    y: lastV?.y || 0,
+                    yawRad: newVehicleKind === 'train' ? Math.PI / 2 : lastV?.yawRad ?? Math.PI / 2,
                   });
                   return {
                     ...w,
@@ -1090,6 +1415,26 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
             >
               <Plus className="w-3.5 h-3.5" /> Add Vehicle
             </button>
+
+            {!isTrain && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateWorld((w) => ({
+                    ...w,
+                    vehicles: w.vehicles.map((v) =>
+                      v.id === w.activeVehicleId
+                        ? { ...v, yawRad: v.yawRad + Math.PI / 4, vx: 0, vxWorld: 0, vzWorld: 0 }
+                        : v
+                    ),
+                  }))
+                }
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 font-semibold cursor-pointer"
+                title="Rotate vehicle starting heading by +45° to verify forward/reverse alignment"
+              >
+                Rotate +45° ({headingDeg}°)
+              </button>
+            )}
 
             {world.vehicles.length > 1 && (
               <button
@@ -1112,7 +1457,6 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
             )}
           </div>
 
-          {/* Vehicle Switcher Badges */}
           <div className="flex flex-wrap gap-1 pt-1">
             {world.vehicles.map((v) => (
               <button
@@ -1150,7 +1494,7 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
               onChange={(e) => setNewObstacleKind(e.target.value as ObstacleKind)}
               className="px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200"
             >
-              <option value="ramp">Climbing Ramp</option>
+              <option value="ramp">Bridge Ramp</option>
               <option value="box">Physics Crate (240kg)</option>
               <option value="heavy_block">Heavy Block (950kg)</option>
               <option value="cone">Traffic Cone (18kg)</option>
@@ -1166,8 +1510,8 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
                   className="bg-transparent text-amber-300 font-mono font-bold"
                 >
                   <option value={1.0}>1.0 m (Moderate)</option>
-                  <option value={1.6}>1.6 m (Standard)</option>
-                  <option value={2.4}>2.4 m (Steep)</option>
+                  <option value={1.8}>1.8 m (Standard)</option>
+                  <option value={2.6}>2.6 m (Steep)</option>
                 </select>
               </div>
             )}
@@ -1177,13 +1521,14 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
               onClick={() =>
                 onUpdateWorld((w) => {
                   const baseV = w.vehicles.find((v) => v.id === w.activeVehicleId) || w.vehicles[0];
-                  const obs = createObstacleEntity(
-                    newObstacleKind,
-                    (baseV?.x || 0) + 26,
-                    baseV?.z || 0,
-                    undefined,
-                    { heightM: rampHeightM }
-                  );
+                  const fwd = getVehicleForwardXZ(baseV?.yawRad ?? Math.PI / 2);
+                  const dropX = (baseV?.x || 0) + fwd.fx * 22;
+                  const dropZ = (baseV?.z || 0) + fwd.fz * 22;
+                  const obs = createObstacleEntity(newObstacleKind, dropX, dropZ, undefined, {
+                    heightM: rampHeightM,
+                    y: baseV?.y || 0,
+                    yawRad: newObstacleKind === 'ramp' ? (baseV?.yawRad ?? Math.PI / 2) - Math.PI / 2 : 0,
+                  });
                   return { ...w, obstacles: [...w.obstacles, obs] };
                 })
               }
@@ -1206,7 +1551,15 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
 
           <div className="text-[11px] text-slate-400 bg-slate-950/60 p-2 rounded-lg flex items-center justify-between">
             <span>Collisions Recorded: <strong className="text-rose-400">{world.collisionCount}</strong></span>
-            <span>Terrain Grip: <strong className="text-sky-400">{ENVIRONMENT_SURFACE_PROPERTIES[world.environment]?.frictionCoeff || 0.88} μ</strong></span>
+            <span>
+              Surface Friction:{' '}
+              <strong className="text-sky-400">
+                {(ROAD_SURFACE_PROPERTIES[activeVehicle?.surfaceType || 'asphalt']?.frictionCoeff ??
+                  ENVIRONMENT_SURFACE_PROPERTIES[world.environment]?.frictionCoeff ??
+                  0.88).toFixed(2)}{' '}
+                μ ({world.currentSurfaceLabel})
+              </strong>
+            </span>
           </div>
         </div>
       </div>

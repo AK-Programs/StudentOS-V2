@@ -54,6 +54,9 @@ export function serializeSlides(slides: Slide[]): Slide[] {
       ...(typeof ln.scaleY === 'number' ? { scaleY: ln.scaleY } : {}),
       ...(typeof ln.rotation === 'number' ? { rotation: ln.rotation } : {}),
       ...(typeof ln.tension === 'number' ? { tension: ln.tension } : {}),
+      ...(Array.isArray(ln.pressures) && ln.pressures.length > 0
+        ? { pressures: ln.pressures.map((p) => Number(p) || 0.5) }
+        : {}),
     })),
     shapes: (sl.shapes || []).map((sh) => {
       const { imageObj, ...rest } = sh;
@@ -225,6 +228,9 @@ export function validateAndParseWhiteboardFile(rawText: string): ValidationResul
             ...(typeof ln.scaleY === 'number' ? { scaleY: ln.scaleY } : {}),
             ...(typeof ln.rotation === 'number' ? { rotation: ln.rotation } : {}),
             ...(typeof ln.tension === 'number' ? { tension: ln.tension } : {}),
+            ...(Array.isArray(ln.pressures) && ln.pressures.length > 0
+              ? { pressures: ln.pressures.map((p: any) => Math.max(0.08, Math.min(1, Number(p) || 0.5))) }
+              : {}),
           });
         }
       }
