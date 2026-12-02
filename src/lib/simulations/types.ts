@@ -5,7 +5,7 @@
  * Shared Type Definitions for the Veylentra Simulation Laboratory (42+ STEM Simulations).
  */
 
-export type SimulationSubject = 'physics' | 'biology' | 'chemistry' | 'mathematics';
+export type SimulationSubject = 'physics' | 'biology' | 'chemistry' | 'mathematics' | 'history';
 
 export type SimulationDifficulty = 'Foundation' | 'Intermediate' | 'Advanced';
 

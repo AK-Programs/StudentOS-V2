@@ -623,8 +623,8 @@ export function lineSegmentIntersection(
   const denom = dx1 * dy2 - dy1 * dx2;
   if (Math.abs(denom) < 1e-9) return { intersects: false };
 
-  const s = ((p1.x - q1.x) * dy2 - (p1.y - q1.y) * dx2) / denom;
-  const t = ((p1.x - q1.x) * dy1 - (p1.y - q1.y) * dx1) / denom;
+  const s = ((q1.x - p1.x) * dy2 - (q1.y - p1.y) * dx2) / denom;
+  const t = ((q1.x - p1.x) * dy1 - (q1.y - p1.y) * dx1) / denom;
 
   if (s >= 0 && s <= 1 && t >= 0 && t <= 1) {
     return {
@@ -668,15 +668,61 @@ function getPolygonExtent(pts: Point2D[]): number {
   return Math.hypot(maxX - minX, maxY - minY);
 }
 
+function getPolygonBBoxArea(pts: Point2D[]): number {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return Math.max(0, maxX - minX) * Math.max(0, maxY - minY);
+}
+
+function closestPointOnSegment2D(p: Point2D, a: Point2D, b: Point2D): { point: Point2D; dist: number; t: number } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) {
+    return { point: { x: a.x, y: a.y }, dist: distance(p, a), t: 0 };
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  const proj = { x: a.x + t * dx, y: a.y + t * dy };
+  return { point: proj, dist: distance(p, proj), t };
+}
+
+function isValidLoopPolygon(poly: Point2D[]): boolean {
+  if (!poly || poly.length < 4) return false;
+  if (getPolygonExtent(poly) < 14) return false;
+  if (getPolygonBBoxArea(poly) < 160) return false;
+  return true;
+}
+
 /**
- * Detects whether a continuous lasso ray forms a closed region, including self-intersecting
- * figure-8 loops (where multiple lobes exist) using full continuous path closure under even-odd parity.
- * Does NOT discard earlier lobes on intermediate figure-8 crossings, and rejects unclosed scribbles.
+ * Tests whether a point lies inside any of the closed lasso polygons (even-odd per polygon).
+ */
+export function isPointInLassoPolygons(p: Point2D, polygonOrPolygons: Point2D[] | Point2D[][]): boolean {
+  if (!polygonOrPolygons || polygonOrPolygons.length === 0) return false;
+  if (Array.isArray(polygonOrPolygons[0])) {
+    for (const poly of polygonOrPolygons as Point2D[][]) {
+      if (isPointInPolygon(p, poly)) return true;
+    }
+    return false;
+  }
+  return isPointInPolygon(p, polygonOrPolygons as Point2D[]);
+}
+
+/**
+ * Detects whether a continuous lasso ray forms a closed region by:
+ * 1) Returning near the start point (preserving multi-lobe figure-8 loops),
+ * 2) Self-intersecting ANY earlier point/segment along the drawn path (trimming lead-in/trailing stems), or
+ * 3) Stopping within close proximity of ANY earlier point/segment along the already-drawn path.
+ * Supports multi-crossing figure-8 / chained loops under even-odd parity and rejects unclosed scribbles.
  */
 export function detectLassoLoop(
   rawPoints: number[],
   closeTolerancePx = 42
-): { isClosed: boolean; polygon: Point2D[] | null; loopStartIdx?: number } {
+): { isClosed: boolean; polygon: Point2D[] | null; polygons?: Point2D[][]; loopStartIdx?: number } {
   if (!rawPoints || rawPoints.length < 8) {
     return { isClosed: false, polygon: null };
   }
@@ -695,73 +741,245 @@ export function detectLassoLoop(
     return { isClosed: false, polygon: null };
   }
 
+  const cumLen: number[] = [0];
+  for (let i = 1; i < total; i++) {
+    cumLen.push(cumLen[i - 1] + distance(pts[i - 1], pts[i]));
+  }
+  if (cumLen[total - 1] < 36) {
+    return { isClosed: false, polygon: null };
+  }
+
   const firstPt = pts[0];
   const lastPt = pts[total - 1];
   const effectiveTol = Math.max(28, closeTolerancePx);
+  const segSnapTol = Math.max(24, Math.min(40, effectiveTol * 0.78));
 
-  // 1. Proximity return to start point: closes FULL continuous path (preserving all figure-8 lobes!)
-  const distToStart = distance(lastPt, firstPt);
-  if (distToStart <= effectiveTol && total >= 6) {
-    const poly = [...pts, { x: firstPt.x, y: firstPt.y }];
-    return { isClosed: true, polygon: poly, loopStartIdx: 0 };
-  }
-
-  // 2. Scan self-intersections along the stroke.
-  // Pick the EARLIEST earlier segment i crossed by a later non-adjacent segment j near/after loop completion
-  // so that if a user drew a figure-8 and closed back near the stem/second crossing, ALL enclosed lobes stay intact!
-  const intersections: Array<{ earlierIdx: number; laterIdx: number; point: Point2D }> = [];
+  // Collect all valid self-intersections along the path
+  const intersections: Array<{ earlierIdx: number; laterIdx: number; tEarlier: number; tLater: number; point: Point2D }> = [];
   for (let j = total - 2; j >= 2; j--) {
     const q1 = pts[j];
     const q2 = pts[j + 1];
     for (let i = 0; i <= j - 2; i++) {
+      // Skip near-adjacent noise (consecutive vertices intersecting due to zero-length micro-jitter)
+      if (j === i + 2 && distance(pts[i + 1], pts[j]) < 1.5) continue;
       const hit = lineSegmentIntersection(pts[i], pts[i + 1], q1, q2);
       if (hit.intersects && hit.point) {
-        intersections.push({ earlierIdx: i, laterIdx: j, point: hit.point });
+        intersections.push({
+          earlierIdx: i,
+          laterIdx: j,
+          tEarlier: hit.tP ?? 0,
+          tLater: hit.tQ ?? 0,
+          point: hit.point,
+        });
       }
     }
   }
 
-  if (intersections.length > 0) {
-    // Prefer the closure involving the latest stroke tail (largest laterIdx) back to the earliest matching start index,
-    // OR if >= 2 crossings exist (true figure-8!), see if start & end can bridge cleanly if within generous figure-8 proximity (75px)
-    if (intersections.length >= 2 && distToStart <= Math.max(effectiveTol * 1.65, 76)) {
+  // 1. Proximity return directly to start point (closes full continuous path & figure-8 returning to start)
+  const distToStart = distance(lastPt, firstPt);
+  if (distToStart <= effectiveTol && total >= 6) {
+    // Only use single-polygon start closure when path has <= 1 crossing (standard / bowtie figure-8)
+    if (intersections.length <= 1) {
       const poly = [...pts, { x: firstPt.x, y: firstPt.y }];
-      return { isClosed: true, polygon: poly, loopStartIdx: 0 };
-    }
-
-    // Otherwise check crossings near the end of the path (stem closure of a loop or full figure-8 back to stem)
-    const latestCrossing = intersections[0]; // intersections pushed in descending laterIdx
-    const spanFromCrossingToEnd = pts.length - 1 - latestCrossing.laterIdx;
-
-    if (spanFromCrossingToEnd <= Math.max(6, Math.floor(total * 0.25))) {
-      // Find the earliest earlierIdx that crossed near the end so intermediate lobes aren't clipped off
-      const nearEndHits = intersections.filter((h) => pts.length - 1 - h.laterIdx <= Math.max(6, Math.floor(total * 0.25)));
-      const best = nearEndHits.reduce((acc, cur) => (cur.earlierIdx < acc.earlierIdx ? cur : acc), latestCrossing);
-      const loopPoly: Point2D[] = [
-        best.point,
-        ...pts.slice(best.earlierIdx + 1, best.laterIdx + 1),
-        best.point,
-      ];
-      if (loopPoly.length >= 4 && getPolygonExtent(loopPoly) >= 14) {
-        return { isClosed: true, polygon: loopPoly, loopStartIdx: best.earlierIdx };
+      if (isValidLoopPolygon(poly)) {
+        return { isClosed: true, polygon: poly, polygons: [poly], loopStartIdx: 0 };
       }
     }
   }
 
-  // Open stroke / unclosed figure-8 stem that didn't close back -> do not erase
+  // 2. Self-intersection closure against ANY earlier segment along the drawn path
+  if (intersections.length > 0) {
+    const validLoops: Array<{
+      earlierIdx: number;
+      laterIdx: number;
+      point: Point2D;
+      poly: Point2D[];
+      span: number;
+    }> = [];
+
+    for (const hit of intersections) {
+      const arcSpan = cumLen[hit.laterIdx] - cumLen[hit.earlierIdx];
+      if (arcSpan < 28) continue;
+      const loopPoly: Point2D[] = [
+        hit.point,
+        ...pts.slice(hit.earlierIdx + 1, hit.laterIdx + 1),
+        hit.point,
+      ];
+      if (isValidLoopPolygon(loopPoly)) {
+        validLoops.push({
+          earlierIdx: hit.earlierIdx,
+          laterIdx: hit.laterIdx,
+          point: hit.point,
+          poly: loopPoly,
+          span: hit.laterIdx - hit.earlierIdx,
+        });
+      }
+    }
+
+    // Build clean chord-boundary lobes between consecutive crossings along the later trajectory
+    // so a second lobe exiting and re-entering an earlier lobe never cancels out in the overlap zone.
+    const sortedByLater = [...intersections].sort(
+      (a, b) => a.laterIdx - b.laterIdx || a.tLater - b.tLater
+    );
+    const chordPolys: Point2D[][] = [];
+    for (let k = 0; k < sortedByLater.length - 1; k++) {
+      const h1 = sortedByLater[k];
+      const h2 = sortedByLater[k + 1];
+      const outArc = cumLen[h2.laterIdx] - cumLen[h1.laterIdx];
+      if (outArc < 28) continue;
+
+      const boundaryBridge: Point2D[] = [];
+      if (h2.earlierIdx > h1.earlierIdx) {
+        for (let bi = h2.earlierIdx; bi >= h1.earlierIdx + 1; bi--) {
+          boundaryBridge.push(pts[bi]);
+        }
+      } else if (h1.earlierIdx > h2.earlierIdx) {
+        for (let bi = h2.earlierIdx + 1; bi <= h1.earlierIdx; bi++) {
+          boundaryBridge.push(pts[bi]);
+        }
+      }
+      const chordPoly: Point2D[] = [
+        h1.point,
+        ...pts.slice(h1.laterIdx + 1, h2.laterIdx + 1),
+        h2.point,
+        ...boundaryBridge,
+        h1.point,
+      ];
+      if (isValidLoopPolygon(chordPoly)) {
+        chordPolys.push(chordPoly);
+      }
+    }
+
+    if (validLoops.length > 0 || chordPolys.length > 0) {
+      // Pick smallest-span base cycles first so nested self-overlapping lobes aren't merged into cancelling loops
+      const sortedMinimal = [...validLoops].sort((a, b) => a.span - b.span || a.earlierIdx - b.earlierIdx);
+      const selectedPolys: Point2D[][] = [];
+      const coveredIntervals: Array<{ start: number; end: number }> = [];
+
+      const centroidOf = (poly: Point2D[]): Point2D => {
+        let sx = 0;
+        let sy = 0;
+        const n = poly.length > 1 && distance(poly[0], poly[poly.length - 1]) < 1 ? poly.length - 1 : poly.length;
+        for (let pi = 0; pi < n; pi++) {
+          sx += poly[pi].x;
+          sy += poly[pi].y;
+        }
+        return { x: sx / Math.max(1, n), y: sy / Math.max(1, n) };
+      };
+
+      const isSamePolygonRegion = (a: Point2D[], b: Point2D[]) => {
+        const ca = centroidOf(a);
+        const cb = centroidOf(b);
+        return distance(ca, cb) < 16 && Math.abs(getPolygonBBoxArea(a) - getPolygonBBoxArea(b)) < 400;
+      };
+
+      for (const candidate of sortedMinimal) {
+        const wrapsExisting = coveredIntervals.some(
+          (iv) => candidate.earlierIdx <= iv.start && candidate.laterIdx >= iv.end
+        );
+        if (wrapsExisting && chordPolys.length > 0) continue;
+
+        const isDuplicate = selectedPolys.some((existing) => isSamePolygonRegion(existing, candidate.poly));
+        if (!isDuplicate) {
+          selectedPolys.push(candidate.poly);
+          coveredIntervals.push({ start: candidate.earlierIdx, end: candidate.laterIdx });
+        }
+      }
+
+      for (const cp of chordPolys) {
+        const isDuplicate = selectedPolys.some((existing) => isSamePolygonRegion(existing, cp));
+        if (!isDuplicate) {
+          selectedPolys.push(cp);
+        }
+      }
+
+      if (selectedPolys.length === 0 && validLoops.length > 0) {
+        selectedPolys.push(validLoops[0].poly);
+      }
+
+      // Check if trailing tail ALSO snapped back to an earlier point after the last crossing
+      let bestTailSnap: { earlierIdx: number; point: Point2D; dist: number } | null = null;
+      const latestIntersectionIdx = sortedByLater[sortedByLater.length - 1].laterIdx;
+      if (total - 1 - latestIntersectionIdx >= 3) {
+        for (let i = 0; i <= latestIntersectionIdx; i++) {
+          const arcFromSnap = cumLen[total - 1] - cumLen[i + 1];
+          if (arcFromSnap < 40) continue;
+          const proj = closestPointOnSegment2D(lastPt, pts[i], pts[i + 1]);
+          if (proj.dist <= segSnapTol && (!bestTailSnap || proj.dist < bestTailSnap.dist)) {
+            bestTailSnap = { earlierIdx: i, point: proj.point, dist: proj.dist };
+          }
+        }
+        if (bestTailSnap) {
+          const snapPoly: Point2D[] = [bestTailSnap.point, ...pts.slice(bestTailSnap.earlierIdx + 1), bestTailSnap.point];
+          if (isValidLoopPolygon(snapPoly) && !chordPolys.length) {
+            selectedPolys.push(snapPoly);
+          }
+        }
+      }
+
+      const primaryPoly = selectedPolys[0];
+      const earliestIdx = validLoops.reduce((m, l) => Math.min(m, l.earlierIdx), 0);
+      return {
+        isClosed: true,
+        polygon: primaryPoly,
+        polygons: selectedPolys,
+        loopStartIdx: earliestIdx,
+      };
+    }
+  }
+
+  // 4. Tail proximity closure onto ANY earlier point/segment along the drawn path (no overshoot needed!)
+  let bestSegSnap: { earlierIdx: number; point: Point2D; dist: number; poly: Point2D[] } | null = null;
+  for (let i = 0; i <= total - 4; i++) {
+    const arcLenFromSeg = cumLen[total - 1] - cumLen[i + 1];
+    if (arcLenFromSeg < 42) continue;
+
+    const proj = closestPointOnSegment2D(lastPt, pts[i], pts[i + 1]);
+    if (proj.dist <= segSnapTol) {
+      const candidatePoly: Point2D[] = [proj.point, ...pts.slice(i + 1), proj.point];
+      if (isValidLoopPolygon(candidatePoly)) {
+        // Prefer closest distance, breaking ties in favor of earlier segment (larger enclosed region)
+        if (
+          !bestSegSnap ||
+          proj.dist < bestSegSnap.dist - 2 ||
+          (Math.abs(proj.dist - bestSegSnap.dist) <= 2 && i < bestSegSnap.earlierIdx)
+        ) {
+          bestSegSnap = { earlierIdx: i, point: proj.point, dist: proj.dist, poly: candidatePoly };
+        }
+      }
+    }
+  }
+
+  if (bestSegSnap) {
+    return {
+      isClosed: true,
+      polygon: bestSegSnap.poly,
+      polygons: [bestSegSnap.poly],
+      loopStartIdx: bestSegSnap.earlierIdx,
+    };
+  }
+
+  // Open stroke / unclosed curve -> do not erase
   return { isClosed: false, polygon: null };
 }
 
 /**
- * Cuts a line stroke with a closed polygon lasso using even-odd parity.
+ * Cuts a line stroke with one or more closed lasso polygons using even-odd parity.
  * Drops stroke segments inside enclosed regions and splits crossing strokes while preserving pressures.
  */
 export function cutStrokeWithLassoPolygon(
   strokePoints: number[],
-  polygon: Point2D[],
+  polygonOrPolygons: Point2D[] | Point2D[][],
   originalPressures?: number[]
 ): { modified: boolean; remainingPieces: number[][]; remainingPressures?: number[][] } {
-  if (!strokePoints || strokePoints.length < 2 || !polygon || polygon.length < 3) {
+  const polygons: Point2D[][] =
+    Array.isArray(polygonOrPolygons) && Array.isArray(polygonOrPolygons[0])
+      ? (polygonOrPolygons as Point2D[][])
+      : polygonOrPolygons && polygonOrPolygons.length >= 3
+      ? [polygonOrPolygons as Point2D[]]
+      : [];
+
+  if (!strokePoints || strokePoints.length < 2 || polygons.length === 0 || polygons[0].length < 3) {
     return {
       modified: false,
       remainingPieces: [strokePoints],
@@ -770,7 +988,7 @@ export function cutStrokeWithLassoPolygon(
   }
 
   if (strokePoints.length === 2) {
-    const isInside = isPointInPolygon({ x: strokePoints[0], y: strokePoints[1] }, polygon);
+    const isInside = isPointInLassoPolygons({ x: strokePoints[0], y: strokePoints[1] }, polygons);
     return {
       modified: isInside,
       remainingPieces: isInside ? [] : [strokePoints],
@@ -779,13 +997,16 @@ export function cutStrokeWithLassoPolygon(
   }
 
   const polyEdges: [Point2D, Point2D][] = [];
-  for (let i = 0; i < polygon.length - 1; i++) {
-    polyEdges.push([polygon[i], polygon[i + 1]]);
-  }
-  const firstV = polygon[0];
-  const lastV = polygon[polygon.length - 1];
-  if (Math.hypot(firstV.x - lastV.x, firstV.y - lastV.y) > 0.5) {
-    polyEdges.push([lastV, firstV]);
+  for (const polygon of polygons) {
+    if (polygon.length < 3) continue;
+    for (let i = 0; i < polygon.length - 1; i++) {
+      polyEdges.push([polygon[i], polygon[i + 1]]);
+    }
+    const firstV = polygon[0];
+    const lastV = polygon[polygon.length - 1];
+    if (Math.hypot(firstV.x - lastV.x, firstV.y - lastV.y) > 0.5) {
+      polyEdges.push([lastV, firstV]);
+    }
   }
 
   const hasPressures = Array.isArray(originalPressures) && originalPressures.length > 0;
@@ -851,7 +1072,7 @@ export function cutStrokeWithLassoPolygon(
         y: s1.y + tMid * (s2.y - s1.y),
       };
 
-      const isInside = isPointInPolygon(midPt, polygon);
+      const isInside = isPointInLassoPolygons(midPt, polygons);
       if (isInside) {
         anyModified = true;
         finishPiece();
@@ -894,9 +1115,9 @@ export function cutStrokeWithLassoPolygon(
  */
 export function applyClosedLoopLassoEraserToLines(
   lines: LineObj[],
-  polygon: Point2D[]
+  polygonOrPolygons: Point2D[] | Point2D[][]
 ): { updatedLines: LineObj[]; hasModified: boolean } {
-  if (!lines || lines.length === 0 || !polygon || polygon.length < 3) {
+  if (!lines || lines.length === 0 || !polygonOrPolygons || polygonOrPolygons.length === 0) {
     return { updatedLines: lines, hasModified: false };
   }
 
@@ -914,7 +1135,7 @@ export function applyClosedLoopLassoEraserToLines(
       ? (Math.abs(line.scaleX || 1) + Math.abs(line.scaleY || 1)) * 0.5
       : 1;
 
-    const cut = cutStrokeWithLassoPolygon(worldPoints, polygon, line.pressures);
+    const cut = cutStrokeWithLassoPolygon(worldPoints, polygonOrPolygons, line.pressures);
     if (!cut.modified) {
       newLines.push(line);
     } else {
@@ -943,5 +1164,6 @@ export function applyClosedLoopLassoEraserToLines(
 
   return { updatedLines: newLines, hasModified };
 }
+
 
 

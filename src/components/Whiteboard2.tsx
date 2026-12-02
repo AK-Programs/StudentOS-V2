@@ -33,6 +33,7 @@ import {
   doesCircleIntersectStroke,
   detectLassoLoop,
   isPointInPolygon,
+  isPointInLassoPolygons,
   applyClosedLoopLassoEraserToLines
 } from '../lib/whiteboardEraserGeometry';
 
@@ -2465,14 +2466,19 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
     const current = slides[activeSlideIdx];
     if (!current) return;
 
-    // Detect full closed loop including figure-8 & self-intersecting loops; reject unclosed strokes
+    // Detect full closed loop including figure-8 & mid-path closures; reject unclosed strokes
     const loopResult = detectLassoLoop(rayPts, Math.max(36, eraserSize));
-    if (!loopResult.isClosed || !loopResult.polygon || loopResult.polygon.length < 3) {
+    const closedPolys =
+      loopResult.polygons && loopResult.polygons.length > 0
+        ? loopResult.polygons
+        : loopResult.polygon && loopResult.polygon.length >= 3
+        ? [loopResult.polygon]
+        : [];
+    if (!loopResult.isClosed || closedPolys.length === 0) {
       return;
     }
 
-    const closedPoly = loopResult.polygon;
-    const { updatedLines, hasModified } = applyClosedLoopLassoEraserToLines(current.lines, closedPoly);
+    const { updatedLines, hasModified } = applyClosedLoopLassoEraserToLines(current.lines, closedPolys);
 
     const deletedNodeIds = new Set<string>();
     const afterShapes = current.shapes.filter((sh) => {
@@ -2486,10 +2492,10 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         { x: box.x + box.width * 0.25, y: box.y + box.height * 0.75 },
         { x: box.x + box.width * 0.75, y: box.y + box.height * 0.75 }
       ];
-      const centerHit = isPointInPolygon(probes[0], closedPoly);
+      const centerHit = isPointInLassoPolygons(probes[0], closedPolys);
       let insideProbes = 0;
       for (const p of probes) {
-        if (isPointInPolygon(p, closedPoly)) insideProbes += 1;
+        if (isPointInLassoPolygons(p, closedPolys)) insideProbes += 1;
       }
       const hit = centerHit || insideProbes >= 2;
       if (hit && sh.type === 'mindmap_node') deletedNodeIds.add(sh.id);
@@ -5300,8 +5306,14 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             )}
             {areaEraserRayPoints.length >= 8 && (() => {
               const loop = detectLassoLoop(areaEraserRayPoints, Math.max(36, eraserSize));
-              if (loop.isClosed && loop.polygon && loop.polygon.length >= 3) {
-                const poly = loop.polygon;
+              const polys =
+                loop.polygons && loop.polygons.length > 0
+                  ? loop.polygons
+                  : loop.polygon && loop.polygon.length >= 3
+                  ? [loop.polygon]
+                  : [];
+              if (loop.isClosed && polys.length > 0) {
+                const poly = polys[0];
                 const polyFlat = poly.flatMap(p => [p.x, p.y]);
                 return (
                   <Line
@@ -5313,17 +5325,20 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
                     sceneFunc={(ctx: any, shape: any) => {
                       const nativeCtx = ctx._context || ctx;
                       nativeCtx.save();
-                      nativeCtx.beginPath();
-                      nativeCtx.moveTo(poly[0].x, poly[0].y);
-                      for (let i = 1; i < poly.length; i++) {
-                        nativeCtx.lineTo(poly[i].x, poly[i].y);
+                      for (const lp of polys) {
+                        if (lp.length < 3) continue;
+                        nativeCtx.beginPath();
+                        nativeCtx.moveTo(lp[0].x, lp[0].y);
+                        for (let i = 1; i < lp.length; i++) {
+                          nativeCtx.lineTo(lp[i].x, lp[i].y);
+                        }
+                        nativeCtx.closePath();
+                        nativeCtx.fillStyle = 'rgba(251, 113, 133, 0.24)';
+                        nativeCtx.fill('evenodd');
+                        nativeCtx.lineWidth = shape.strokeWidth() || 2;
+                        nativeCtx.strokeStyle = shape.stroke() || '#f43f5e';
+                        nativeCtx.stroke();
                       }
-                      nativeCtx.closePath();
-                      nativeCtx.fillStyle = 'rgba(251, 113, 133, 0.24)';
-                      nativeCtx.fill('evenodd');
-                      nativeCtx.lineWidth = shape.strokeWidth() || 2;
-                      nativeCtx.strokeStyle = shape.stroke() || '#f43f5e';
-                      nativeCtx.stroke();
                       nativeCtx.restore();
                     }}
                     listening={false}

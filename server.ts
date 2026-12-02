@@ -4390,7 +4390,9 @@ function repairTruncatedStrokesJson(raw: string): any {
 app.post('/api/ai/magic-draw', async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   try {
-    const { prompt: userPrompt, mode } = req.body || {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const userPrompt = body.prompt ?? body.query ?? body.text ?? '';
+    const mode = body.mode;
     if (!userPrompt || !String(userPrompt).trim()) {
       return res.status(400).json({ success: false, error: 'Prompt is required' });
     }
@@ -4431,10 +4433,9 @@ Return ONLY valid JSON:
 
     const fullPrompt = `Accurately draw educational diagram: "${trimmedPrompt}"`;
 
-
     const parseStrokesJson = (rawText: string) => {
       if (!rawText) return null;
-      let cleaned = rawText.trim();
+      let cleaned = String(rawText).replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
       const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
       if (fenced?.[1]) cleaned = fenced[1].trim();
       const objMatch = cleaned.match(/\{[\s\S]*"strokes"[\s\S]*\}/);
@@ -4443,7 +4444,7 @@ Return ONLY valid JSON:
         const parsed = JSON.parse(cleaned);
         if (parsed && Array.isArray(parsed.strokes) && parsed.strokes.length >= 1) return parsed;
       } catch {
-        const repaired = repairTruncatedStrokesJson(rawText);
+        const repaired = repairTruncatedStrokesJson(cleaned);
         if (repaired && Array.isArray(repaired.strokes) && repaired.strokes.length >= 1) return repaired;
       }
       return null;
@@ -4451,19 +4452,17 @@ Return ONLY valid JSON:
 
     const targets: Array<{ override: string; maxTokens: number; timeoutMs: number; maxAttempts: number }> = [];
     if (getGroqApiKey()) {
-      targets.push({ override: 'groq/qwen/qwen3.8-27b', maxTokens: 1100, timeoutMs: 28000, maxAttempts: 1 });
+      targets.push({ override: 'groq/qwen/qwen3.8-27b', maxTokens: 1600, timeoutMs: 24000, maxAttempts: 1 });
+      targets.push({ override: 'groq/meta-llama/llama-4-scout-17b-16e-instruct', maxTokens: 1600, timeoutMs: 24000, maxAttempts: 1 });
     }
     if (getZaiApiKey()) {
-      targets.push({ override: `zai/${ZAI_SECONDARY_MODEL_ID}`, maxTokens: 1100, timeoutMs: 65000, maxAttempts: 1 });
-    }
-    if (getGroqApiKey()) {
-      targets.push({ override: 'groq/llama-3.3-70b-versatile', maxTokens: 1200, timeoutMs: 30000, maxAttempts: 1 });
+      targets.push({ override: `zai/${ZAI_SECONDARY_MODEL_ID}`, maxTokens: 1800, timeoutMs: 55000, maxAttempts: 1 });
     }
 
     if (targets.length === 0) {
-      return res.status(500).json({
+      return res.status(503).json({
         success: false,
-        error: 'Magic Pen requires GROQ_API_KEY or ZAI_API_KEY to be configured on the server.'
+        error: 'Magic Pen AI service is not configured on the server (missing GROQ_API_KEY or ZAI_API_KEY).'
       });
     }
 
@@ -5118,7 +5117,7 @@ app.post('/api/simulation-requests', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Simulation topic is required.' });
   }
 
-  const allowedSubjects = new Set(['physics', 'biology', 'chemistry', 'mathematics', 'other']);
+  const allowedSubjects = new Set(['physics', 'biology', 'chemistry', 'mathematics', 'history', 'other']);
   const cleanSubject = allowedSubjects.has(String(subjectArea).toLowerCase()) ? String(subjectArea).toLowerCase() : 'other';
   const now = new Date().toISOString();
   const created = {
@@ -5191,6 +5190,224 @@ app.post('/api/simulation-requests', async (req, res) => {
   } catch {}
 
   return res.json({ success: true, request: created, message: `Simulation request for "${created.topic}" saved.` });
+});
+
+// History Time Travel AI Guide Endpoint — Historically Grounded & Evidence-Honest
+app.post('/api/ai/history-guide', async (req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const civilization = String(body.civilization || 'Indus Valley Civilization').trim().slice(0, 120);
+    const siteId = String(body.siteId || '').trim().slice(0, 80);
+    const siteName = String(body.siteName || siteId || 'Indus Settlement').trim().slice(0, 120);
+    const period = String(body.period || 'mature').trim().slice(0, 40);
+    const periodLabel = String(body.periodLabel || period).trim().slice(0, 100);
+    const observationPoint = String(body.observationPoint || '').trim().slice(0, 160);
+    const historicalNotes = String(body.historicalNotes || '').trim().slice(0, 1400);
+    const studentLevel = String(body.studentLevel || 'high_school').trim().slice(0, 40);
+    const question = String(body.question || '').trim();
+
+    if (!siteId || !question) {
+      return res.status(400).json({ success: false, error: 'siteId and question are required.' });
+    }
+    if (question.length > 800) {
+      return res.status(400).json({ success: false, error: 'Question must be 800 characters or less.' });
+    }
+
+    const selObj = body.selectedObject && typeof body.selectedObject === 'object' ? body.selectedObject : null;
+    const objContext = selObj
+      ? `Selected Feature/Object: ${String(selObj.name || '').slice(0, 120)} (${String(selObj.category || '').slice(0, 80)})
+Evidence Status: ${String(selObj.evidenceStatus || 'unknown').slice(0, 60)}
+Function Summary: ${String(selObj.functionSummary || '').slice(0, 400)}
+Materials: ${String(selObj.materialAndConstruction || '').slice(0, 350)}
+Evidence Note: ${String(selObj.evidenceNote || '').slice(0, 400)}`
+      : 'Selected Feature/Object: General settlement vista';
+
+    const levelGuidance =
+      studentLevel === 'middle_school'
+        ? 'Use clear, engaging plain language suitable for ages 11-14 with short concrete examples.'
+        : studentLevel === 'university'
+        ? 'Provide rigorous archaeological precision citing spatial layout, stratigraphy/chronology, material culture, and historiography where relevant.'
+        : 'Use clear, well-structured high-school curriculum language suitable for classes 9-12.';
+
+    const systemInstruction = `You are the Veylentra History Time Travel Guide for ${civilization}.
+STRICT ARCHAEOLOGICAL RULES:
+1. Distinguish clearly between:
+   - Archaeologically Supported facts (excavated bricks, drains, weights, artifacts, site plans)
+   - Historically Informed Reconstruction (educational visualizations of roofs, clothing, daily craft workflows)
+   - Uncertain or Scholarly Debate (political structure, religious rituals, decline causes, Lothal basin dockyard vs freshwater tank debate)
+2. NEVER invent a translation or phonetic reading of the Indus script. Explicitly state that the Indus script remains undeciphered (short sign sequences, not bilingual texts).
+3. NEVER invent fictional personal biographies, royal dynasties, or kings.
+4. For lightly excavated or frontier sites (e.g., Ganweriwala, Sutkagendor, Manda, Alamgirpur, Daimabad), acknowledge limited horizontal excavation honestly.
+5. ${levelGuidance}
+Keep response focused (3 short paragraphs or labeled bullets max, ~140-220 words). Plain readable text only.`;
+
+    const prompt = `Settlement: ${siteName} (id: ${siteId})
+Chronological Phase: ${periodLabel}
+Observation Point: ${observationPoint || 'Overview'}
+${objContext}
+Context Notes: ${historicalNotes || 'Standard Harappan archaeological context'}
+
+Student Question: ${question}`;
+
+    const targets: Array<{ override: string; timeoutMs: number; maxTokens: number }> = [];
+    if (getGroqApiKey()) {
+      targets.push({ override: 'groq/qwen/qwen3.8-27b', timeoutMs: 22000, maxTokens: 480 });
+      targets.push({ override: 'groq/meta-llama/llama-4-scout-17b-16e-instruct', timeoutMs: 22000, maxTokens: 480 });
+    }
+    if (getZaiApiKey()) {
+      targets.push({ override: `zai/${ZAI_SECONDARY_MODEL_ID}`, timeoutMs: 55000, maxTokens: 600 });
+    }
+
+    if (targets.length === 0) {
+      return res.status(503).json({
+        success: false,
+        error: 'History AI Guide is not configured on the server (missing GROQ_API_KEY or ZAI_API_KEY).'
+      });
+    }
+
+    const errors: string[] = [];
+    for (const t of targets) {
+      try {
+        const aiOut = await generateAICompletionWithTelemetry({
+          systemInstruction,
+          prompt,
+          temperature: 0.25,
+          maxTokens: t.maxTokens,
+          timeoutMs: t.timeoutMs,
+          maxAttempts: 1,
+          taskType: 'chat',
+          endpointName: 'HistoryGuide',
+          modelOverride: t.override,
+        });
+        const cleanAnswer = String(aiOut.text || '')
+          .replace(/<think>[\s\S]*?<\/think>/gi, '')
+          .trim();
+        if (cleanAnswer.length >= 20) {
+          return res.status(200).json({
+            success: true,
+            answer: cleanAnswer,
+            siteId,
+            period,
+            providerUsed: aiOut.telemetry.providerUsed,
+            modelUsed: aiOut.telemetry.modelUsed,
+          });
+        }
+        errors.push(`${t.override}: empty response`);
+      } catch (err: any) {
+        errors.push(`${t.override}: ${err?.message || 'failed'}`);
+      }
+    }
+
+    return res.status(502).json({
+      success: false,
+      error: `History Guide failed: ${errors.join(' | ')}`
+    });
+  } catch (err: any) {
+    return res.status(Number(err?.status) || 502).json({
+      success: false,
+      error: err?.message || 'History Guide request failed.'
+    });
+  }
+});
+
+// History Time Travel Discovery Journal & Quiz Progress Persistence
+const memoryHistoryProgress = new Map<string, any>();
+
+app.get('/api/history/progress', async (req, res) => {
+  const actor: any = await resolveWhiteboardRequestActor(req);
+  const civId = String(req.query.civilizationId || 'indus-valley-civilization')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64) || 'indus-valley-civilization';
+  const ownerId = actor?.id ? String(actor.id).replace(/[^a-zA-Z0-9_@.-]/g, '').slice(0, 96) : 'guest';
+  const rowId = `__history_progress_${civId}_${ownerId}__`;
+
+  let stored = memoryHistoryProgress.get(rowId) || null;
+  try {
+    const cfg = getSupabaseServerConfig();
+    if (cfg.url && cfg.key) {
+      const r = await supabaseFetchWithAnonRetry(
+        `${cfg.url}/rest/v1/global_data?id=eq.${encodeURIComponent(rowId)}&select=*&limit=1`,
+        { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }
+      ).catch(() => null);
+      if (r?.ok) {
+        const rows = await r.json().catch(() => []);
+        if (Array.isArray(rows) && rows[0]?.data) {
+          stored = rows[0].data;
+          memoryHistoryProgress.set(rowId, stored);
+        }
+      }
+    }
+  } catch {}
+
+  return res.json({
+    success: true,
+    ownerId,
+    progress: stored,
+  });
+});
+
+app.post('/api/history/progress', async (req, res) => {
+  const actor: any = await resolveWhiteboardRequestActor(req);
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const progress = body.progress && typeof body.progress === 'object' ? body.progress : null;
+  if (!progress || !progress.civilizationId) {
+    return res.status(400).json({ success: false, error: 'Valid progress payload is required.' });
+  }
+
+  const civId = String(progress.civilizationId)
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 64) || 'indus-valley-civilization';
+  const ownerId = actor?.id ? String(actor.id).replace(/[^a-zA-Z0-9_@.-]/g, '').slice(0, 96) : 'guest';
+  const rowId = `__history_progress_${civId}_${ownerId}__`;
+  const now = new Date().toISOString();
+
+  const sanitized = {
+    civilizationId: civId,
+    visitedSiteIds: Array.isArray(progress.visitedSiteIds) ? progress.visitedSiteIds.slice(0, 50).map(String) : [],
+    inspectedObjectIds: Array.isArray(progress.inspectedObjectIds) ? progress.inspectedObjectIds.slice(0, 200).map(String) : [],
+    talkedCharacterIds: Array.isArray(progress.talkedCharacterIds) ? progress.talkedCharacterIds.slice(0, 100).map(String) : [],
+    completedPeriods: Array.isArray(progress.completedPeriods) ? progress.completedPeriods.slice(0, 10).map(String) : [],
+    quizAnswers: progress.quizAnswers && typeof progress.quizAnswers === 'object' ? progress.quizAnswers : {},
+    notesCount: Number(progress.notesCount || 0),
+    updatedAt: now,
+  };
+
+  memoryHistoryProgress.set(rowId, sanitized);
+
+  try {
+    const cfg = getSupabaseServerConfig();
+    if (cfg.url && cfg.key) {
+      const upRes = await supabaseFetchWithAnonRetry(`${cfg.url}/rest/v1/global_data?on_conflict=id`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.key,
+          Authorization: `Bearer ${cfg.key}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates',
+        },
+        body: JSON.stringify({
+          id: rowId,
+          data: sanitized,
+          updated_at: now,
+        }),
+      }).catch(() => null);
+      if (upRes && !upRes.ok) {
+        const errTxt = await upRes.text().catch(() => '');
+        return res.status(502).json({
+          success: false,
+          error: `Failed to persist history progress: HTTP ${upRes.status} ${errTxt.slice(0, 160)}`,
+        });
+      }
+    }
+  } catch (err: any) {
+    return res.status(502).json({
+      success: false,
+      error: err?.message || 'Failed to persist history progress.',
+    });
+  }
+
+  return res.json({ success: true, ownerId, progress: sanitized });
 });
 
 // Controlled Server-Side Web Search Endpoint

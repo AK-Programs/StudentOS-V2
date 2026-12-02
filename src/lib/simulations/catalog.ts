@@ -48,6 +48,14 @@ export const SIMULATION_SUBJECT_META: Record<
     badgeBg: 'bg-violet-500/15 border-violet-500/35 text-violet-300',
     gradientFrom: 'from-violet-500/20',
   },
+  history: {
+    label: 'History — Time Travel',
+    tagline: 'Travel through civilizations and explore the past in 3D',
+    countLabel: 'Indus Valley (14 Sites)',
+    accentClass: 'text-orange-300',
+    badgeBg: 'bg-orange-500/15 border-orange-500/35 text-orange-300',
+    gradientFrom: 'from-orange-500/20',
+  },
 };
 
 export const SIMULATION_CATALOG: SimulationDefinition[] = [
@@ -897,15 +905,35 @@ export const SIMULATION_CATALOG: SimulationDefinition[] = [
       { key: 'm11', label: 'Matrix m₂₂ (ĵ_y)', type: 'range', min: -2.5, max: 2.5, step: 0.1, defaultValue: 1.1 },
     ],
   },
+  // ===================== HISTORY — TIME TRAVEL =====================
+  {
+    id: 'indus-valley-civilization',
+    subject: 'history',
+    category: 'Ancient Civilizations · 3300–1300 BCE',
+    title: 'Indus Valley Civilization — Time Travel Explorer',
+    shortDescription: 'Journey across 14 archaeological settlements from Early to Late Harappan periods with guided 3D reconstructions, trade routes, craft workshops, and evidence-graded inquiry.',
+    difficulty: 'Intermediate',
+    featured: true,
+    popularScore: 98,
+    is3D: true,
+    badgeText: 'Time Travel 3D',
+    formulas: ['Standardized Brick Ratio 1 : 2 : 4', 'Early (3300–2600 BCE) → Mature (2600–1900 BCE) → Late (1900–1300 BCE)'],
+    assumptions: [
+      'Visually separates Archaeologically Supported remains from Historically Informed Reconstructions and Debated interpretations.',
+      'Indus script signs remain undeciphered; seals and the Dholavira signboard are presented honestly without fabricated translations.',
+      'Lothal basin function is shown with balanced evidence for both tidal dockyard and reservoir hypotheses.',
+    ],
+    parameters: [],
+  },
 ];
 
 export const POPULAR_SIMULATION_IDS = [
+  'indus-valley-civilization',
   'vehicle-motion-dynamics',
   'periodic-table',
   'human-heart',
   'projectile-motion',
   'trigonometry-visualizer',
-  'acids-bases-ph',
 ];
 
 export function getSimulationById(id: string): SimulationDefinition | undefined {
@@ -937,5 +965,17 @@ export function evaluateSimulationFrame(
   if (sim.subject === 'physics') return evaluatePhysicsSimulation(simId, params, timeSec);
   if (sim.subject === 'biology') return evaluateBiologySimulation(simId, params, timeSec);
   if (sim.subject === 'chemistry') return evaluateChemistrySimulation(simId, params, timeSec);
+  if (sim.subject === 'history') {
+    return {
+      readouts: [
+        { label: 'Civilization', value: 'Indus Valley', accent: 'amber' },
+        { label: 'Sites', value: '14 Settlements', accent: 'sky' },
+        { label: 'Timeline', value: '3300–1300 BCE', accent: 'indigo' },
+      ],
+      charts: [],
+      visualState: {},
+      statusSummary: 'Guided Historical Time Travel Simulation (Archaeologically Grounded)',
+    };
+  }
   return evaluateMathematicsSimulation(simId, params, timeSec);
 }

@@ -77,6 +77,13 @@ interface VehicleMotion3DStageProps {
   onCaptureSnapshot?: (dataUrl: string) => void;
 }
 
+const NO_CALLOUT_CONTROL_STYLE: React.CSSProperties = {
+  touchAction: 'none',
+  userSelect: 'none',
+  WebkitUserSelect: 'none',
+  WebkitTouchCallout: 'none',
+};
+
 interface VisualVehicleEntry {
   group: THREE.Group;
   rig: CalibratedVehicleRig | null;
@@ -653,15 +660,17 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
     });
   }, [applyDriveControlState]);
 
-  // Safety release on window blur / visibility change / mobile interruptions
+  // Safety release on window blur / visibility change / pagehide / mobile interruptions
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) releaseAllDriveControls();
     };
     window.addEventListener('blur', releaseAllDriveControls);
+    window.addEventListener('pagehide', releaseAllDriveControls);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('blur', releaseAllDriveControls);
+      window.removeEventListener('pagehide', releaseAllDriveControls);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [releaseAllDriveControls]);
@@ -1222,59 +1231,106 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
         <div
           onPointerDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
-          className="absolute bottom-3 left-3 flex items-end gap-2 touch-none pointer-events-auto"
-          style={{ touchAction: 'none' }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          className="absolute bottom-3 left-3 flex items-end gap-2 touch-none pointer-events-auto select-none"
+          style={NO_CALLOUT_CONTROL_STYLE}
         >
           {!isTrain && (
-            <div className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-950/85 backdrop-blur-md border border-slate-700/80 shadow-xl">
+            <div
+              className="flex items-center gap-1.5 p-1.5 rounded-2xl bg-slate-950/85 backdrop-blur-md border border-slate-700/80 shadow-xl select-none"
+              style={NO_CALLOUT_CONTROL_STYLE}
+            >
               <button
                 type="button"
                 aria-label="Steer Left"
-                onPointerDown={(e) => {
+                draggable={false}
+                onContextMenu={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
-                  (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                }}
+                onDragStart={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                  } catch {}
                   if (!running) onToggleRunning();
                   applyDriveControlState({ steerLeftHold: true, steerRightHold: false });
                 }}
                 onPointerUp={(e) => {
                   e.stopPropagation();
+                  try {
+                    if ((e.currentTarget as HTMLElement).hasPointerCapture?.(e.pointerId)) {
+                      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                    }
+                  } catch {}
                   applyDriveControlState({ steerLeftHold: false });
                 }}
-                onPointerCancel={() => applyDriveControlState({ steerLeftHold: false })}
-                onPointerLeave={() => applyDriveControlState({ steerLeftHold: false })}
-                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-xl border-2 flex flex-col items-center justify-center font-bold transition-colors cursor-pointer touch-none ${
+                onPointerCancel={(e) => {
+                  e.stopPropagation();
+                  applyDriveControlState({ steerLeftHold: false });
+                }}
+                onLostPointerCapture={() => applyDriveControlState({ steerLeftHold: false })}
+                style={NO_CALLOUT_CONTROL_STYLE}
+                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-xl border-2 flex flex-col items-center justify-center font-bold transition-colors cursor-pointer touch-none select-none ${
                   uiDriveState.steerLeftHold
                     ? 'bg-sky-500 border-white text-white scale-95'
                     : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                <ArrowLeft className="w-5 h-5" />
-                <span className="text-[9px] uppercase">Left</span>
+                <ArrowLeft className="w-5 h-5 pointer-events-none" />
+                <span className="text-[9px] uppercase pointer-events-none select-none" style={NO_CALLOUT_CONTROL_STYLE}>
+                  Left
+                </span>
               </button>
 
               <button
                 type="button"
                 aria-label="Steer Right"
-                onPointerDown={(e) => {
+                draggable={false}
+                onContextMenu={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
-                  (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                }}
+                onDragStart={(e) => e.preventDefault()}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  try {
+                    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                  } catch {}
                   if (!running) onToggleRunning();
                   applyDriveControlState({ steerRightHold: true, steerLeftHold: false });
                 }}
                 onPointerUp={(e) => {
                   e.stopPropagation();
+                  try {
+                    if ((e.currentTarget as HTMLElement).hasPointerCapture?.(e.pointerId)) {
+                      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                    }
+                  } catch {}
                   applyDriveControlState({ steerRightHold: false });
                 }}
-                onPointerCancel={() => applyDriveControlState({ steerRightHold: false })}
-                onPointerLeave={() => applyDriveControlState({ steerRightHold: false })}
-                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-xl border-2 flex flex-col items-center justify-center font-bold transition-colors cursor-pointer touch-none ${
+                onPointerCancel={(e) => {
+                  e.stopPropagation();
+                  applyDriveControlState({ steerRightHold: false });
+                }}
+                onLostPointerCapture={() => applyDriveControlState({ steerRightHold: false })}
+                style={NO_CALLOUT_CONTROL_STYLE}
+                className={`w-13 h-13 sm:w-14 sm:h-14 rounded-xl border-2 flex flex-col items-center justify-center font-bold transition-colors cursor-pointer touch-none select-none ${
                   uiDriveState.steerRightHold
                     ? 'bg-sky-500 border-white text-white scale-95'
                     : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                <ArrowRight className="w-5 h-5" />
-                <span className="text-[9px] uppercase">Right</span>
+                <ArrowRight className="w-5 h-5 pointer-events-none" />
+                <span className="text-[9px] uppercase pointer-events-none select-none" style={NO_CALLOUT_CONTROL_STYLE}>
+                  Right
+                </span>
               </button>
             </div>
           )}
@@ -1282,26 +1338,48 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
           <button
             type="button"
             aria-label="Hold Brake"
-            onPointerDown={(e) => {
+            draggable={false}
+            onContextMenu={(e) => {
+              e.preventDefault();
               e.stopPropagation();
-              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            }}
+            onDragStart={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+              } catch {}
               if (!running) onToggleRunning();
               applyDriveControlState({ brakeHold: true });
             }}
             onPointerUp={(e) => {
               e.stopPropagation();
+              try {
+                if ((e.currentTarget as HTMLElement).hasPointerCapture?.(e.pointerId)) {
+                  (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                }
+              } catch {}
               applyDriveControlState({ brakeHold: false });
             }}
-            onPointerCancel={() => applyDriveControlState({ brakeHold: false })}
-            onPointerLeave={() => applyDriveControlState({ brakeHold: false })}
-            className={`px-3.5 h-14 rounded-2xl border-2 font-bold text-xs flex flex-col items-center justify-center shadow-xl cursor-pointer touch-none ${
+            onPointerCancel={(e) => {
+              e.stopPropagation();
+              applyDriveControlState({ brakeHold: false });
+            }}
+            onLostPointerCapture={() => applyDriveControlState({ brakeHold: false })}
+            style={NO_CALLOUT_CONTROL_STYLE}
+            className={`px-3.5 h-14 rounded-2xl border-2 font-bold text-xs flex flex-col items-center justify-center shadow-xl cursor-pointer touch-none select-none ${
               uiDriveState.brakeHold
                 ? 'bg-rose-600 border-white text-white scale-95'
                 : 'bg-slate-950/85 border-rose-500/50 text-rose-300 hover:bg-rose-600/30'
             }`}
           >
-            <span>BRAKE</span>
-            <span className="text-[9px] opacity-80">Hold</span>
+            <span className="pointer-events-none select-none" style={NO_CALLOUT_CONTROL_STYLE}>
+              BRAKE
+            </span>
+            <span className="text-[9px] opacity-80 pointer-events-none select-none" style={NO_CALLOUT_CONTROL_STYLE}>
+              Hold
+            </span>
           </button>
         </div>
 
@@ -1310,59 +1388,103 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
           data-testid="mobile-drive-rocker"
           onPointerDown={(e) => e.stopPropagation()}
           onTouchStart={(e) => e.stopPropagation()}
-          className="absolute bottom-3 right-3 flex flex-col gap-1.5 p-1.5 rounded-2xl bg-slate-950/90 backdrop-blur-md border border-slate-700/80 shadow-2xl touch-none pointer-events-auto"
-          style={{ touchAction: 'none' }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          className="absolute bottom-3 right-3 flex flex-col gap-1.5 p-1.5 rounded-2xl bg-slate-950/90 backdrop-blur-md border border-slate-700/80 shadow-2xl touch-none pointer-events-auto select-none"
+          style={NO_CALLOUT_CONTROL_STYLE}
         >
           <button
             type="button"
             aria-label="Drive Forward"
             data-testid="drive-forward-btn"
-            onPointerDown={(e) => {
+            draggable={false}
+            onContextMenu={(e) => {
+              e.preventDefault();
               e.stopPropagation();
-              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            }}
+            onDragStart={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+              } catch {}
               if (!running) onToggleRunning();
               applyDriveControlState({ forwardHold: true, reverseHold: false });
             }}
             onPointerUp={(e) => {
               e.stopPropagation();
+              try {
+                if ((e.currentTarget as HTMLElement).hasPointerCapture?.(e.pointerId)) {
+                  (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                }
+              } catch {}
               applyDriveControlState({ forwardHold: false });
             }}
-            onPointerCancel={() => applyDriveControlState({ forwardHold: false })}
-            onPointerLeave={() => applyDriveControlState({ forwardHold: false })}
-            className={`w-20 h-14 sm:w-24 sm:h-16 rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 font-extrabold transition-colors cursor-pointer touch-none ${
+            onPointerCancel={(e) => {
+              e.stopPropagation();
+              applyDriveControlState({ forwardHold: false });
+            }}
+            onLostPointerCapture={() => applyDriveControlState({ forwardHold: false })}
+            style={NO_CALLOUT_CONTROL_STYLE}
+            className={`w-20 h-14 sm:w-24 sm:h-16 rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 font-extrabold transition-colors cursor-pointer touch-none select-none ${
               uiDriveState.forwardHold
                 ? 'bg-emerald-500 border-white text-slate-950 shadow-lg scale-95'
                 : 'bg-emerald-600/25 border-emerald-400/60 text-emerald-200 hover:bg-emerald-600/40'
             }`}
           >
-            <ArrowUp className="w-6 h-6 stroke-[2.75]" />
-            <span className="text-[10px] uppercase tracking-wider">Forward</span>
+            <ArrowUp className="w-6 h-6 stroke-[2.75] pointer-events-none" />
+            <span className="text-[10px] uppercase tracking-wider pointer-events-none select-none" style={NO_CALLOUT_CONTROL_STYLE}>
+              Forward
+            </span>
           </button>
 
           <button
             type="button"
             aria-label="Drive Reverse"
             data-testid="drive-reverse-btn"
-            onPointerDown={(e) => {
+            draggable={false}
+            onContextMenu={(e) => {
+              e.preventDefault();
               e.stopPropagation();
-              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            }}
+            onDragStart={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+              } catch {}
               if (!running) onToggleRunning();
               applyDriveControlState({ reverseHold: true, forwardHold: false });
             }}
             onPointerUp={(e) => {
               e.stopPropagation();
+              try {
+                if ((e.currentTarget as HTMLElement).hasPointerCapture?.(e.pointerId)) {
+                  (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                }
+              } catch {}
               applyDriveControlState({ reverseHold: false });
             }}
-            onPointerCancel={() => applyDriveControlState({ reverseHold: false })}
-            onPointerLeave={() => applyDriveControlState({ reverseHold: false })}
-            className={`w-20 h-14 sm:w-24 sm:h-16 rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 font-extrabold transition-colors cursor-pointer touch-none ${
+            onPointerCancel={(e) => {
+              e.stopPropagation();
+              applyDriveControlState({ reverseHold: false });
+            }}
+            onLostPointerCapture={() => applyDriveControlState({ reverseHold: false })}
+            style={NO_CALLOUT_CONTROL_STYLE}
+            className={`w-20 h-14 sm:w-24 sm:h-16 rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 font-extrabold transition-colors cursor-pointer touch-none select-none ${
               uiDriveState.reverseHold
                 ? 'bg-amber-500 border-white text-slate-950 shadow-lg scale-95'
                 : 'bg-amber-600/25 border-amber-400/60 text-amber-200 hover:bg-amber-600/40'
             }`}
           >
-            <ArrowDown className="w-6 h-6 stroke-[2.75]" />
-            <span className="text-[10px] uppercase tracking-wider">Reverse</span>
+            <ArrowDown className="w-6 h-6 stroke-[2.75] pointer-events-none" />
+            <span className="text-[10px] uppercase tracking-wider pointer-events-none select-none" style={NO_CALLOUT_CONTROL_STYLE}>
+              Reverse
+            </span>
           </button>
         </div>
       </div>

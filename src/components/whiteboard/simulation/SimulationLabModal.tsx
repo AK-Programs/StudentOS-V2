@@ -22,7 +22,8 @@ import {
   ArrowLeft,
   PlusCircle,
   CheckCircle2,
-  Send
+  Send,
+  Hourglass
 } from 'lucide-react';
 import {
   SIMULATION_CATALOG,
@@ -50,6 +51,7 @@ const SUBJECT_ICONS: Record<SimulationSubject, React.ReactNode> = {
   biology: <Dna className="w-6 h-6 text-emerald-400" />,
   chemistry: <Atom className="w-6 h-6 text-amber-400" />,
   mathematics: <Calculator className="w-6 h-6 text-violet-400" />,
+  history: <Hourglass className="w-6 h-6 text-orange-400" />,
 };
 
 export const SimulationLabModal: React.FC<SimulationLabModalProps> = ({
@@ -211,7 +213,7 @@ export const SimulationLabModal: React.FC<SimulationLabModalProps> = ({
                 </h2>
                 <p className="text-xs text-slate-400 truncate">
                   {view === 'home'
-                    ? '42 Real-Time Interactive STEM Simulations (Physics · Biology · Chemistry · Mathematics)'
+                    ? '43 Real-Time Interactive Labs (Physics · Biology · Chemistry · Mathematics · History Time Travel)'
                     : SIMULATION_SUBJECT_META[activeSubject].tagline}
                 </p>
               </div>
@@ -287,35 +289,50 @@ export const SimulationLabModal: React.FC<SimulationLabModalProps> = ({
               </div>
             ) : (
               <>
-                {/* 4 Subject Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {(['physics', 'biology', 'chemistry', 'mathematics'] as SimulationSubject[]).map((sub) => {
+                {/* 5 Subject Cards (4 STEM + History Time Travel) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                  {(['physics', 'biology', 'chemistry', 'mathematics', 'history'] as SimulationSubject[]).map((sub) => {
                     const meta = SIMULATION_SUBJECT_META[sub];
                     return (
                       <button
                         key={sub}
                         type="button"
+                        data-testid={`subject-card-${sub}`}
                         onClick={() => {
+                          if (sub === 'history') {
+                            const indusSim = getSimulationById('indus-valley-civilization');
+                            if (indusSim) {
+                              launchSimulation(indusSim);
+                              return;
+                            }
+                          }
                           setActiveSubject(sub);
                           setCategoryFilter('All');
                           setDifficultyFilter('All');
                           setView('library');
                         }}
-                        className={`p-5 rounded-2xl bg-gradient-to-br ${meta.gradientFrom} to-slate-900 border border-slate-800 hover:border-indigo-500/60 text-left transition-all cursor-pointer flex flex-col justify-between gap-4 group`}
+                        className={`p-4 sm:p-5 rounded-2xl bg-gradient-to-br ${meta.gradientFrom} to-slate-900 border ${
+                          sub === 'history' ? 'border-orange-500/40 hover:border-orange-400' : 'border-slate-800 hover:border-indigo-500/60'
+                        } text-left transition-all cursor-pointer flex flex-col justify-between gap-4 group`}
                       >
-                        <div className="flex items-start justify-between">
+                        <div className="flex items-start justify-between gap-2">
                           <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800">
                             {SUBJECT_ICONS[sub]}
                           </div>
-                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded border ${meta.badgeBg}`}>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${meta.badgeBg}`}>
                             {meta.countLabel}
                           </span>
                         </div>
                         <div>
-                          <h3 className="text-lg font-black text-white group-hover:text-indigo-200 transition-colors">
+                          <h3 className="text-base sm:text-lg font-black text-white group-hover:text-indigo-200 transition-colors">
                             {meta.label}
                           </h3>
                           <p className="text-xs text-slate-400 mt-1 leading-relaxed">{meta.tagline}</p>
+                          {sub === 'history' && (
+                            <span className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-500/20 border border-orange-500/40 text-orange-200 text-[11px] font-bold">
+                              <Play className="w-3 h-3" /> Start Exploring
+                            </span>
+                          )}
                         </div>
                       </button>
                     );
@@ -492,6 +509,7 @@ export const SimulationLabModal: React.FC<SimulationLabModalProps> = ({
                       <option value="biology">Biology</option>
                       <option value="chemistry">Chemistry</option>
                       <option value="mathematics">Mathematics</option>
+                      <option value="history">History — Time Travel</option>
                     </select>
                   </label>
                   <label className="block space-y-1">

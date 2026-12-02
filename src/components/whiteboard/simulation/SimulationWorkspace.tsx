@@ -40,6 +40,7 @@ import {
 } from '../../../lib/simulations/engines/vehicleDynamicsEngine';
 import { VehicleMotion3DStage } from './VehicleMotion3DStage';
 import { SimulationVisualStage } from './SimulationVisualStage';
+import { IndusTimeTravelWorkspace } from './timeTravel/IndusTimeTravelWorkspace';
 
 interface SimulationWorkspaceProps {
   sim: SimulationDefinition;
@@ -181,6 +182,14 @@ export const SimulationWorkspace: React.FC<SimulationWorkspaceProps> = ({
     }
   };
 
+  if (sim.subject === 'history' || sim.id === 'indus-valley-civilization') {
+    return (
+      <IndusTimeTravelWorkspace
+        onBack={onBack}
+        onInsertSnapshotToBoard={onInsertSnapshotToBoard}
+      />
+    );
+  }
 
   return (
     <div

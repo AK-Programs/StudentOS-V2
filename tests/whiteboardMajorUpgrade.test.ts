@@ -213,16 +213,17 @@ async function runTests() {
     console.log('✓ 4. Advanced Mind Map Engine (9 shapes, 5 palettes, 6 layouts, live connectors & pins) passed');
   }
 
-  // 5. Simulation Laboratory Catalog (42 interactive sims + 118 elements + 3D Vehicle Physics)
+  // 5. Simulation Laboratory Catalog (43 interactive sims across 5 subjects + 118 elements + 3D Vehicle Physics)
   {
-    assert.equal(SIMULATION_CATALOG.length, 42, 'Catalog must contain exactly 42 interactive simulations');
+    assert.equal(SIMULATION_CATALOG.length, 43, 'Catalog must contain 43 interactive simulations (42 STEM + 1 History Time Travel)');
     const bySubject = {
       physics: SIMULATION_CATALOG.filter((s) => s.subject === 'physics').length,
       biology: SIMULATION_CATALOG.filter((s) => s.subject === 'biology').length,
       chemistry: SIMULATION_CATALOG.filter((s) => s.subject === 'chemistry').length,
       mathematics: SIMULATION_CATALOG.filter((s) => s.subject === 'mathematics').length,
+      history: SIMULATION_CATALOG.filter((s) => s.subject === 'history').length,
     };
-    assert.deepEqual(bySubject, { physics: 12, biology: 10, chemistry: 10, mathematics: 10 });
+    assert.deepEqual(bySubject, { physics: 12, biology: 10, chemistry: 10, mathematics: 10, history: 1 });
 
     assert.equal(PERIODIC_TABLE_118.length, 118, 'Periodic table must include all 118 elements');
     const carbon = buildElectronConfiguration(6);
@@ -298,18 +299,28 @@ async function runTests() {
       fs.readFileSync(path.join(rootDir, 'src/components/whiteboard/simulation/scenes/chemistry3DScenes.ts'), 'utf8'),
       fs.readFileSync(path.join(rootDir, 'src/components/whiteboard/simulation/scenes/math3DScenes.ts'), 'utf8'),
     ].join('\n');
-    const nonVehicleSims = SIMULATION_CATALOG.filter((s) => s.id !== 'vehicle-motion-dynamics');
-    assert.equal(nonVehicleSims.length, 41, 'Expected 41 non-vehicle simulations');
-    for (const sim of nonVehicleSims) {
+    const nonVehicleStemSims = SIMULATION_CATALOG.filter(
+      (s) => s.id !== 'vehicle-motion-dynamics' && s.subject !== 'history'
+    );
+    assert.equal(nonVehicleStemSims.length, 41, 'Expected 41 non-vehicle STEM simulations');
+    for (const sim of nonVehicleStemSims) {
       assert.ok(sceneFilesSrc.includes(`'${sim.id}'`), `Simulation "${sim.id}" must have a 3D Three.js scene builder`);
     }
+    const indusSceneBuilderSrc = fs.readFileSync(
+      path.join(rootDir, 'src/components/whiteboard/simulation/timeTravel/indus3DSceneBuilder.ts'),
+      'utf8'
+    );
+    assert.ok(
+      indusSceneBuilderSrc.includes('buildIndusSettlementScene'),
+      'History Time Travel simulation must provide buildIndusSettlementScene'
+    );
 
     const sqlMigration = fs.readFileSync(path.join(rootDir, 'supabase-whiteboard-upgrade.sql'), 'utf8');
     assert.ok(sqlMigration.includes('whiteboard_documents'), 'SQL migration must update whiteboard_documents');
     assert.ok(sqlMigration.includes('simulation_requests'), 'SQL migration must create simulation_requests');
     assert.ok(sqlMigration.includes('whiteboard_3d_scenes'), 'SQL migration must create whiteboard_3d_scenes');
     assert.ok(sqlMigration.includes('ROW LEVEL SECURITY'), 'SQL migration must configure RLS policies');
-    console.log('✓ 6. Static security, model routing, 41-sim 3D coverage & SQL migration checks passed');
+    console.log('✓ 6. Static security, model routing, 41 STEM + History 3D coverage & SQL migration checks passed');
   }
 
   // 7. Cloud Save verification + missing-column fallback + Convert-to-3D prompt check on api/index.ts

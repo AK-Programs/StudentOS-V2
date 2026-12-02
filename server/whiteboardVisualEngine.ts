@@ -267,14 +267,16 @@ COORDINATE RULES:
       systemInstruction,
       prompt,
       images: parsedImages,
-      modelOverride: parsedImages ? undefined : 'zai/glm-4.5-flash',
+      modelOverride: parsedImages ? undefined : 'groq/qwen/qwen3.8-27b',
       taskType: 'tool',
       jsonMode: true,
-      maxTokens: 3200,
+      maxTokens: 2400,
+      timeoutMs: 24000,
+      maxAttempts: 1,
       temperature: 0.25
     });
 
-    let cleaned = String(rawText || '').trim();
+    let cleaned = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     if (cleaned.startsWith('```')) {
       cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
     }

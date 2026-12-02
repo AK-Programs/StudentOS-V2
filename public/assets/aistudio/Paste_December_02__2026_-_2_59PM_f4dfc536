@@ -1,0 +1,1145 @@
+VEYLENTRA — TIME TRAVEL HISTORY SIMULATION + FINAL WHITEBOARD FIXES
+
+We are implementing the next major Veylentra upgrade:
+
+HISTORY — TIME TRAVEL: THE LIVING CIVILIZATION EXPERIENCE
+
+This must be implemented as a new subject inside the existing Whiteboard → Simulation Laboratory section.
+
+It must appear alongside the existing subjects:
+
+- Physics
+- Biology
+- Chemistry
+- Mathematics
+- History — Time Travel (NEW)
+
+Do NOT create a separate top-level application, a separate Whiteboard section or an unrelated navigation destination.
+
+The student must open Whiteboard, open the Simulation Laboratory, select the new History subject, and enter Time Travel from there.
+
+This experience should let students visually travel into historical civilizations, observe reconstructed environments in 3D, interact with historical objects, meet historically informed characters through curated dialogue and learn directly from the environment.
+
+The first historical experience must cover the WHOLE INDUS VALLEY CIVILIZATION, not only Mohenjo-daro, one city, one archaeological site or one small area.
+
+This is a major feature. Build it as a complete, geographically broad, multi-settlement historical world with a reusable architecture for future civilizations.
+
+EXECUTION INSTRUCTION: DO EVERYTHING AS FAST AND EFFICIENTLY AS POSSIBLE. DO NOT WASTE TIME, AI CALLS, OR CREDITS. Inspect the existing architecture first, reuse working systems and make focused changes. Do not unnecessarily rewrite completed features.
+
+---
+
+PART 1 — THREE OUTSTANDING FIXES
+
+1. Fix Chrome's mobile long-press menu on the Vehicle Forward button
+
+The Forward button in the vehicle simulation opens Chrome's long-press/context menu when held on mobile.
+
+Fix this without changing the working simulation controls.
+
+Requirements:
+
+- Prevent unwanted text selection and long-press callouts on the driving controls.
+- Apply appropriate "touch-action", "user-select", "-webkit-user-select" and "-webkit-touch-callout" behavior where supported.
+- Prevent the context menu specifically on the driving control surface.
+- Use reliable Pointer Events and pointer capture.
+- Press-and-hold must continue moving the vehicle forward.
+- Releasing must release the input immediately.
+- Handle "pointerup", "pointercancel", "lostpointercapture", window blur and visibility changes.
+- Prevent stuck movement if a touch is interrupted.
+- Do not globally disable browser context menus.
+- Preserve scrolling, text selection and browser behavior elsewhere.
+
+Test the actual mobile Chrome experience with a long press.
+
+2. Fix Magic Pen's HTTP 500 error
+
+Magic Pen is returning an HTTP 500 error.
+
+Find and fix the actual backend failure. Do not hide the error or merely replace it with a better error message.
+
+Investigate:
+
+- The exact failing API endpoint.
+- Request payload and server-side validation.
+- Server logs and stack trace.
+- Provider/API errors.
+- Environment variables and missing credentials.
+- Authentication and authorization.
+- Imports, exports, invalid paths and circular dependencies.
+- Client/server module boundaries.
+- Model configuration and provider availability.
+- Timeouts, parsing and response serialization.
+
+Requirements:
+
+- Identify the root cause.
+- Fix the underlying server implementation.
+- Validate requests properly.
+- Keep API keys and provider credentials server-side.
+- Avoid importing server-only modules into browser-facing code.
+- Use precise backend module imports rather than unnecessarily importing a complete API entry point.
+- Return useful error messages without exposing secrets or internal stack traces.
+- Avoid unnecessary repeated AI calls.
+- Preserve existing working 2D Magic Pen generation.
+- Preserve genuine 3D generation functionality.
+
+Test real 2D and 3D requests through the actual deployed-equivalent API route.
+
+Do not report the issue fixed merely because the frontend no longer displays an error.
+
+3. Improve Lasso Pen — close by intersecting ANY point on the existing path
+
+The Lasso Pen is working, but its closure interaction needs improvement.
+
+Currently, the user has to return to the original starting point. Change this.
+
+Desired user interaction
+
+1. The user starts drawing a continuous lasso path.
+2. They draw around the content they want to erase.
+3. They can end the gesture by intersecting or connecting to a suitable point anywhere along the already-drawn lasso path.
+4. The intersection closes the appropriate enclosed region.
+5. The content inside the resulting closed region is erased.
+
+The user must not be required to return to the original starting point.
+
+Geometry requirements
+
+- Detect intersection between the endpoint and earlier parts of the lasso path.
+- Support closure at any suitable point along the path.
+- Find the actual intersection point.
+- Split the path at the intersection.
+- Identify the enclosed region or regions created by the path.
+- Support self-intersecting paths, including figure-eight shapes.
+- Use robust planar path decomposition and an even-odd fill rule or an equivalent reliable method.
+- Do not treat a valid self-intersection as an invalid polygon.
+- Do not erase content outside the closed regions.
+- Preserve existing partial-stroke clipping behavior.
+- Preserve pressure, color, pen type and width when splitting strokes.
+- Store and evaluate lasso coordinates in document space so zoom and pan do not distort selection.
+- An unclosed path must not erase content.
+- Keep each lasso operation undoable and redoable.
+
+Important figure-eight behavior
+
+When the user draws a figure-eight and connects the ending point to an earlier intersection, both intended enclosed lobes must be recognized and erased.
+
+Do not implement a simple polygon test that only supports non-intersecting outlines.
+
+Test:
+
+- Normal loop.
+- Closing at the original start.
+- Closing at the middle of an earlier ray.
+- Closing near an intersection.
+- Figure-eight.
+- Multiple intersections.
+- Strokes crossing the boundary.
+- Unclosed paths.
+- Zoom and pan.
+- Undo and redo.
+
+---
+
+PART 2 — NEW SIMULATION SUBJECT
+
+4. Add History — Time Travel to Whiteboard Simulation Laboratory
+
+This placement is mandatory.
+
+Navigate:
+
+Whiteboard → Simulation Laboratory → Subject Selection → History — Time Travel
+
+Add a fifth subject card alongside the existing four subjects.
+
+The History card should have:
+
+- A beautiful historical/time-machine visual identity.
+- A clear title: "History — Time Travel".
+- A short description such as "Travel through civilizations and explore the past in 3D".
+- An appropriate visual preview.
+- A clear Start Exploring action.
+
+When selected, it should open the Time Travel experience.
+
+Do not:
+
+- Move the existing subjects.
+- Replace the existing Simulation Laboratory.
+- Put Time Travel in a separate top-level navigation.
+- Break existing subject routes or simulation registrations.
+- Rebuild other subject simulations.
+
+The existing Physics, Biology, Chemistry and Mathematics simulations are working well. Preserve them.
+
+---
+
+PART 3 — THE FULL INDUS VALLEY CIVILIZATION EXPERIENCE
+
+5. Scope: reconstruct the entire civilization, not just one city
+
+This is the most important requirement.
+
+Do not make Mohenjo-daro the entire experience. Do not deliver one city and call the Indus Valley Civilization complete.
+
+The first release must represent the broad geographical and cultural extent of the Indus Valley Civilization.
+
+Create a comprehensive regional 3D world with:
+
+- A civilization-wide geographical overview.
+- Multiple major settlements.
+- Different ecological and geographical environments.
+- River systems and landscape context.
+- Trade and connection routes.
+- Regional architecture and settlement differences.
+- Agricultural, industrial, craft and urban environments.
+- Historical period changes.
+- Multiple observation locations.
+- Region-specific artifacts and activities.
+
+The result should feel like visiting an entire ancient civilization with multiple places, not opening a single archaeological-site demo.
+
+Important distinction
+
+The full Indus Valley Civilization covered a large area with many settlements, not a single continuous city.
+
+Therefore, represent it through a connected civilization-wide world map and a set of geographically distinct, detailed 3D regional environments.
+
+Students should be able to travel between its major settlements and regions using the Time Travel interface.
+
+Do not attempt to pretend that every archaeological site was physically connected as one continuous urban area.
+
+Do not claim to reconstruct all known archaeological settlements individually. Build a comprehensive, representative world covering the major regions and settlements, with a data architecture that can add more sites later.
+
+Regional coverage
+
+The experience should represent the civilization's archaeological distribution across the Indus region and its broader settlement network, including relevant areas of present-day Pakistan and northwestern/western India.
+
+Include geographical and environmental diversity such as:
+
+- Indus river plains.
+- River-connected agricultural areas.
+- Ghaggar-Hakra region.
+- Punjab region.
+- Sindh region.
+- Kutch and Gujarat.
+- Rajasthan and Haryana regions.
+- Balochistan and relevant western regions.
+- Coastal and trade-related areas where supported by evidence.
+
+Do not impose modern national borders as if they existed during the Harappan period.
+
+Provide a civilization-wide map with meaningful geographical context.
+
+Major settlements and archaeological locations
+
+Create dedicated destination entries and appropriate environments for the following sites, according to the available archaeological evidence:
+
+Major urban centres
+
+- Harappa.
+- Mohenjo-daro.
+- Dholavira.
+- Rakhigarhi.
+- Ganweriwala.
+
+Additional important settlements and regional sites
+
+- Lothal.
+- Kalibangan.
+- Chanhudaro.
+- Banawali.
+- Surkotada.
+- Sutkagendor.
+- Alamgirpur.
+- Manda.
+- Daimabad.
+
+Use reliable historical and archaeological sources to validate the site list, locations, periods and regional significance.
+
+Some sites have more extensive excavated evidence than others. The level of reconstruction must reflect that difference.
+
+For example:
+
+- A well-documented site can receive detailed architectural reconstruction.
+- A less-excavated site should have a more cautious, clearly labelled reconstruction.
+- Do not invent complete city layouts for sites where the evidence does not support them.
+
+Do not remove sites simply because one site is easier to render than another.
+
+Civilization-wide geography map
+
+Create a compelling interactive overview map of the full civilization.
+
+Show:
+
+- Major settlements.
+- Rivers and waterways.
+- Approximate geographical extent.
+- Regional environmental differences.
+- Major trade connections where evidence supports them.
+- Selected observation and destination points.
+
+Selecting a site on the map should open its dedicated historical environment.
+
+Do not use modern political borders as the main historical boundary.
+
+Where ancient river courses or routes are uncertain, use a visual indication that they are approximate or debated.
+
+---
+
+PART 4 — HISTORICAL PERIODS AND REGIONAL CHANGE
+
+6. Represent the changing civilization over time
+
+The civilization must not be frozen into one generic historical moment.
+
+Include a period selection system based on reputable archaeological chronology.
+
+Where supported, represent:
+
+- Early Harappan phases.
+- Mature Harappan phase.
+- Late Harappan phases.
+
+Use region-specific historical dating and acknowledge that dates and transitions can vary between regions.
+
+The student should be able to understand that settlements, architecture, trade, crafts and ways of life changed over time.
+
+When a different period is selected:
+
+- Load historically appropriate scene configurations.
+- Adjust settlement density and architecture where evidence supports changes.
+- Adjust relevant activities and objects.
+- Show period-specific learning content.
+- Explain what changed and what remained.
+
+Do not simply change the sky or lighting to represent a different historical period.
+
+Do not invent historical events or details to make period transitions more dramatic.
+
+---
+
+PART 5 — TIME MACHINE EXPERIENCE
+
+7. Arrival and destination selection
+
+Inside the History subject, create an attractive Time Travel entry experience.
+
+The student should:
+
+1. Enter the History — Time Travel subject.
+2. See the time-machine interface.
+3. Choose a historical period.
+4. Explore the civilization-wide Indus Valley map.
+5. Select a settlement or region.
+6. Begin a guided journey.
+7. Arrive in the selected 3D historical environment.
+
+Use a short cinematic arrival transition.
+
+The time-machine design should be original and suitable for Veylentra. It may feel imaginative and adventurous, but must not copy copyrighted characters, branded machines, logos or protected designs.
+
+Allow students to skip the arrival animation.
+
+The student should be able to return to the civilization map and select another destination without reloading the whole application.
+
+---
+
+PART 6 — 3D WORLD AND ENVIRONMENTS
+
+8. Build distinct regional environments
+
+Every selected settlement or region must have its own historical identity.
+
+Do not reuse one generic city scene with a different title.
+
+Each environment must be based on the location's actual geographical and archaeological context.
+
+Examples of distinctions to investigate and represent where evidence supports them:
+
+Mohenjo-daro
+
+- Urban street layout.
+- Residential and public structures.
+- Drainage systems.
+- Wells.
+- Great Bath, presented with appropriate historical context.
+- Brick architecture.
+- Craft and activity areas.
+
+Harappa
+
+- Settlement layout and archaeological context.
+- Urban structures.
+- Craft, production and trade-related activity.
+- Region-specific landscape.
+
+Dholavira
+
+- Fortified city layout.
+- Castle/citadel, bailey, ceremonial ground, middle and lower town.
+- Large water reservoirs.
+- Water management and harvesting systems.
+- Stone construction and regional materials.
+- Arid Kutch environment and landscape.
+
+Lothal
+
+- Settlement and craft/trade-related context.
+- Bead production and other supported industrial activity.
+- Nearby environmental and water context.
+- Be careful with contested interpretations of structures such as the proposed dockyard. Present scholarly uncertainty rather than stating a debated interpretation as fact.
+
+Kalibangan
+
+- Settlement layout.
+- Fortifications and urban context.
+- Agricultural evidence and documented field patterns where appropriate.
+- Regional landscape.
+
+Rakhigarhi
+
+- Settlement context and archaeological layout.
+- Region-specific landscape.
+- Available evidence for habitation and craft activities.
+
+Ganweriwala
+
+- Regional settlement context.
+- A cautious reconstruction proportionate to the available archaeological evidence.
+
+Create appropriate environments for the other listed sites as well, based on reliable data.
+
+These are not optional city-name placeholders. They must be represented in the destination architecture and civilization map, with meaningful content and appropriate visual treatment.
+
+Architecture and environment quality
+
+Use:
+
+- Detailed buildings.
+- Distinct structures.
+- Appropriate mud-brick, baked-brick, stone and other evidence-based materials.
+- Streets and lanes.
+- Wells and water features.
+- Drainage and water management.
+- Agricultural landscapes.
+- Workshops.
+- Trade areas.
+- Settlements and rural surroundings.
+- Region-specific vegetation and terrain.
+- Appropriate rivers, streams and coastal environments.
+
+Avoid making the entire world from repetitive cubes or primitive placeholder geometry.
+
+---
+
+PART 7 — PEOPLE AND DAILY LIFE
+
+9. Make the civilization feel alive
+
+Add historically informed human characters and animated daily activities across the different settlements.
+
+Examples:
+
+- Craftspeople producing pottery.
+- Bead makers working with materials.
+- Traders exchanging goods.
+- People transporting materials.
+- People working around homes.
+- Agricultural activity where supported.
+- People using wells and water systems.
+- Builders and other craft activities supported by the evidence.
+
+Use proper 3D character models, animation and scene placement.
+
+Avoid:
+
+- Static crowds that are merely decorative.
+- Uncontrolled AI-generated NPC behavior.
+- Reusing identical people in every scene.
+- Unsupported clothing, objects or activities presented as certain.
+
+Characters should be visually and behaviorally appropriate to the selected region and period.
+
+Use efficient animation and instancing where suitable for mobile performance.
+
+---
+
+PART 8 — GUIDED CAMERA, NOT FREE WALKING
+
+10. Students observe; they do not control a walking character
+
+This is a strict product requirement.
+
+The student must not have a free-roaming character or self-moving walking mode.
+
+Do not add:
+
+- WASD movement.
+- A walking joystick.
+- First-person walking.
+- A controllable avatar.
+- Unrestricted flying-camera movement.
+- Free movement through the environment.
+
+Instead, implement:
+
+- Cinematic starting viewpoint.
+- Predefined observation points.
+- Guided camera transitions.
+- Camera orbit around the current observation point.
+- Controlled zoom.
+- Reset camera.
+- Site/region viewpoint navigation.
+- Clear location labels.
+
+Allow the student to look around and inspect the environment, but keep the camera within the intended observation area.
+
+The camera must not freely pass through buildings or travel outside the environment.
+
+Mobile camera interaction
+
+- Use accessible touch gestures.
+- Prevent accidental page scrolling while actively interacting with the 3D scene.
+- Avoid conflicts between camera controls and object selection.
+- Provide visible guidance and reset-view controls.
+- Keep controls usable on smaller screens.
+
+---
+
+PART 9 — TOUCH AND INVESTIGATE OBJECTS
+
+11. Make historical objects interactive
+
+Students must be able to select and investigate objects within the 3D environment.
+
+Examples:
+
+- Bricks.
+- Buildings.
+- Wells.
+- Drainage systems.
+- Pottery.
+- Seals.
+- Beads.
+- Tools.
+- Jewellery.
+- Workshops.
+- Water reservoirs.
+- Streets.
+- Agricultural features.
+- Trade-related objects.
+- Monuments and public structures.
+
+When selected:
+
+1. Highlight the object.
+2. Display its name.
+3. Open an information panel.
+4. Explain what it is.
+5. Explain its function.
+6. Explain its material and construction where known.
+7. Explain its historical importance.
+8. Show archaeological evidence or a related image where available.
+9. Provide contextual follow-up questions.
+
+Example
+
+A student selects a brick.
+
+The guide can explain:
+
+- What the brick is.
+- How bricks were made.
+- What materials were used.
+- How bricks were used in construction.
+- What the dimensions and proportions tell us where archaeological measurements are available.
+- How construction practices differed between sites.
+
+The AI must receive structured metadata for the selected object.
+
+Do not ask the AI to guess the object's identity from an arbitrary screenshot every time.
+
+---
+
+PART 10 — AI HISTORY GUIDE
+
+12. Contextual AI question system
+
+Create an AI History Guide that understands the student's current historical context.
+
+It should receive only the relevant structured context:
+
+- Civilization.
+- Destination and region.
+- Selected historical period.
+- Current observation point.
+- Selected object.
+- Relevant archaeological notes.
+- Student learning level, where available.
+- Approved historical knowledge.
+
+Students should be able to ask questions naturally.
+
+Examples:
+
+- What is this building?
+- Why was this drainage system important?
+- How did people get water?
+- What did people make here?
+- How did traders exchange goods?
+- What materials were used to build this city?
+- What is different about this settlement?
+- How did people live in this region?
+- What did archaeologists discover here?
+
+Historical evidence handling
+
+The AI must distinguish:
+
+Archaeological evidence
+Directly supported by findings, excavation records or reliable archaeological research.
+
+Historically informed reconstruction
+A plausible interpretation based on available evidence.
+
+Uncertain or debated information
+Details where evidence is incomplete or scholars disagree.
+
+The AI must not present invented facts as established history.
+
+Special care:
+
+- The Indus script has not been conclusively deciphered.
+- Never invent translations and claim they are authentic.
+- Do not invent names or biographies for ordinary historical people.
+- Do not confidently state disputed interpretations as facts.
+- Acknowledge uncertainty in a clear, student-friendly way.
+
+Use approved, destination-specific knowledge and reliable historical sources rather than relying entirely on unrestricted model knowledge.
+
+Keep provider credentials on the server. Respect Veylentra authentication, roles, authorization, rate limits and privacy requirements.
+
+Avoid storing complete private AI conversations unnecessarily.
+
+---
+
+PART 11 — HISTORICAL CHARACTERS AND SELECTED DIALOGUES
+
+13. Meet people from the past
+
+Allow students to interact with reconstructed historical characters.
+
+Examples:
+
+- A potter.
+- A bead maker.
+- A trader.
+- A craftsperson.
+- A builder.
+- A person involved in a historically supported occupation.
+
+These characters must be presented as educational reconstructions, not verified historical individuals unless evidence establishes their identity.
+
+Dialogue system
+
+The student selects a visible character and receives a small set of relevant dialogue choices.
+
+For example, a bead maker might offer:
+
+- What are you making?
+- What materials do you use?
+- How do you make beads?
+- Who uses or trades these objects?
+- Where do your materials come from?
+
+The character responds within their assigned role and approved historical knowledge.
+
+Requirements:
+
+- Selected dialogue options only.
+- No unrestricted free-roaming conversations.
+- No anachronistic knowledge.
+- No fabricated historical facts.
+- No invented translations of the Indus script.
+- Age-appropriate responses.
+- Clear uncertainty when historical evidence is incomplete.
+
+Character profiles and dialogue must be reusable data definitions.
+
+---
+
+PART 12 — TRADE, CONNECTIONS AND DAILY LIFE ACROSS THE REGION
+
+14. Show how the civilization was connected
+
+The experience must not feel like separate unrelated city demos.
+
+Build an educational connection layer showing how settlements and regions were linked.
+
+Where supported by archaeological evidence, show:
+
+- Trade connections.
+- Movement of raw materials.
+- Bead and craft production.
+- Regional exchanges.
+- Agricultural and environmental differences.
+- Important river and travel corridors.
+- Connections with regions beyond the Indus cultural area.
+
+Use the civilization-wide map to display these connections.
+
+Students should be able to select a route or trade connection and understand what evidence supports it.
+
+Do not invent exact road routes, borders or trade volumes where archaeological evidence is unavailable.
+
+Use approximate or schematic routes with clear labels when exact paths are unknown.
+
+---
+
+PART 13 — TIME AND ENVIRONMENT CONTROLS
+
+15. Observe changes in the same place
+
+Where appropriate, let students view a historical environment at different times of day.
+
+Options:
+
+- Morning.
+- Afternoon.
+- Evening.
+
+Make these real scene changes:
+
+- Lighting.
+- Shadows.
+- Environmental conditions.
+- Appropriate activity schedules.
+
+Do not just apply a filter.
+
+Seasonal or event-based changes may be added where historically and environmentally supported.
+
+Do not invent festivals or historical events.
+
+---
+
+PART 14 — THEN VS TODAY
+
+16. Compare the historical reconstruction with the present
+
+For destinations where reliable material is available, add an optional Then vs Today mode.
+
+Let students compare:
+
+- Historical reconstruction.
+- Present-day archaeological remains.
+- Surviving structures.
+- What has disappeared.
+- What has been reconstructed from evidence.
+- What remains uncertain.
+
+Use verified modern photographs or approved reference material.
+
+Clearly label:
+
+- Actual archaeological photographs.
+- Historical reconstructions.
+- AI-generated or illustrative material.
+
+Never present a generated reconstruction as an authentic archaeological photograph.
+
+---
+
+PART 15 — DISCOVERY JOURNAL AND LEARNING
+
+17. Give students a reason to explore and remember
+
+Create a Discovery Journal for Time Travel.
+
+Students can collect:
+
+- Destinations visited.
+- Regions explored.
+- Objects discovered.
+- Important facts.
+- Questions asked.
+- Answers learned.
+- Completed activities.
+
+At the end of a visit, show:
+
+- A concise learning summary.
+- A short grade-appropriate quiz.
+- Important concepts.
+- Suggested next destination.
+- Progress through the civilization.
+
+Persist progress using existing authorized student data architecture.
+
+Respect user ownership, school/tenant boundaries and roles.
+
+Do not store entire AI conversation histories unnecessarily. Save appropriate learning outcomes and progress only.
+
+---
+
+PART 16 — 3D LIBRARIES, MODELS AND DEVELOPMENT SKILLS
+
+18. Use a proper, compatible 3D stack
+
+Inspect the existing project architecture, "package.json", lockfile, React version, Three.js version, Vite configuration and current 3D implementation before installing anything.
+
+Evaluate these official GitHub resources:
+
+Core rendering
+
+- Three.js: https://github.com/mrdoob/three.js
+- React Three Fiber: https://github.com/pmndrs/react-three-fiber
+- Drei: https://github.com/pmndrs/drei
+
+3D assets
+
+- GLTFJSX: https://github.com/pmndrs/gltfjsx
+- Khronos glTF Sample Assets: https://github.com/KhronosGroup/glTF-Sample-Assets
+
+Animation and visual effects
+
+- React Spring: https://github.com/pmndrs/react-spring
+- React Three Postprocessing: https://github.com/pmndrs/react-postprocessing
+
+Physics, only where needed
+
+- React Three Rapier: https://github.com/pmndrs/react-three-rapier
+
+A historical world does not need vehicle-style rigid-body physics everywhere. Use a physics engine only for interactions that genuinely need it.
+
+3D development skills
+
+Read the relevant GitHub skill guidance before implementing substantial 3D work:
+
+- Three.js / React Three Fiber skill: https://github.com/b-open-io/prompts/blob/master/modules/creative/skills/threejs-r3f/SKILL.md
+- Three.js skill reference: https://github.com/TerminalSkills/skills/blob/main/skills/threejs/SKILL.md
+
+Use their relevant guidance for:
+
+- 3D scene architecture.
+- Model loading.
+- Camera management.
+- Animations.
+- Materials.
+- Interaction.
+- Performance.
+- Responsive rendering.
+- Asset optimization.
+
+Do not blindly copy code or execute unknown scripts.
+
+Version compatibility
+
+- Check React and React Three Fiber compatibility.
+- R3F v8 pairs with React 18.
+- R3F v9 pairs with React 19.
+- Check compatible Drei and Rapier versions.
+- Avoid duplicate Three.js instances.
+- Avoid unnecessary renderer/Canvas duplication.
+- Pin compatible versions.
+- Do not upgrade the entire project unnecessarily.
+
+Model and texture quality
+
+Use appropriate, licensed 3D models and textures.
+
+Prefer:
+
+- Detailed architecture.
+- Realistic materials.
+- Proper textures.
+- Human models with animation.
+- Historically appropriate objects.
+- Optimized models.
+- Reusable environmental assets.
+
+Do not fill the entire experience with primitive cubes and cylinders.
+
+Keep a source and license record for every external asset. Verify each asset's actual license and required attribution before shipping it.
+
+Prefer locally managed assets where practical instead of fragile runtime URLs.
+
+---
+
+PART 17 — PERFORMANCE AND LOADING
+
+19. Make the full civilization practical to run
+
+The Indus Valley experience is geographically and visually large. Do not load every settlement, model and texture into memory at once.
+
+Use:
+
+- Destination-based lazy loading.
+- Region-based scene loading.
+- Asset streaming or progressive loading where appropriate.
+- Optimized textures.
+- Compressed models.
+- LOD.
+- Instancing for repeated scenery.
+- Efficient animation.
+- Appropriate shadow quality.
+- Mobile-specific quality settings.
+- Memory cleanup when leaving a destination.
+
+The civilization overview map should be lightweight.
+
+Load the detailed 3D scene only when a student enters the relevant destination.
+
+Provide:
+
+- Loading progress.
+- Loading failure recovery.
+- A way to return to the destination map.
+- A way to switch destination without a full application reload.
+
+Do not sacrifice the existing application performance to make the 3D scene visually impressive.
+
+---
+
+PART 18 — REUSABLE ARCHITECTURE FOR FUTURE CIVILIZATIONS
+
+20. Build the Indus Valley as the first complete historical package
+
+Do not hardcode everything into one giant component.
+
+Create reusable systems for:
+
+- History subject registration.
+- Destination selection.
+- Civilization map.
+- Region and settlement metadata.
+- Historical periods.
+- 3D scene loading.
+- Observation points.
+- Interactive objects.
+- Object information panels.
+- AI History Guide.
+- Curated character dialogue.
+- Evidence and uncertainty notes.
+- Time and environment controls.
+- Then vs Today.
+- Discovery Journal.
+- Learning assessment.
+- Student progress persistence.
+
+Each destination should have structured data for:
+
+- Name.
+- Region.
+- Coordinates or map position.
+- Historical period.
+- Historical sources.
+- Scene and asset references.
+- Architectural characteristics.
+- Observation points.
+- Interactive object definitions.
+- Character definitions.
+- Dialogue content.
+- Environmental settings.
+- Evidence and uncertainty labels.
+- Activities and quiz content.
+
+Make it possible to add future civilizations such as Ancient Egypt, Greece or Rome through new destination data and assets rather than rewriting the full system.
+
+Do not spend this release building incomplete demos of every future civilization. The full Indus Valley experience is the priority.
+
+---
+
+PART 19 — HISTORICAL RESEARCH AND CONTENT QUALITY
+
+21. Use reliable sources and keep reconstructions honest
+
+Use reputable archaeological, academic, museum and heritage sources.
+
+Useful starting points include:
+
+- UNESCO's Dholavira documentation: https://whc.unesco.org/en/list/1645/
+- OpenStax World History, Indus Valley Civilization: https://openstax.org/books/world-history-volume-1/pages/3-4-the-indus-valley-civilization
+- INFLIBNET academic material on the Indus Valley Civilization: https://ebooks.inflibnet.ac.in/antp03/chapter/indus-valley-civilization/
+
+Use these as starting points, not as the only sources.
+
+Verify important facts against additional reputable sources.
+
+For the whole civilization:
+
+- Verify site locations and historical periods.
+- Verify architectural features.
+- Verify materials and construction.
+- Verify archaeological discoveries.
+- Verify regional differences.
+- Verify historical interpretations.
+- Record uncertainty.
+
+Every important reconstructed feature should have an evidence category:
+
+1. Archaeologically supported.
+2. Historically informed reconstruction.
+3. Uncertain or debated.
+
+The student should be able to understand what archaeologists know and what remains unknown.
+
+Do not produce a fantasy civilization and call it historical reconstruction.
+
+---
+
+PART 20 — IMPLEMENTATION ORDER
+
+Execute in this order:
+
+1. Fix the mobile Chrome long-press issue on the Forward control.
+2. Diagnose and fix Magic Pen's actual HTTP 500 backend error.
+3. Implement lasso closure by intersecting any suitable point along the existing path.
+4. Register History — Time Travel as a new subject in Whiteboard Simulation Laboratory.
+5. Implement the civilization-wide Indus Valley map and destination system.
+6. Build the regional scene architecture.
+7. Implement the full set of major settlement destinations.
+8. Populate detailed, site-specific architecture and environments.
+9. Add historical period selection.
+10. Add guided observation camera behavior.
+11. Add interactive objects and contextual information.
+12. Add the AI History Guide.
+13. Add curated historical characters and dialogues.
+14. Add trade and regional connection visualization.
+15. Add Then vs Today where reliable material exists.
+16. Add Discovery Journal and learning assessment.
+17. Optimize the experience for mobile.
+18. Run regression tests, TypeScript checks and production build.
+
+Do not modify the working Physics, Biology, Chemistry or Mathematics simulations unnecessarily.
+
+---
+
+PART 21 — MANDATORY TESTING
+
+Existing fixes
+
+- Hold Forward on actual mobile Chrome.
+- Confirm no long-press menu appears.
+- Confirm Forward releases correctly.
+- Confirm interrupted touch does not leave movement active.
+- Test Magic Pen 2D API.
+- Test Magic Pen 3D API.
+- Confirm the HTTP 500 failure is genuinely resolved.
+- Test lasso ending at its original start.
+- Test lasso ending at an earlier point on its ray.
+- Test figure-eight.
+- Test multiple intersections.
+- Test partial-stroke clipping.
+- Test undo and redo.
+
+Simulation Laboratory integration
+
+- Open Whiteboard.
+- Open Simulation Laboratory.
+- Confirm History — Time Travel appears as a fifth subject.
+- Open it.
+- Confirm all four existing subjects still work.
+- Confirm the Time Travel experience is not incorrectly registered as a separate top-level application.
+
+Indus Valley coverage
+
+Verify the civilization map covers all intended geographical regions.
+
+Verify destination entries for:
+
+- Harappa.
+- Mohenjo-daro.
+- Dholavira.
+- Rakhigarhi.
+- Ganweriwala.
+- Lothal.
+- Kalibangan.
+- Chanhudaro.
+- Banawali.
+- Surkotada.
+- Sutkagendor.
+- Alamgirpur.
+- Manda.
+- Daimabad.
+
+Confirm the scene detail and confidence levels reflect the archaeological evidence available for each site.
+
+Switch between regional environments and confirm they are genuinely different.
+
+Historical experience
+
+- Enter the destination through the Time Travel interface.
+- Select historical periods.
+- Enter multiple settlements.
+- Observe each environment.
+- Move between guided camera viewpoints.
+- Confirm there is no free-walking mode.
+- Select different historical objects.
+- Ask contextual AI questions.
+- Verify the AI receives the correct selected object and destination context.
+- Interact with historical characters.
+- Verify selected dialogues stay within their assigned roles.
+- Test uncertain and unknown historical questions.
+- Check that the Indus script is not presented with fabricated translations.
+- Test time-of-day changes.
+- Test Then vs Today where available.
+- Complete a Discovery Journal activity and quiz.
+- Verify student progress persistence and ownership.
+
+Performance
+
+- Test desktop.
+- Test tablet.
+- Test mobile.
+- Check loading times.
+- Check memory use.
+- Check scene transitions.
+- Check camera gestures.
+- Check model loading.
+- Check cleanup when switching destinations.
+
+Regression
+
+- Existing Whiteboard tools still work.
+- Existing simulations still work.
+- Existing graphs still work.
+- Magic Pen 2D and 3D features work.
+- Existing cloud saving remains unaffected.
+- No unrelated changes to completed features.
+
+Run the available tests, lint checks, TypeScript checks and production build.
+
+---
+
+PART 22 — FINAL REPORT
+
+When implementation is complete, report:
+
+1. Root cause and fix for Chrome's long-press menu.
+2. Root cause and fix for Magic Pen HTTP 500.
+3. New lasso intersection and self-intersection behavior.
+4. Confirmation that History — Time Travel is registered inside Whiteboard Simulation Laboratory.
+5. Civilization-wide geographical coverage.
+6. All implemented settlement destinations.
+7. 3D models and environments integrated.
+8. Historical periods supported.
+9. Guided camera and no-free-walking behavior.
+10. Interactive objects and AI History Guide.
+11. Historical characters and curated dialogue.
+12. Trade and regional connection features.
+13. Discovery Journal and student progress.
+14. Assets, sources and licenses.
+15. Mobile performance results.
+16. Files and modules changed.
+17. TypeScript, tests and production build results.
+18. Honest limitations or unfinished areas.
+
+Do not report a destination as complete if it only has a card or placeholder scene.
+
+Do not report the whole Indus Valley experience complete if only Mohenjo-daro or one other settlement has been implemented.
+
+FINAL PRODUCT DIRECTION: History — Time Travel must feel like a guided journey through an entire ancient civilization. Students should be able to understand the geography, settlements, architecture, environment, crafts, trade and daily life of the Indus Valley Civilization by visiting multiple historically grounded 3D environments. Make the whole civilization the experience, not just one city.
