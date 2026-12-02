@@ -303,6 +303,26 @@ check('Archaeological Integrity: Cautious flags, Lothal debate, Undeciphered scr
   assert.ok(!vpSrc.includes("KeyW") && !vpSrc.includes("ArrowUp"), 'Viewport must NOT implement WASD walking controls');
 });
 
+check('Scene Builder: Articulated Characters, Walking Pedestrians, and Streets', async () => {
+  const { buildIndusSettlementScene } = await import(
+    '../src/components/whiteboard/simulation/timeTravel/indus3DSceneBuilder'
+  );
+  const mohenjoDaro = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'mohenjo-daro')!;
+  const scene = buildIndusSettlementScene(mohenjoDaro, 'mature', 'morning', null);
+
+  assert.ok(scene.rootGroup, 'Scene must provide rootGroup');
+  assert.ok(scene.actors.length >= 8, `Expected >= 8 actors/pedestrians, got ${scene.actors.length}`);
+
+  const pedestrians = scene.actors.filter((a) => a.isPedestrian);
+  assert.ok(pedestrians.length >= 4, `Expected >= 4 walking pedestrians, got ${pedestrians.length}`);
+
+  const articulated = scene.actors.filter((a) => a.leftLeg && a.rightLeg && a.leftArm && a.rightArm);
+  assert.ok(articulated.length >= 6, `Expected articulated human figures with limbs, got ${articulated.length}`);
+
+  assert.ok(scene.targets.length >= 4, 'Interactive targets present');
+  scene.dispose();
+});
+
 console.log(`\nTime Travel & Fixes Verification Summary: ${passed} Passed, ${failed} Failed.`);
 if (failed > 0) process.exit(1);
 process.exit(0);

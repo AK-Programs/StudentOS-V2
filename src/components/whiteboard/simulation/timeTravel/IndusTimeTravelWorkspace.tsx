@@ -96,12 +96,13 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
   const [selectedSiteId, setSelectedSiteId] = useState<string>('mohenjo-daro');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDayMode>('morning');
   const [compareEraView, setCompareEraView] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(true);
 
   const [activeObsIndex, setActiveObsIndex] = useState<number>(0);
   const [cameraResetNonce, setCameraResetNonce] = useState<number>(0);
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
+  const [dialogueModalCharId, setDialogueModalCharId] = useState<string | null>(null);
 
   const [showThenVsToday, setShowThenVsToday] = useState(false);
   const [showJournal, setShowJournal] = useState(false);
@@ -211,6 +212,8 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
       null,
     [currentSettlement, selectedObjectId]
   );
+
+  const [showDialogueModal, setShowDialogueModal] = useState<boolean>(false);
 
   const activeCharacter = useMemo(
     () =>
@@ -546,7 +549,7 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
               </div>
 
               {/* Guided 3D Viewport (No backdrop-blur overlays inside!) */}
-              <div className="relative h-[400px] sm:h-[460px] rounded-xl border border-slate-800 overflow-hidden bg-slate-900">
+              <div className="relative h-[460px] sm:h-[520px] lg:h-[580px] rounded-xl border border-slate-800 overflow-hidden bg-slate-900 shadow-2xl">
                 <Indus3DViewport
                   ref={viewportRef}
                   settlement={currentSettlement}
@@ -557,14 +560,20 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
                   selectedCharacterId={activeCharacterId}
                   cameraResetNonce={cameraResetNonce}
                   onSelectObject={handleSelectObject}
-                  onSelectCharacter={handleSelectCharacter}
+                  onSelectCharacter={(charId) => {
+                    handleSelectCharacter(charId);
+                  }}
+                  onOpenCharacterDialogueModal={(charId) => {
+                    handleSelectCharacter(charId);
+                    setShowDialogueModal(true);
+                  }}
                 />
 
                 {/* Solid dark corner label (zero backdrop-blur) */}
-                <div className="pointer-events-none absolute top-2.5 left-2.5 px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-slate-700 text-[11px] text-slate-200 max-w-xs">
+                <div className="pointer-events-none absolute top-2.5 left-2.5 px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-slate-700 text-[11px] text-slate-200 max-w-xs shadow-md">
                   <div className="font-bold text-white">{activeObservationPoint.label}</div>
                   <div className="text-[10px] text-slate-400">
-                    Drag to orbit · Scroll/pinch to zoom · Tap diamonds or figures to inspect
+                    Drag to orbit · Scroll/pinch to zoom · Tap people to view in-world dialogue
                   </div>
                 </div>
               </div>
@@ -602,12 +611,19 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
                       <button
                         key={ch.id}
                         type="button"
-                        onClick={() => handleSelectCharacter(ch.id)}
+                        onClick={() => {
+                          handleSelectCharacter(ch.id);
+                        }}
+                        onDoubleClick={() => {
+                          handleSelectCharacter(ch.id);
+                          setShowDialogueModal(true);
+                        }}
                         className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1.5 cursor-pointer ${
                           activeCharacterId === ch.id
                             ? 'bg-amber-600 border-amber-400 text-white'
                             : 'bg-slate-950 border-slate-800 text-slate-200 hover:border-slate-600'
                         }`}
+                        title="Click to view in-world 3D speech bubble · Double-click for full dialogue"
                       >
                         <span
                           className="w-2 h-2 rounded-full shrink-0"
@@ -637,11 +653,11 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
       )}
 
       {/* Modals */}
-      {activeCharacter && (
+      {showDialogueModal && activeCharacter && (
         <CharacterDialogueModal
           character={activeCharacter}
           settlementName={currentSettlement.name}
-          onClose={() => setActiveCharacterId(null)}
+          onClose={() => setShowDialogueModal(false)}
         />
       )}
 

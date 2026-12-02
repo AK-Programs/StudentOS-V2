@@ -229,6 +229,9 @@ export function validateActionPermission(
   ];
 
   if (normRole === 'parent' || normRole === 'guardian') {
+    if (action === 'get_child_overview') {
+      return { allowed: true };
+    }
     return { allowed: false, reason: '🔒 Orion is unavailable to Parent/Guardian accounts. Use the Parental Portal for linked-student information.' };
   }
 

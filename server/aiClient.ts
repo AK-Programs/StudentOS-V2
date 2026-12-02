@@ -189,8 +189,7 @@ export function getZaiApiKey(): string {
 
 export const groqModels = [
   'qwen/qwen3.8-27b',
-  'llama-3.3-70b-versatile',
-  'openai/gpt-oss-120b',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
 ];
 
 export const groqVisionModels = [
@@ -200,14 +199,10 @@ export const groqVisionModels = [
 
 let groqModelIndex = 0;
 export function getNextGroqModel(): string {
-  const model = groqModels[groqModelIndex % groqModels.length];
-  groqModelIndex++;
-  return model;
+  return 'qwen/qwen3.8-27b';
 }
 
 const GROQ_MAX_OUTPUT_MAP: Record<string, number> = {
-  'llama-3.3-70b-versatile': 32768,
-  'openai/gpt-oss-120b': 65536,
   'qwen/qwen3.8-27b': 16384,
   'meta-llama/llama-4-scout-17b-16e-instruct': 8192,
 };
@@ -224,11 +219,9 @@ export function isVisionCapableModel(provider: AIProviderName, model: string): b
 function resolveGroqModel(modelOverride?: string, hasImages = false): { model: string; explicitModelSelected: boolean } {
   if (modelOverride && typeof modelOverride === 'string') {
     const lower = modelOverride.trim().toLowerCase();
-    if (lower.includes('llama-4-scout')) return { model: 'meta-llama/llama-4-scout-17b-16e-instruct', explicitModelSelected: true };
-    if (lower.includes('llama-3.3-70b')) return { model: 'llama-3.3-70b-versatile', explicitModelSelected: true };
-    if (lower.includes('gpt-oss')) return { model: 'openai/gpt-oss-120b', explicitModelSelected: true };
+    if (lower.includes('llama-4-scout') || lower.includes('scout')) return { model: 'meta-llama/llama-4-scout-17b-16e-instruct', explicitModelSelected: true };
     if (lower.includes('qwen')) return { model: 'qwen/qwen3.8-27b', explicitModelSelected: true };
-    if (lower.includes('llama')) return { model: hasImages ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'llama-3.3-70b-versatile', explicitModelSelected: true };
+    if (lower.includes('llama')) return { model: hasImages ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'qwen/qwen3.8-27b', explicitModelSelected: true };
   }
   return {
     model: 'qwen/qwen3.8-27b',
@@ -330,7 +323,7 @@ function chooseZaiOrGroqDefault(preferComplex: boolean): { provider: AIProviderN
     return { provider: 'zai', model: preferComplex ? ZAI_MODEL_ID : ZAI_SECONDARY_MODEL_ID };
   }
   if (getGroqApiKey()) {
-    return { provider: 'groq', model: 'llama-3.3-70b-versatile' };
+    return { provider: 'groq', model: 'qwen/qwen3.8-27b' };
   }
   return { provider: 'zai', model: preferComplex ? ZAI_MODEL_ID : ZAI_SECONDARY_MODEL_ID };
 }

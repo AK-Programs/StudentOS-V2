@@ -1,13 +1,68 @@
 import crypto from 'crypto';
-import { getCuratedScientific3DScene, validateAndRepairScene3D, type Educational3DScene } from '../src/lib/scene3dSchema';
 
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
  * Standalone Vercel Serverless Function Handler for Veylentra.
- * Completely self-contained handler with ZERO top-level ./server imports.
+ * Completely self-contained handler with ZERO top-level ./server or ../src imports.
  */
+
+export type Primitive3DShape =
+  | 'box'
+  | 'sphere'
+  | 'cylinder'
+  | 'cone'
+  | 'pyramid'
+  | 'triangular_prism'
+  | 'hexagonal_prism'
+  | 'capsule'
+  | 'torus'
+  | 'ring'
+  | 'plane'
+  | 'dodecahedron'
+  | 'icosahedron'
+  | 'tube'
+  | 'helix';
+
+export interface Educational3DPart {
+  id: string;
+  shape: Primitive3DShape;
+  primitive?: Primitive3DShape;
+  label: string;
+  description?: string;
+  position: [number, number, number];
+  dimensions: [number, number, number];
+  rotation?: [number, number, number];
+  color: string;
+  opacity?: number;
+  wireframe?: boolean;
+  glass?: boolean;
+  emissive?: string;
+}
+
+export interface Educational3DConnection {
+  fromId: string;
+  toId: string;
+  label?: string;
+  color?: string;
+}
+
+export interface Educational3DScene {
+  id: string;
+  title: string;
+  subtitle?: string;
+  subject?: string;
+  category?: string;
+  sceneType?: string;
+  summary?: string;
+  description?: string;
+  formulas?: string[];
+  educationalNotes?: string[];
+  parts: Educational3DPart[];
+  connections?: Educational3DConnection[];
+  canConvert?: boolean;
+}
 
 export type AIProviderName = 'groq' | 'zai';
 export type TaskComplexityTier = 'short' | 'fast' | 'general' | 'complex' | 'tool';
@@ -24,8 +79,7 @@ export const ZAI_OCR_MODEL_ID = 'glm-ocr';
 
 const GROQ_MODELS = [
   'qwen/qwen3.8-27b',
-  'llama-3.3-70b-versatile',
-  'openai/gpt-oss-120b'
+  'meta-llama/llama-4-scout-17b-16e-instruct'
 ];
 const GROQ_VISION_MODELS = [
   'qwen/qwen3.8-27b',
@@ -92,20 +146,11 @@ function resolveGroqModel(modelOverride?: string): { model: string; isExplicitMo
     if (lower.includes('llama-4') || lower.includes('scout')) {
       return { model: 'meta-llama/llama-4-scout-17b-16e-instruct', isExplicitModel: true };
     }
-    if (lower.includes('70b') || lower.includes('versatile')) {
-      return { model: 'llama-3.3-70b-versatile', isExplicitModel: true };
-    }
-    if (lower.includes('llama')) {
-      return { model: 'llama-3.3-70b-versatile', isExplicitModel: true };
-    }
-    if (lower.includes('gpt-oss')) {
-      return { model: 'openai/gpt-oss-120b', isExplicitModel: true };
-    }
     if (lower.includes('qwen')) {
       return { model: 'qwen/qwen3.8-27b', isExplicitModel: true };
     }
   }
-  return { model: getNextGroqModel(), isExplicitModel: false };
+  return { model: 'qwen/qwen3.8-27b', isExplicitModel: false };
 }
 
 function getGroqApiKey(): string {
@@ -133,9 +178,8 @@ function hasExplicitServerlessModelName(override?: string): boolean {
     o.includes('glm-4.5') ||
     o.includes('glm-4.6v') ||
     o.includes('glm-ocr') ||
-    o.includes('llama') ||
+    o.includes('llama-4') ||
     o.includes('qwen') ||
-    o.includes('gpt-oss') ||
     o.includes('scout')
   );
 }
@@ -231,12 +275,14 @@ export function classifyTaskComplexity(
     return { provider: 'zai', model, tier: model === ZAI_MODEL_ID ? 'complex' : 'general' };
   }
 
-  // 2. Fast Auto Routing: short -> Groq, normal/tool/orion -> glm-4.5-flash, detailed/complex -> glm-4.7-flash
+  // 2. Fast Auto Routing: short/fast -> Groq (qwen3.8-27b), normal/tool/orion -> glm-4.5-flash or qwen3.8-27b
   if (taskType === 'zai') {
     return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' };
   }
   if (taskType === 'complex' && !isShortPrompt(clean)) {
-    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' };
+    return getZaiApiKey()
+      ? { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' }
+      : { provider: 'groq', model: 'qwen/qwen3.8-27b', tier: 'complex' };
   }
   if (taskType === 'short' || taskType === 'fast') {
     if (getGroqApiKey()) {
@@ -246,19 +292,19 @@ export function classifyTaskComplexity(
     return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'fast' };
   }
   if (taskType === 'general') {
-    return getZaiApiKey()
-      ? { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' }
-      : { provider: 'groq', model: 'llama-3.3-70b-versatile', tier: 'general' };
+    if (getZaiApiKey()) return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' };
+    if (getGroqApiKey()) return { provider: 'groq', model: 'qwen/qwen3.8-27b', tier: 'general' };
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' };
   }
   if (taskType === 'tool' || taskType === 'orion_command') {
-    return getZaiApiKey()
-      ? { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'tool' }
-      : { provider: 'groq', model: 'llama-3.3-70b-versatile', tier: 'tool' };
+    if (getZaiApiKey()) return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'tool' };
+    if (getGroqApiKey()) return { provider: 'groq', model: 'qwen/qwen3.8-27b', tier: 'tool' };
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'tool' };
   }
   if (isLongOrComplexPrompt(clean, options)) {
-    return getZaiApiKey()
-      ? { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' }
-      : { provider: 'groq', model: 'llama-3.3-70b-versatile', tier: 'complex' };
+    if (getZaiApiKey()) return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' };
+    if (getGroqApiKey()) return { provider: 'groq', model: 'qwen/qwen3.8-27b', tier: 'complex' };
+    return { provider: 'zai', model: ZAI_MODEL_ID, tier: 'complex' };
   }
   if (
     endpoint.includes('json') ||
@@ -269,9 +315,9 @@ export function classifyTaskComplexity(
     lower.includes('raw json format') ||
     lower.includes('structured output')
   ) {
-    return getZaiApiKey()
-      ? { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'tool' }
-      : { provider: 'groq', model: 'llama-3.3-70b-versatile', tier: 'tool' };
+    if (getZaiApiKey()) return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'tool' };
+    if (getGroqApiKey()) return { provider: 'groq', model: 'qwen/qwen3.8-27b', tier: 'tool' };
+    return { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'tool' };
   }
   if (mode === 'short') {
     return getGroqApiKey()
@@ -285,7 +331,7 @@ export function classifyTaskComplexity(
   }
   return getZaiApiKey()
     ? { provider: 'zai', model: ZAI_SECONDARY_MODEL_ID, tier: 'general' }
-    : { provider: 'groq', model: getNextGroqModel(), tier: 'general' };
+    : { provider: 'groq', model: 'qwen/qwen3.8-27b', tier: 'general' };
 }
 
 /**
@@ -2151,112 +2197,122 @@ function repairTruncatedStrokesJson(raw: string): any {
   return null;
 }
 
-export default async function handler(req: any, res: any) {
-  const url = req.url || '';
-  const pathname = url.split('?')[0];
-  const requestId = 'req_' + Math.random().toString(36).substring(2, 10);
+function clamp3D(val: any, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
 
-  // 1. Health check
-  if (pathname === '/api/health' || pathname === '/api/health/') {
-    return sendJson(res, 200, {
-      status: 'ok',
-      time: new Date().toISOString(),
-      provider: 'multi-provider',
-      groqModels: GROQ_MODELS,
-      groqVisionModels: GROQ_VISION_MODELS,
-      zaiModel: ZAI_MODEL_ID,
-      zaiSecondaryModel: ZAI_SECONDARY_MODEL_ID,
-      zaiVisionModel: ZAI_VISION_MODEL_ID,
-      zaiOcrModel: ZAI_OCR_MODEL_ID,
-      zaiConfigured: Boolean(getZaiApiKey()),
-      groqConfigured: Boolean(getGroqApiKey()),
-      runtime: 'vercel-serverless'
+function normalize3DShape(raw: any): Primitive3DShape {
+  const s = String(raw || 'box').toLowerCase().trim();
+  const valid: Primitive3DShape[] = [
+    'box', 'sphere', 'cylinder', 'cone', 'pyramid', 'triangular_prism',
+    'hexagonal_prism', 'capsule', 'torus', 'ring', 'plane', 'dodecahedron',
+    'icosahedron', 'tube', 'helix'
+  ];
+  if (valid.includes(s as any)) return s as Primitive3DShape;
+  if (s.includes('sphere') || s.includes('ball') || s.includes('orb')) return 'sphere';
+  if (s.includes('cylinder') || s.includes('tube') || s.includes('pipe')) return 'cylinder';
+  if (s.includes('cone')) return 'cone';
+  if (s.includes('pyramid')) return 'pyramid';
+  if (s.includes('helix') || s.includes('spiral')) return 'helix';
+  if (s.includes('capsule') || s.includes('pill')) return 'capsule';
+  if (s.includes('torus') || s.includes('ring') || s.includes('donut')) return 'torus';
+  return 'box';
+}
+
+function validateAndRepairScene3D(raw: any, query: string): Educational3DScene {
+  const base = raw && typeof raw === 'object' ? raw : {};
+  const id = String(base.id || 'scene3d_' + Math.random().toString(36).substring(2, 10));
+  const title = String(base.title || query || '3D Spatial Model').trim();
+  const rawParts = Array.isArray(base.parts) ? base.parts : [];
+  const parts: Educational3DPart[] = [];
+
+  rawParts.forEach((p: any, idx: number) => {
+    if (!p || typeof p !== 'object') return;
+    const pos = Array.isArray(p.position) ? p.position : [0, 0, 0];
+    const dim = Array.isArray(p.dimensions) ? p.dimensions : [20, 20, 20];
+    const rot = Array.isArray(p.rotation) ? p.rotation : [0, 0, 0];
+    parts.push({
+      id: String(p.id || `part_${idx + 1}`),
+      label: String(p.label || `Part ${idx + 1}`),
+      description: String(p.description || ''),
+      shape: normalize3DShape(p.shape || p.primitive),
+      position: [clamp3D(pos[0], -95, 95, 0), clamp3D(pos[1], -95, 95, 0), clamp3D(pos[2], -95, 95, 0)],
+      dimensions: [clamp3D(dim[0], 4, 120, 20), clamp3D(dim[1], 4, 120, 20), clamp3D(dim[2], 4, 120, 20)],
+      rotation: [clamp3D(rot[0], -360, 360, 0), clamp3D(rot[1], -360, 360, 0), clamp3D(rot[2], -360, 360, 0)],
+      color: String(p.color || '#38bdf8'),
+      opacity: clamp3D(p.opacity ?? 0.94, 0.1, 1, 0.94),
+      glass: Boolean(p.glass),
+      wireframe: Boolean(p.wireframe),
+      emissive: p.emissive ? String(p.emissive) : undefined
+    });
+  });
+
+  if (parts.length === 0) {
+    parts.push({
+      id: 'core_part',
+      label: title,
+      description: `Primary structure of ${title}`,
+      shape: 'box',
+      position: [0, 0, 0],
+      dimensions: [40, 40, 40],
+      color: '#38bdf8',
+      opacity: 0.95
     });
   }
 
-  if (pathname === '/api/ai/models' || pathname === '/api/ai/models/') {
-    return sendJson(res, 200, {
-      success: true,
-      providers: [
-        { id: 'zai/glm-4.5-flash', label: 'Z.ai GLM-4.5 Flash (Fast Normal Answers)', model: ZAI_SECONDARY_MODEL_ID, configured: Boolean(getZaiApiKey()) },
-        { id: 'zai/glm-4.7-flash', label: 'Z.ai GLM-4.7 Flash (Detailed / Complex)', model: ZAI_MODEL_ID, configured: Boolean(getZaiApiKey()) },
-        { id: 'zai/glm-4.6v-flash', label: 'Z.ai GLM-4.6V Flash (Vision)', model: ZAI_VISION_MODEL_ID, configured: Boolean(getZaiApiKey()) },
-        { id: 'groq', label: 'Groq Free Tier', model: 'qwen/qwen3.8-27b', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) }
+  const partIds = new Set(parts.map((p) => p.id));
+  const rawConns = Array.isArray(base.connections) ? base.connections : [];
+  const connections: Educational3DConnection[] = rawConns
+    .filter((c: any) => c && typeof c === 'object' && partIds.has(String(c.fromId)) && partIds.has(String(c.toId)))
+    .map((c: any) => ({
+      fromId: String(c.fromId),
+      toId: String(c.toId),
+      label: c.label ? String(c.label).slice(0, 48) : undefined,
+      color: String(c.color || '#94a3b8')
+    }));
+
+  return {
+    id,
+    title,
+    subtitle: String(base.subtitle || `${title} 3D Model`),
+    subject: String(base.subject || 'STEM'),
+    category: String(base.category || base.subject || 'STEM'),
+    sceneType: String(base.sceneType || 'science_model'),
+    summary: String(base.summary || `Spatial 3D visualization of ${title}.`),
+    description: String(base.description || base.summary || ''),
+    formulas: Array.isArray(base.formulas) ? base.formulas.map(String).slice(0, 6) : [],
+    educationalNotes: Array.isArray(base.educationalNotes) ? base.educationalNotes.map(String).slice(0, 6) : [],
+    parts,
+    connections,
+    canConvert: true
+  };
+}
+
+function getCuratedScientific3DScene(query: string, id: string): Educational3DScene | null {
+  const q = String(query || '').toLowerCase();
+  if (/\b(dna|double\s*helix|nucleotide|genetic|base\s*pair)\b/i.test(q)) {
+    return validateAndRepairScene3D({
+      id,
+      title: '3D DNA Double Helix & Base Pairs',
+      subtitle: 'Antiparallel Sugar-Phosphate Backbones • A=T & G≡C Pairing',
+      subject: 'Genetics / Molecular Biology',
+      sceneType: 'molecular',
+      summary: '3D B-form DNA double helix with complementary hydrogen-bonded purine-pyrimidine base pairs.',
+      parts: [
+        { id: 'strand_1', shape: 'helix', label: "5' → 3' Leading Strand", position: [-18, 0, 0], dimensions: [36, 140, 36], color: '#38bdf8', opacity: 0.95 },
+        { id: 'strand_2', shape: 'helix', label: "3' → 5' Lagging Strand", position: [18, 0, 0], dimensions: [36, 140, 36], color: '#a855f7', opacity: 0.95 },
+        { id: 'bp_1', shape: 'cylinder', label: 'Adenine = Thymine', position: [0, 35, 0], dimensions: [36, 6, 6], rotation: [0, 36, 0], color: '#facc15' },
+        { id: 'bp_2', shape: 'cylinder', label: 'Guanine ≡ Cytosine', position: [0, 10, 0], dimensions: [36, 6, 6], rotation: [0, 72, 0], color: '#f43f5e' },
+        { id: 'bp_3', shape: 'cylinder', label: 'Thymine = Adenine', position: [0, -15, 0], dimensions: [36, 6, 6], rotation: [0, 108, 0], color: '#10b981' },
+        { id: 'bp_4', shape: 'cylinder', label: 'Cytosine ≡ Guanine', position: [0, -40, 0], dimensions: [36, 6, 6], rotation: [0, 144, 0], color: '#ec4899' },
       ],
-      requestId
-    });
+      connections: []
+    }, query);
   }
-
-  if (pathname === '/api/auth/session-token' || pathname === '/api/auth/session-token/') {
-    const body = await parseJsonBody(req);
-    const cfg = getServerlessSupabaseConfig();
-    const { mode = 'password', uid = '', email = '', password = '', passwordHash = '', pin = '' } = body;
-    const cleanUid = String(uid || '').trim();
-    const cleanEmail = String(email || '').toLowerCase().trim();
-    const authHeader = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '').trim();
-    const canonicalMap: Record<string, { role: string; email: string }> = {
-      'demo-super': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
-      'demo-super-admin-uid': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
-      'demo-teacher-uid': { role: 'teacher', email: 'teacher@demo.com' },
-      'demo-student-uid': { role: 'student', email: 'student@demo.com' },
-      'demo-admin-uid': { role: 'admin', email: 'admin@demo.com' },
-      'demo-parent-uid': { role: 'parent', email: 'parent@demo.com' },
-    };
-    if (mode === 'supabase_jwt' && authHeader) {
-      const uRes = await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` } }).catch(() => null);
-      if (!uRes?.ok) return sendJson(res, 401, { success: false, error: 'Invalid Supabase JWT.', requestId });
-      const user: any = await uRes.json().catch(() => null);
-      if (!user?.id) return sendJson(res, 401, { success: false, error: 'Invalid Supabase user.', requestId });
-      const resolvedEmail = String(user.email || cleanEmail || '').toLowerCase().trim();
-      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(user.id, resolvedEmail), uid: user.id, email: resolvedEmail, requestId });
-    }
-    if (mode === 'password' && cleanEmail) {
-      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?email=eq.${encodeURIComponent(cleanEmail)}&select=id,uid,email,raw_data&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
-      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
-      const prof = Array.isArray(rows) ? rows[0] : null;
-      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
-      const storedHash = String(prof?.raw_data?.password_hash || '').trim();
-      const suppliedHash = passwordHash ? String(passwordHash).trim() : (password ? crypto.createHash('sha256').update(String(password)).digest('hex') : '');
-      if (storedHash && suppliedHash !== storedHash) return sendJson(res, 401, { success: false, error: 'Incorrect credentials.', requestId });
-      const resolvedUid = String(prof.uid || prof.id);
-      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, cleanEmail), uid: resolvedUid, email: cleanEmail, requestId });
-    }
-    if (mode === 'pin' && cleanUid && pin) {
-      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(cleanUid)},uid.eq.${encodeURIComponent(cleanUid)})&select=id,uid,email,pin&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
-      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
-      const prof = Array.isArray(rows) ? rows[0] : null;
-      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
-      if (String(pin).trim() !== String(prof.pin || process.env.ADMIN_PIN || process.env.VITE_ADMIN_PIN || '1234')) {
-        return sendJson(res, 401, { success: false, error: 'Incorrect PIN.', requestId });
-      }
-      const resolvedUid = String(prof.uid || prof.id || cleanUid);
-      const resolvedEmail = String(prof.email || cleanEmail || '');
-      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
-    }
-    if (mode === 'switch_profile' || mode === 'demo') {
-      const can = canonicalMap[cleanUid];
-      let callerOk = false;
-      if (authHeader) {
-        callerOk = authHeader.startsWith(VEYLENTRA_SESSION_PREFIX)
-          ? Boolean(verifyServerlessSessionToken(authHeader))
-          : Boolean((await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` } }).catch(() => null))?.ok);
-      }
-      if (!can && !callerOk) return sendJson(res, 401, { success: false, error: 'Authentication required.', requestId });
-      const resolvedUid = cleanUid || 'demo-super';
-      const resolvedEmail = cleanEmail || can?.email || '';
-      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
-    }
-    return sendJson(res, 400, { success: false, error: 'Invalid session-token request.', requestId });
-  }
-
-  // 2. Disabled legacy diagnostic endpoint
-  if (pathname === '/api/debug/nvidia') {
-    return sendJson(res, 410, {
-      success: false,
-      error: 'This diagnostic endpoint has been disabled.',
-      requestId
-    });
-  }
+  return null;
+}
 
 async function generateServerlessEducational3DScene(
   query: string,
@@ -2373,6 +2429,113 @@ COORDINATE RULES:
 
   return null;
 }
+
+export default async function handler(req: any, res: any) {
+  const url = req.url || '';
+  const pathname = url.split('?')[0];
+  const requestId = 'req_' + Math.random().toString(36).substring(2, 10);
+
+  // 1. Health check
+  if (pathname === '/api/health' || pathname === '/api/health/') {
+    return sendJson(res, 200, {
+      status: 'ok',
+      time: new Date().toISOString(),
+      provider: 'multi-provider',
+      groqModels: GROQ_MODELS,
+      groqVisionModels: GROQ_VISION_MODELS,
+      zaiModel: ZAI_MODEL_ID,
+      zaiSecondaryModel: ZAI_SECONDARY_MODEL_ID,
+      zaiVisionModel: ZAI_VISION_MODEL_ID,
+      zaiOcrModel: ZAI_OCR_MODEL_ID,
+      zaiConfigured: Boolean(getZaiApiKey()),
+      groqConfigured: Boolean(getGroqApiKey()),
+      runtime: 'vercel-serverless'
+    });
+  }
+
+  if (pathname === '/api/ai/models' || pathname === '/api/ai/models/') {
+    return sendJson(res, 200, {
+      success: true,
+      providers: [
+        { id: 'zai/glm-4.5-flash', label: 'Z.ai GLM-4.5 Flash (Fast Normal Answers)', model: ZAI_SECONDARY_MODEL_ID, configured: Boolean(getZaiApiKey()) },
+        { id: 'zai/glm-4.7-flash', label: 'Z.ai GLM-4.7 Flash (Detailed / Complex)', model: ZAI_MODEL_ID, configured: Boolean(getZaiApiKey()) },
+        { id: 'zai/glm-4.6v-flash', label: 'Z.ai GLM-4.6V Flash (Vision)', model: ZAI_VISION_MODEL_ID, configured: Boolean(getZaiApiKey()) },
+        { id: 'groq', label: 'Groq Free Tier', model: 'qwen/qwen3.8-27b', visionModels: GROQ_VISION_MODELS, configured: Boolean(getGroqApiKey()) }
+      ],
+      requestId
+    });
+  }
+
+  if (pathname === '/api/auth/session-token' || pathname === '/api/auth/session-token/') {
+    const body = await parseJsonBody(req);
+    const cfg = getServerlessSupabaseConfig();
+    const { mode = 'password', uid = '', email = '', password = '', passwordHash = '', pin = '' } = body;
+    const cleanUid = String(uid || '').trim();
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const authHeader = String(req.headers?.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const canonicalMap: Record<string, { role: string; email: string }> = {
+      'demo-super': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
+      'demo-super-admin-uid': { role: 'super_admin', email: 'naitik.kashyap0015@gmail.com' },
+      'demo-teacher-uid': { role: 'teacher', email: 'teacher@demo.com' },
+      'demo-student-uid': { role: 'student', email: 'student@demo.com' },
+      'demo-admin-uid': { role: 'admin', email: 'admin@demo.com' },
+      'demo-parent-uid': { role: 'parent', email: 'parent@demo.com' },
+    };
+    if (mode === 'supabase_jwt' && authHeader) {
+      const uRes = await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` } }).catch(() => null);
+      if (!uRes?.ok) return sendJson(res, 401, { success: false, error: 'Invalid Supabase JWT.', requestId });
+      const user: any = await uRes.json().catch(() => null);
+      if (!user?.id) return sendJson(res, 401, { success: false, error: 'Invalid Supabase user.', requestId });
+      const resolvedEmail = String(user.email || cleanEmail || '').toLowerCase().trim();
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(user.id, resolvedEmail), uid: user.id, email: resolvedEmail, requestId });
+    }
+    if (mode === 'password' && cleanEmail) {
+      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?email=eq.${encodeURIComponent(cleanEmail)}&select=id,uid,email,raw_data&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
+      const storedHash = String(prof?.raw_data?.password_hash || '').trim();
+      const suppliedHash = passwordHash ? String(passwordHash).trim() : (password ? crypto.createHash('sha256').update(String(password)).digest('hex') : '');
+      if (storedHash && suppliedHash !== storedHash) return sendJson(res, 401, { success: false, error: 'Incorrect credentials.', requestId });
+      const resolvedUid = String(prof.uid || prof.id);
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, cleanEmail), uid: resolvedUid, email: cleanEmail, requestId });
+    }
+    if (mode === 'pin' && cleanUid && pin) {
+      const pRes = await fetchServerlessSupabaseWithAnonRetry(`${cfg.url}/rest/v1/user_profiles?or=(id.eq.${encodeURIComponent(cleanUid)},uid.eq.${encodeURIComponent(cleanUid)})&select=id,uid,email,pin&limit=1`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } }).catch(() => null);
+      const rows: any[] = pRes?.ok ? await pRes.json().catch(() => []) : [];
+      const prof = Array.isArray(rows) ? rows[0] : null;
+      if (!prof) return sendJson(res, 401, { success: false, error: 'Account not found.', requestId });
+      if (String(pin).trim() !== String(prof.pin || process.env.ADMIN_PIN || process.env.VITE_ADMIN_PIN || '1234')) {
+        return sendJson(res, 401, { success: false, error: 'Incorrect PIN.', requestId });
+      }
+      const resolvedUid = String(prof.uid || prof.id || cleanUid);
+      const resolvedEmail = String(prof.email || cleanEmail || '');
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
+    }
+    if (mode === 'switch_profile' || mode === 'demo') {
+      const can = canonicalMap[cleanUid];
+      let callerOk = false;
+      if (authHeader) {
+        callerOk = authHeader.startsWith(VEYLENTRA_SESSION_PREFIX)
+          ? Boolean(verifyServerlessSessionToken(authHeader))
+          : Boolean((await fetch(`${cfg.url}/auth/v1/user`, { headers: { apikey: cfg.key, Authorization: `Bearer ${authHeader}` } }).catch(() => null))?.ok);
+      }
+      if (!can && !callerOk) return sendJson(res, 401, { success: false, error: 'Authentication required.', requestId });
+      const resolvedUid = cleanUid || 'demo-super';
+      const resolvedEmail = cleanEmail || can?.email || '';
+      return sendJson(res, 200, { success: true, token: signServerlessSessionToken(resolvedUid, resolvedEmail), uid: resolvedUid, email: resolvedEmail, requestId });
+    }
+    return sendJson(res, 400, { success: false, error: 'Invalid session-token request.', requestId });
+  }
+
+  // 2. Disabled legacy diagnostic endpoint
+  if (pathname === '/api/debug/nvidia') {
+    return sendJson(res, 410, {
+      success: false,
+      error: 'This diagnostic endpoint has been disabled.',
+      requestId
+    });
+  }
 
   // 2.5 Magic Draw / Magic Pen endpoint — Strictly Z.ai GLM-4.5-Flash (no silent fallback)
   if (pathname === '/api/ai/magic-draw' || pathname === '/api/ai/magic-draw/') {
