@@ -1,3 +1,4 @@
+
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -38,6 +39,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../../../lib/supabase';
 import { INDUS_CIVILIZATION_PACKAGE } from '../../../../lib/simulations/timeTravel/indusValleyData';
+import { withExtraCast } from '../../../../lib/simulations/timeTravel/indusCast';
 import type {
   HistoryTimeTravelProgress,
   IndusPeriodId,
@@ -193,9 +195,10 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
     [buildAuthHeaders]
   );
 
+  // Enrich the selected settlement with extra cast members
   const currentSettlement = useMemo(
-    () => pkg.settlements.find((s) => s.id === selectedSiteId) || pkg.settlements[0],
-    [pkg.settlements, selectedSiteId]
+    () => withExtraCast(pkg.settlements.find((s) => s.id === selectedSiteId) || pkg.settlements[0]),
+    [pkg, selectedSiteId]
   );
 
   const currentPeriodDef = useMemo(
