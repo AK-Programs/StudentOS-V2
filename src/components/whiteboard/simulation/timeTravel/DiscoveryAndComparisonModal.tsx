@@ -4,9 +4,11 @@
  *
  * Character Role Dialogue Modal, Then-vs-Today Comparison Modal, and Discovery Journal + Quiz Modal
  * Built strictly around archaeological accuracy and curated interactive evidence.
+ * Crash-safe handling of dialogueOptions across all characters.
  */
 
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   X,
   MessageSquare,
@@ -37,22 +39,31 @@ export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({
   settlementName,
   onClose,
 }) => {
+  const safeDialogueOptions = Array.isArray(character?.dialogueOptions)
+    ? character.dialogueOptions
+    : [];
+
   const [selectedOptionId, setSelectedOptionId] = useState<string>(
-    character.dialogueOptions[0]?.id || ''
+    (character.dialogueOptions || [])[0]?.id || ''
   );
 
   const activeOption =
-    character.dialogueOptions.find((o) => o.id === selectedOptionId) ||
-    character.dialogueOptions[0];
+    safeDialogueOptions.find((o) => o.id === selectedOptionId) ||
+    (character.dialogueOptions || [])[0];
 
   return (
     <div className="fixed inset-0 z-[95] bg-slate-950/80 flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden text-slate-100">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22 }}
+        className="w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden text-slate-100"
+      >
         <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <span
               className="w-3.5 h-3.5 rounded-full shrink-0"
-              style={{ backgroundColor: character.colorAccent }}
+              style={{ backgroundColor: character.colorAccent || '#f59e0b' }}
             />
             <div>
               <h4 className="text-sm font-black text-white">{character.roleTitle}</h4>
@@ -72,34 +83,40 @@ export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({
 
         <div className="p-4 space-y-4">
           <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 italic leading-relaxed">
-            "{character.greeting}"
+            "{character.greeting || `Welcome to ${settlementName}.`}"
           </div>
 
-          <div className="space-y-1.5">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Choose a Question (Historically Grounded Role Dialogue)
+          {(character.dialogueOptions || []).length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Choose a Question ({(character.dialogueOptions || []).length} Topics)
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {(character.dialogueOptions || []).map((opt) => {
+                  const isSelected = opt.id === activeOption?.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSelectedOptionId(opt.id)}
+                      className={`px-3 py-2 rounded-lg text-left text-xs font-semibold border cursor-pointer flex items-center gap-2 ${
+                        isSelected
+                          ? 'bg-sky-600/20 border-sky-500 text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span>{opt.question}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex flex-col gap-1.5">
-              {character.dialogueOptions.map((opt) => {
-                const isSelected = opt.id === activeOption?.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setSelectedOptionId(opt.id)}
-                    className={`px-3 py-2 rounded-lg text-left text-xs font-semibold border cursor-pointer flex items-center gap-2 ${
-                      isSelected
-                        ? 'bg-sky-600/20 border-sky-500 text-white'
-                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                    <span>{opt.question}</span>
-                  </button>
-                );
-              })}
+          ) : (
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
+              No additional recorded questions for this citizen yet.
             </div>
-          </div>
+          )}
 
           {activeOption && (
             <div className="p-3.5 rounded-xl bg-slate-950 border border-amber-500/30 space-y-2">
@@ -117,7 +134,7 @@ export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({
             Note: Role names and dialogue are educational reconstructions grounded in excavated materials; individual names and spoken language remain unknown because the Indus script is undeciphered.
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };
@@ -359,7 +376,7 @@ export const DiscoveryJournalModal: React.FC<DiscoveryJournalModalProps> = ({
                       {qIdx + 1}. {q.question}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {q.options.map((opt, oIdx) => {
+                      {(q.options || []).map((opt, oIdx) => {
                         let style =
                           'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600';
                         if (answered) {

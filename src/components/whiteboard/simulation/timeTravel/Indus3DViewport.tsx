@@ -2,28 +2,55 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Interactive 3D Viewport for Indus Valley Civilization Settlements
- * - STRICT Guided Observation Camera ONLY (OrbitControls rotate/zoom + smooth damped transitions
- *   between curated Observation Points; NO free-walking WASD / joystick / first-person controls)
- * - Distinct Morning, Afternoon, and Evening atmospheric lighting, sky color, and shadow angles
- * - Walking pedestrian kinematic animation loop & stationary artisan breathing/gesturing
- * - In-World Floating 3D Dialogue Balloon directly over characters
- * - RoomEnvironment IBL + software-GL check + ResizeObserver + clean resource disposal
- * - Zero backdrop-filter over WebGL canvas
+ * Interactive Storybook 3D Viewport for Indus Valley Settlements
+ * Powered by React Three Fiber + @react-three/drei + @react-three/postprocessing
+ * - Real rigged GLTF characters (`useGLTF('/models/indus_character.glb')` + SkeletonUtils + AnimationMixer)
+ * - Wall-collision-safe walking paths (people stop at walls and enter houses only via doorways)
+ * - Active daily life: Market Trader, Farmer at irrigated crops, Potter at spinning wheel, Well Worker, Riverboats
+ * - Atmospheric Sky, Lightformer Environment IBL, ContactShadows, OrbitControls, Float, Html speech bubble, Bloom
+ * - Crash-safe character dialogue bubble (`greeting` & `dialogueOptions || []`)
  */
 
-import React, { useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
+import React, {
+  Suspense,
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { MessageSquare, X, ChevronRight, User } from 'lucide-react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import {
+  ContactShadows,
+  Environment,
+  Float,
+  Html,
+  Lightformer,
+  OrbitControls,
+  Sky,
+  useGLTF,
+} from '@react-three/drei';
+import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { MessageSquare, X, ChevronRight } from 'lucide-react';
 import type {
+  HistoricalCharacterProfile,
   HistoricalSettlement,
   IndusPeriodId,
   ObservationPoint,
   TimeOfDayMode,
 } from '../../../../lib/simulations/timeTravel/types';
-import { buildIndusSettlementScene, type BuiltSettlementScene } from './indus3DSceneBuilder';
+import {
+  buildIndusSettlementScene,
+  resolveWallCollision,
+  type ActivityCharacterDef,
+  type WallCollider,
+} from './indus3DSceneBuilder';
+
+useGLTF.preload('/models/indus_character.glb');
 
 export interface Indus3DViewportHandle {
   captureSnapshot: () => string | null;
@@ -44,69 +71,593 @@ interface Indus3DViewportProps {
   onUserOrbitChanged?: () => void;
 }
 
-// Distinct, dramatic Morning / Afternoon / Evening lighting rigs
 const TIME_LIGHT_PRESETS: Record<
   TimeOfDayMode,
   {
-    skyHex: string;
-    fogHex: string;
-    fogDensity: number;
     sunPos: [number, number, number];
     sunColor: string;
     sunIntensity: number;
     hemiSky: string;
     hemiGround: string;
     hemiIntensity: number;
+    turbidity: number;
+    rayleigh: number;
+    mieCoeff: number;
+    fogHex: string;
+    fogDensity: number;
     hearthIntensity: number;
     streetLampIntensity: number;
-    envIntensity: number;
+    envTopColor: string;
+    envHorizonColor: string;
   }
 > = {
-  // Morning: Golden low angle, warm shadows, soft sunrise glow
   morning: {
-    skyHex: '#fcd34d',
-    fogHex: '#fed7aa',
-    fogDensity: 0.007,
-    sunPos: [36, 14, 24],
-    sunColor: '#ffb066',
-    sunIntensity: 3.1,
+    sunPos: [48, 12, 22],
+    sunColor: '#ffb870',
+    sunIntensity: 2.9,
     hemiSky: '#ffedd5',
-    hemiGround: '#78350f',
-    hemiIntensity: 1.1,
+    hemiGround: '#854d0e',
+    hemiIntensity: 1.05,
+    turbidity: 6.5,
+    rayleigh: 1.8,
+    mieCoeff: 0.006,
+    fogHex: '#fde6c4',
+    fogDensity: 0.0055,
     hearthIntensity: 1.8,
     streetLampIntensity: 1.2,
-    envIntensity: 0.45,
+    envTopColor: '#fde68a',
+    envHorizonColor: '#fed7aa',
   },
-  // Afternoon: Crisp azure blue sky, bright zenith sun, sharp contact shadows
   afternoon: {
-    skyHex: '#38bdf8',
-    fogHex: '#e0f2fe',
-    fogDensity: 0.0035,
-    sunPos: [8, 48, 12],
+    sunPos: [10, 62, 16],
     sunColor: '#fffdf5',
-    sunIntensity: 3.5,
+    sunIntensity: 3.4,
     hemiSky: '#bae6fd',
     hemiGround: '#92400e',
     hemiIntensity: 1.25,
-    hearthIntensity: 0.8,
-    streetLampIntensity: 0.2,
-    envIntensity: 0.52,
+    turbidity: 2.2,
+    rayleigh: 0.9,
+    mieCoeff: 0.003,
+    fogHex: '#e0f2fe',
+    fogDensity: 0.003,
+    hearthIntensity: 0.6,
+    streetLampIntensity: 0.15,
+    envTopColor: '#7dd3fc',
+    envHorizonColor: '#fef9c3',
   },
-  // Evening: Dramatic twilight dusk sky, setting red-orange sun, glowing hearths & street lamps
   evening: {
-    skyHex: '#1e1b4b',
-    fogHex: '#4a1d35',
-    fogDensity: 0.0095,
-    sunPos: [-42, 6, -18],
-    sunColor: '#f97316',
-    sunIntensity: 2.2,
-    hemiSky: '#6366f1',
-    hemiGround: '#2e1065',
-    hemiIntensity: 0.65,
-    hearthIntensity: 6.2,
-    streetLampIntensity: 6.8,
-    envIntensity: 0.3,
+    sunPos: [-52, 3.8, -18],
+    sunColor: '#fb923c',
+    sunIntensity: 2.0,
+    hemiSky: '#818cf8',
+    hemiGround: '#451a03',
+    hemiIntensity: 0.68,
+    turbidity: 10.0,
+    rayleigh: 3.4,
+    mieCoeff: 0.015,
+    fogHex: '#43203b',
+    fogDensity: 0.008,
+    hearthIntensity: 6.4,
+    streetLampIntensity: 7.2,
+    envTopColor: '#312e81',
+    envHorizonColor: '#f97316',
   },
+};
+
+function detectSoftwareWebGL(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '') : '';
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
+interface RiggedIndusCharacterProps {
+  charDef: ActivityCharacterDef;
+  wallColliders: WallCollider[];
+  selectedCharacterProfile: HistoricalCharacterProfile | null;
+  isSelected: boolean;
+  onSelect: (targetCharId: string) => void;
+  onOpenModal: (targetCharId: string) => void;
+  onClearSelect: () => void;
+}
+
+const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
+  charDef,
+  wallColliders,
+  selectedCharacterProfile,
+  isSelected,
+  onSelect,
+  onOpenModal,
+  onClearSelect,
+}) => {
+  const gltf = useGLTF('/models/indus_character.glb');
+  const rootRef = useRef<THREE.Group | null>(null);
+  const wpIndexRef = useRef<number>(0);
+
+  // Independently cloned skeleton + AnimationMixer for each villager
+  const { clonedScene, mixer } = useMemo(() => {
+    const clone = SkeletonUtils.clone(gltf.scene);
+    clone.traverse((child: any) => {
+      if (child.isMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        if (child.material) {
+          const mat = child.material.clone();
+          mat.emissive = new THREE.Color(charDef.colorAccent);
+          mat.emissiveIntensity = 0.08;
+          child.material = mat;
+        }
+      }
+    });
+
+    const animMixer = new THREE.AnimationMixer(clone);
+    const clipName = charDef.animationState;
+    const targetClip =
+      THREE.AnimationClip.findByName(gltf.animations, clipName) || gltf.animations[0];
+    if (targetClip) {
+      const action = animMixer.clipAction(targetClip);
+      action.time = Math.random() * 1.5; // Offset phase naturally per citizen
+      action.play();
+    }
+
+    return { clonedScene: clone, mixer: animMixer };
+  }, [gltf.scene, gltf.animations, charDef.animationState, charDef.colorAccent]);
+
+  useEffect(() => {
+    return () => {
+      mixer.stopAllAction();
+    };
+  }, [mixer]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(0.05, rawDelta);
+    mixer.update(dt);
+
+    const grp = rootRef.current;
+    if (!grp) return;
+
+    if (charDef.animationState === 'Walk' && charDef.waypoints && charDef.waypoints.length > 1) {
+      const wp = charDef.waypoints[wpIndexRef.current];
+      const dx = wp[0] - grp.position.x;
+      const dz = wp[2] - grp.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < 0.35) {
+        wpIndexRef.current = (wpIndexRef.current + 1) % charDef.waypoints.length;
+      } else {
+        const speed = charDef.speed || 1.45;
+        const candX = grp.position.x + (dx / dist) * speed * dt;
+        const candZ = grp.position.z + (dz / dist) * speed * dt;
+
+        // Enforce wall collision so pedestrians stop/slide along walls and only cross open doorways!
+        const resolved = resolveWallCollision(candX, candZ, 0.38, wallColliders);
+        grp.position.x = resolved.x;
+        grp.position.z = resolved.z;
+        grp.position.y = THREE.MathUtils.damp(grp.position.y, wp[1], 8, dt);
+
+        const targetAngle = Math.atan2(dx, dz);
+        // Shortest-angle rotation damping
+        let diff = targetAngle - grp.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        grp.rotation.y += diff * Math.min(1, dt * 8);
+      }
+    }
+  });
+
+  const handleClick = (e: any) => {
+    e.stopPropagation();
+    const idToSelect = charDef.linkedCharacterId || charDef.id;
+    onSelect(idToSelect);
+  };
+
+  const dialogueCount = (selectedCharacterProfile?.dialogueOptions || []).length;
+
+  return (
+    <group
+      ref={rootRef}
+      position={charDef.position}
+      rotation={[0, charDef.rotationY || 0, 0]}
+      onClick={handleClick}
+    >
+      {/* Rigged SkinnedMesh Scene */}
+      <primitive object={clonedScene} />
+
+      {/* Colored Garment Sash Marker Ring */}
+      <mesh position={[0, 1.0, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.21, 0.032, 6, 16]} />
+        <meshStandardMaterial color={charDef.colorAccent} roughness={0.5} />
+      </mesh>
+
+      {/* Activity Props */}
+      {charDef.propType === 'pot' && (
+        <mesh position={[0, 1.92, 0]} castShadow>
+          <cylinderGeometry args={[0.16, 0.11, 0.28, 10]} />
+          <meshStandardMaterial color="#c85a32" roughness={0.68} />
+        </mesh>
+      )}
+      {charDef.propType === 'basket' && (
+        <mesh position={[0.26, 0.92, 0.22]} castShadow>
+          <cylinderGeometry args={[0.18, 0.14, 0.22, 10]} />
+          <meshStandardMaterial color="#d97706" roughness={0.85} />
+        </mesh>
+      )}
+      {charDef.propType === 'hoe' && (
+        <group position={[0.28, 0.9, 0.15]} rotation={[0.25, 0, -0.15]}>
+          <mesh castShadow>
+            <cylinderGeometry args={[0.024, 0.024, 1.35, 6]} />
+            <meshStandardMaterial color="#78350f" roughness={0.82} />
+          </mesh>
+          <mesh position={[0, -0.62, 0.14]} rotation={[Math.PI / 2, 0, 0]}>
+            <boxGeometry args={[0.14, 0.28, 0.03]} />
+            <meshStandardMaterial color="#78716c" metalness={0.5} roughness={0.5} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Ground Highlight Ring when Named Guide Character */}
+      {charDef.id === charDef.linkedCharacterId && (
+        <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.55, 0.76, 24]} />
+          <meshStandardMaterial
+            color={charDef.colorAccent}
+            emissive={charDef.colorAccent}
+            emissiveIntensity={isSelected ? 1.1 : 0.4}
+          />
+        </mesh>
+      )}
+
+      {/* In-World Floating 3D Dialogue Card when Selected */}
+      {isSelected && selectedCharacterProfile && (
+        <Html position={[0, 2.35, 0]} center distanceFactor={14} zIndexRange={[30, 0]}>
+          <div className="w-72 p-3 rounded-2xl bg-slate-950/95 border border-amber-500/70 shadow-2xl text-slate-100 pointer-events-auto select-none">
+            <div className="flex items-center justify-between gap-1 mb-1.5 pb-1 border-b border-slate-800">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: selectedCharacterProfile.colorAccent || '#f59e0b' }}
+                />
+                <span className="text-xs font-bold text-amber-300 truncate">
+                  {selectedCharacterProfile.roleTitle}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClearSelect();
+                }}
+                className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-200 italic leading-snug mb-2.5">
+              "{selectedCharacterProfile.greeting}"
+            </p>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenModal(selectedCharacterProfile.id);
+              }}
+              className="w-full py-1.5 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Talk & Inquire ({dialogueCount} topics)</span>
+              <ChevronRight className="w-3.5 h-3.5 ml-auto" />
+            </button>
+          </div>
+        </Html>
+      )}
+    </group>
+  );
+};
+
+interface SceneContentProps {
+  settlement: HistoricalSettlement;
+  period: IndusPeriodId;
+  timeOfDay: TimeOfDayMode;
+  activeObservationPoint: ObservationPoint;
+  selectedObjectId: string | null;
+  selectedCharacterId: string | null;
+  cameraResetNonce: number;
+  isSoftwareGl: boolean;
+  onSelectObject: (id: string) => void;
+  onSelectCharacter: (id: string) => void;
+  onOpenModal: (id: string) => void;
+  onUserOrbitChanged?: () => void;
+  focusRequestRef: React.MutableRefObject<{
+    camPos: THREE.Vector3;
+    targetPos: THREE.Vector3;
+    active: boolean;
+  }>;
+  glBindRef: React.MutableRefObject<{
+    gl: THREE.WebGLRenderer;
+    scene: THREE.Scene;
+    camera: THREE.Camera;
+  } | null>;
+}
+
+const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
+  settlement,
+  period,
+  timeOfDay,
+  activeObservationPoint,
+  selectedObjectId,
+  selectedCharacterId,
+  cameraResetNonce,
+  isSoftwareGl,
+  onSelectObject,
+  onSelectCharacter,
+  onOpenModal,
+  onUserOrbitChanged,
+  focusRequestRef,
+  glBindRef,
+}) => {
+  const { gl, scene, camera } = useThree();
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const preset = TIME_LIGHT_PRESETS[timeOfDay];
+
+  // Store renderer references for snapshot capture
+  glBindRef.current = { gl, scene, camera };
+
+  const [clickedActorId, setClickedActorId] = useState<string | null>(null);
+
+  // Build city architecture, river, stalls, well, kiln, farm & colliders
+  const built = useMemo(
+    () => buildIndusSettlementScene(settlement, period, timeOfDay, selectedObjectId),
+    [settlement.id, period]
+  );
+
+  useEffect(() => {
+    setClickedActorId(null);
+    return () => {
+      built.dispose();
+    };
+  }, [built]);
+
+  // Update hearth/street lamp brightness cleanly when timeOfDay changes
+  useEffect(() => {
+    built.hearthLights.forEach((pt) => {
+      pt.intensity = preset.hearthIntensity;
+    });
+    built.streetLamps.forEach((pt) => {
+      pt.intensity = preset.streetLampIntensity;
+    });
+  }, [built, preset]);
+
+  // Smoothly glide camera on observation point switch or reset
+  useEffect(() => {
+    focusRequestRef.current.camPos.set(...activeObservationPoint.cameraPosition);
+    focusRequestRef.current.targetPos.set(...activeObservationPoint.targetPosition);
+    focusRequestRef.current.active = true;
+  }, [
+    activeObservationPoint.id,
+    activeObservationPoint.cameraPosition[0],
+    activeObservationPoint.cameraPosition[1],
+    activeObservationPoint.cameraPosition[2],
+    cameraResetNonce,
+    focusRequestRef,
+  ]);
+
+  useFrame((state, rawDelta) => {
+    const dt = Math.min(0.05, rawDelta);
+    const t = state.clock.getElapsedTime();
+
+    // Camera exponential damping glide
+    if (focusRequestRef.current.active && controlsRef.current) {
+      const targetCam = focusRequestRef.current.camPos;
+      const targetLook = focusRequestRef.current.targetPos;
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCam.x, 5.5, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCam.y, 5.5, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCam.z, 5.5, dt);
+      controlsRef.current.target.x = THREE.MathUtils.damp(controlsRef.current.target.x, targetLook.x, 6.0, dt);
+      controlsRef.current.target.y = THREE.MathUtils.damp(controlsRef.current.target.y, targetLook.y, 6.0, dt);
+      controlsRef.current.target.z = THREE.MathUtils.damp(controlsRef.current.target.z, targetLook.z, 6.0, dt);
+      if (
+        camera.position.distanceTo(targetCam) < 0.1 &&
+        controlsRef.current.target.distanceTo(targetLook) < 0.1
+      ) {
+        focusRequestRef.current.active = false;
+      }
+    }
+
+    // Spin active potter's wheel continuously
+    for (let i = 0; i < built.potteryWheels.length; i++) {
+      built.potteryWheels[i].rotation.y += dt * 3.8;
+    }
+
+    // Gentle boat glide & water bob
+    for (let i = 0; i < built.boatsAndCarts.length; i++) {
+      const boat = built.boatsAndCarts[i];
+      boat.position.y = 0.22 + Math.sin(t * 1.5 + i) * 0.04;
+      boat.rotation.z = Math.sin(t * 1.1 + i) * 0.025;
+      // Gently patrol along the river channel
+      boat.position.x += Math.sin(t * 0.22 + i * 2) * dt * 0.8;
+    }
+  });
+
+  const handleSceneClick = (e: any) => {
+    let obj: THREE.Object3D | null = e.object;
+    while (obj && !obj.userData?.targetId) {
+      obj = obj.parent;
+    }
+    if (obj?.userData?.targetKind === 'object' && obj.userData.targetId) {
+      e.stopPropagation();
+      onSelectObject(String(obj.userData.targetId));
+    }
+  };
+
+  return (
+    <>
+      <fogExp2 attach="fog" args={[preset.fogHex, preset.fogDensity]} />
+
+      {/* Drei Sky & Procedural Lightformer Environment (Zero external 404 HDRIs) */}
+      <Sky
+        distance={450000}
+        sunPosition={preset.sunPos}
+        turbidity={preset.turbidity}
+        rayleigh={preset.rayleigh}
+        mieCoefficient={preset.mieCoeff}
+        mieDirectionalG={0.82}
+      />
+
+      <Environment resolution={256}>
+        <Lightformer
+          form="ring"
+          intensity={2.2}
+          color={preset.envTopColor}
+          position={[0, 12, 0]}
+          rotation={[Math.PI / 2, 0, 0]}
+          scale={20}
+        />
+        <Lightformer
+          form="rect"
+          intensity={1.4}
+          color={preset.envHorizonColor}
+          position={[preset.sunPos[0] * 0.2, Math.max(4, preset.sunPos[1] * 0.2), preset.sunPos[2] * 0.2]}
+          scale={[25, 8, 1]}
+          target={[0, 0, 0]}
+        />
+      </Environment>
+
+      {/* Directional Sun + Hemisphere Sky/Ground Fill */}
+      <hemisphereLight args={[preset.hemiSky, preset.hemiGround, preset.hemiIntensity]} />
+      <directionalLight
+        position={preset.sunPos}
+        color={preset.sunColor}
+        intensity={preset.sunIntensity}
+        castShadow
+        shadow-mapSize-width={isSoftwareGl ? 1024 : 2048}
+        shadow-mapSize-height={isSoftwareGl ? 1024 : 2048}
+        shadow-camera-near={2}
+        shadow-camera-far={140}
+        shadow-camera-left={-42}
+        shadow-camera-right={42}
+        shadow-camera-top={42}
+        shadow-camera-bottom={-42}
+        shadow-bias={-0.0004}
+      />
+
+      {/* Soft Contact Shadows grounding the diorama */}
+      <ContactShadows
+        position={[0, 0.03, 0]}
+        opacity={0.32}
+        scale={70}
+        blur={2.2}
+        far={12}
+        resolution={256}
+        frames={1}
+      />
+
+      {/* Settlement Architecture, Roads, Farm, Well, Kiln & Stalls */}
+      <primitive object={built.rootGroup} onClick={handleSceneClick} />
+
+      {/* Floating Archaeological Markers Overlay */}
+      {settlement.interactiveObjects.map((obj) => {
+        const isSel = obj.id === selectedObjectId;
+        return (
+          <Float
+            key={obj.id}
+            speed={2.2}
+            rotationIntensity={0.2}
+            floatIntensity={0.35}
+            position={[obj.anchorPosition[0], obj.anchorPosition[1] + 2.3, obj.anchorPosition[2]]}
+          >
+            <mesh
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectObject(obj.id);
+              }}
+            >
+              <octahedronGeometry args={[isSel ? 0.34 : 0.24, 0]} />
+              <meshStandardMaterial
+                color={isSel ? '#fb923c' : '#38bdf8'}
+                emissive={isSel ? '#f97316' : '#0ea5e9'}
+                emissiveIntensity={isSel ? 1.4 : 0.6}
+              />
+            </mesh>
+          </Float>
+        );
+      })}
+
+      {/* Rigged GLTF Townspeople, Workers & Clickable Guides */}
+      <Suspense fallback={null}>
+        {built.activityCharacters.map((ac) => {
+          const isNamed = ac.id === ac.linkedCharacterId;
+          const isSelected = clickedActorId
+            ? clickedActorId === ac.id
+            : isNamed && selectedCharacterId === ac.id;
+          const profile: HistoricalCharacterProfile =
+            settlement.characters.find((c) => c.id === (ac.linkedCharacterId || ac.id)) ||
+            settlement.characters[0] || {
+              id: ac.id,
+              roleTitle: ac.roleTitle,
+              craftOrActivity: ac.craftOrActivity,
+              greeting: `Welcome to ${settlement.name}! Feel free to explore our ${ac.craftOrActivity}.`,
+              anchorPosition: ac.position,
+              colorAccent: ac.colorAccent,
+              dialogueOptions: [],
+            };
+
+          return (
+            <RiggedIndusCharacter
+              key={ac.id}
+              charDef={ac}
+              wallColliders={built.wallColliders}
+              selectedCharacterProfile={profile}
+              isSelected={isSelected}
+              onSelect={(charId) => {
+                setClickedActorId(ac.id);
+                onSelectCharacter(charId);
+              }}
+              onOpenModal={onOpenModal}
+              onClearSelect={() => {
+                setClickedActorId(null);
+                onSelectCharacter('');
+              }}
+            />
+          );
+        })}
+      </Suspense>
+
+      {/* Guided Observation Camera Controls */}
+      <OrbitControls
+        ref={controlsRef}
+        makeDefault
+        enablePan={false}
+        enableZoom
+        enableDamping={!isSoftwareGl}
+        dampingFactor={0.075}
+        minDistance={5}
+        maxDistance={68}
+        minPolarAngle={0.14}
+        maxPolarAngle={Math.PI * 0.46}
+        target={activeObservationPoint.targetPosition}
+        onStart={() => {
+          focusRequestRef.current.active = false;
+          onUserOrbitChanged?.();
+        }}
+      />
+
+      {/* Storybook Soft Glow Post-Processing (Skipped on Software WebGL) */}
+      {!isSoftwareGl && (
+        <EffectComposer multisampling={0}>
+          <Bloom mipmapBlur luminanceThreshold={0.92} intensity={0.32} />
+          <Vignette eskil={false} offset={0.2} darkness={0.28} />
+        </EffectComposer>
+      )}
+    </>
+  );
 };
 
 export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewportProps>(
@@ -126,500 +677,80 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
     },
     ref
   ) => {
-    const containerRef = useRef<HTMLDivElement | null>(null);
-    const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-    const sceneRef = useRef<THREE.Scene | null>(null);
-    const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-    const controlsRef = useRef<OrbitControls | null>(null);
-    const sunLightRef = useRef<THREE.DirectionalLight | null>(null);
-    const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
-    const builtSceneRef = useRef<BuiltSettlementScene | null>(null);
-
-    // In-world dialogue bubble screen projection state
-    const [bubblePos, setBubblePos] = useState<{ x: number; y: number; visible: boolean } | null>(null);
-
-    // Camera transition state (smooth guided glide)
-    const desiredCamPosRef = useRef<THREE.Vector3>(
-      new THREE.Vector3(...activeObservationPoint.cameraPosition)
-    );
-    const desiredTargetRef = useRef<THREE.Vector3>(
-      new THREE.Vector3(...activeObservationPoint.targetPosition)
-    );
-    const isGlidingRef = useRef<boolean>(false);
-
-    // Stable refs for callbacks & selection
-    const onSelectObjectRef = useRef(onSelectObject);
-    onSelectObjectRef.current = onSelectObject;
-    const onSelectCharacterRef = useRef(onSelectCharacter);
-    onSelectCharacterRef.current = onSelectCharacter;
-    const onUserOrbitChangedRef = useRef(onUserOrbitChanged);
-    onUserOrbitChangedRef.current = onUserOrbitChanged;
-    const selectedObjectIdRef = useRef(selectedObjectId);
-    selectedObjectIdRef.current = selectedObjectId;
-    const selectedCharacterIdRef = useRef(selectedCharacterId);
-    selectedCharacterIdRef.current = selectedCharacterId;
-
-    const activeChar = settlement.characters.find((c) => c.id === selectedCharacterId) || null;
+    const [isSoftwareGl] = useState(() => detectSoftwareWebGL());
+    const focusRequestRef = useRef({
+      camPos: new THREE.Vector3(...activeObservationPoint.cameraPosition),
+      targetPos: new THREE.Vector3(...activeObservationPoint.targetPosition),
+      active: false,
+    });
+    const glBindRef = useRef<{
+      gl: THREE.WebGLRenderer;
+      scene: THREE.Scene;
+      camera: THREE.Camera;
+    } | null>(null);
 
     useImperativeHandle(
       ref,
       () => ({
         captureSnapshot: () => {
-          const r = rendererRef.current;
-          const s = sceneRef.current;
-          const c = cameraRef.current;
-          if (!r || !s || !c) return null;
-          r.render(s, c);
+          const b = glBindRef.current;
+          if (!b) return null;
+          b.gl.render(b.scene, b.camera);
           try {
-            return r.domElement.toDataURL('image/png');
+            return b.gl.domElement.toDataURL('image/png');
           } catch {
             return null;
           }
         },
         focusPosition: (camPos, targetPos) => {
-          desiredCamPosRef.current.set(...camPos);
-          desiredTargetRef.current.set(...targetPos);
-          isGlidingRef.current = true;
+          focusRequestRef.current.camPos.set(...camPos);
+          focusRequestRef.current.targetPos.set(...targetPos);
+          focusRequestRef.current.active = true;
         },
       }),
       []
     );
 
-    // 1. Mount Three.js renderer, scene, camera, OrbitControls, RoomEnvironment
-    useEffect(() => {
-      const container = containerRef.current;
-      if (!container) return;
-
-      const width = Math.max(320, container.clientWidth || 800);
-      const height = Math.max(260, container.clientHeight || 460);
-
-      const renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        preserveDrawingBuffer: true,
-        powerPreference: 'high-performance',
-      });
-      rendererRef.current = renderer;
-
-      let isSoftwareGl = false;
-      try {
-        const gl = renderer.getContext();
-        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-        if (dbg) {
-          const gpuName = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
-          isSoftwareGl = /SwiftShader|llvmpipe|Software/i.test(gpuName);
-        }
-      } catch {}
-
-      const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-      renderer.setPixelRatio(dpr);
-      renderer.setSize(width, height);
-      renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = isSoftwareGl ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.08;
-      renderer.domElement.style.display = 'block';
-      renderer.domElement.style.width = '100%';
-      renderer.domElement.style.height = '100%';
-      renderer.domElement.style.touchAction = 'none';
-
-      container.innerHTML = '';
-      container.appendChild(renderer.domElement);
-
-      const scene = new THREE.Scene();
-      sceneRef.current = scene;
-      const preset = TIME_LIGHT_PRESETS[timeOfDay];
-      scene.background = new THREE.Color(preset.skyHex);
-      scene.fog = new THREE.FogExp2(preset.fogHex, preset.fogDensity);
-
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      const roomEnv = new RoomEnvironment();
-      const envRT = pmrem.fromScene(roomEnv, 0.04);
-      scene.environment = envRT.texture;
-      (scene as any).environmentIntensity = preset.envIntensity;
-
-      const camera = new THREE.PerspectiveCamera(48, width / height, 0.4, 260);
-      camera.position.set(...activeObservationPoint.cameraPosition);
-      cameraRef.current = camera;
-
-      // Strict Guided Observation Controls: Rotate + Zoom ONLY
-      const controls = new OrbitControls(camera, renderer.domElement);
-      controls.enableDamping = true;
-      controls.dampingFactor = 0.075;
-      controls.enablePan = false;
-      controls.enableZoom = true;
-      controls.minDistance = 5;
-      controls.maxDistance = 64;
-      controls.minPolarAngle = 0.14;
-      controls.maxPolarAngle = Math.PI * 0.46;
-      controls.target.set(...activeObservationPoint.targetPosition);
-      controls.update();
-      controlsRef.current = controls;
-
-      const handleControlStart = () => {
-        isGlidingRef.current = false;
-        onUserOrbitChangedRef.current?.();
-      };
-      controls.addEventListener('start', handleControlStart);
-
-      const hemiLight = new THREE.HemisphereLight(preset.hemiSky, preset.hemiGround, preset.hemiIntensity);
-      hemiLight.position.set(0, 40, 0);
-      scene.add(hemiLight);
-      hemiLightRef.current = hemiLight;
-
-      const sunLight = new THREE.DirectionalLight(preset.sunColor, preset.sunIntensity);
-      sunLight.position.set(...preset.sunPos);
-      sunLight.castShadow = true;
-      sunLight.shadow.mapSize.width = isSoftwareGl ? 1024 : 2048;
-      sunLight.shadow.mapSize.height = isSoftwareGl ? 1024 : 2048;
-      sunLight.shadow.camera.near = 2;
-      sunLight.shadow.camera.far = 130;
-      const sc = 42;
-      sunLight.shadow.camera.left = -sc;
-      sunLight.shadow.camera.right = sc;
-      sunLight.shadow.camera.top = sc;
-      sunLight.shadow.camera.bottom = -sc;
-      sunLight.shadow.bias = -0.0004;
-      scene.add(sunLight);
-      sunLightRef.current = sunLight;
-
-      // Pre-allocated picking & projection math helpers
-      const raycaster = new THREE.Raycaster();
-      const pointerNdc = new THREE.Vector2();
-      const projVector = new THREE.Vector3();
-      let downX = 0;
-      let downY = 0;
-
-      const onPointerDown = (e: PointerEvent) => {
-        downX = e.clientX;
-        downY = e.clientY;
-      };
-
-      const onPointerUp = (e: PointerEvent) => {
-        const dx = e.clientX - downX;
-        const dy = e.clientY - downY;
-        if (Math.hypot(dx, dy) > 6) return;
-
-        const built = builtSceneRef.current;
-        if (!built) return;
-        const rect = renderer.domElement.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-
-        pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-        pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-        raycaster.setFromCamera(pointerNdc, camera);
-
-        const targetMeshes = built.targets.map((t) => t.mesh);
-        const hits = raycaster.intersectObjects(targetMeshes, true);
-        if (hits.length > 0) {
-          let obj: THREE.Object3D | null = hits[0].object;
-          while (obj && !obj.userData?.targetId) {
-            obj = obj.parent;
-          }
-          if (obj?.userData?.targetKind === 'object' && obj.userData.targetId) {
-            onSelectObjectRef.current(String(obj.userData.targetId));
-          } else if (obj?.userData?.targetKind === 'character' && obj.userData.targetId) {
-            onSelectCharacterRef.current(String(obj.userData.targetId));
-          }
-        }
-      };
-
-      renderer.domElement.addEventListener('pointerdown', onPointerDown);
-      renderer.domElement.addEventListener('pointerup', onPointerUp);
-
-      const resizeObserver = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const w = Math.max(300, Math.round(entry.contentRect.width));
-          const h = Math.max(240, Math.round(entry.contentRect.height));
-          camera.aspect = w / h;
-          camera.updateProjectionMatrix();
-          renderer.setSize(w, h);
-        }
-      });
-      resizeObserver.observe(container);
-
-      let rafId = 0;
-      let prevTime = performance.now();
-
-      const animate = (now: number) => {
-        rafId = requestAnimationFrame(animate);
-        const dt = Math.min(0.06, Math.max(0.001, (now - prevTime) / 1000));
-        prevTime = now;
-        const elapsedSec = now * 0.001;
-
-        // Smooth camera glide
-        if (isGlidingRef.current) {
-          camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPosRef.current.x, 5.5, dt);
-          camera.position.y = THREE.MathUtils.damp(camera.position.y, desiredCamPosRef.current.y, 5.5, dt);
-          camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamPosRef.current.z, 5.5, dt);
-          controls.target.x = THREE.MathUtils.damp(controls.target.x, desiredTargetRef.current.x, 6.0, dt);
-          controls.target.y = THREE.MathUtils.damp(controls.target.y, desiredTargetRef.current.y, 6.0, dt);
-          controls.target.z = THREE.MathUtils.damp(controls.target.z, desiredTargetRef.current.z, 6.0, dt);
-          if (
-            camera.position.distanceTo(desiredCamPosRef.current) < 0.08 &&
-            controls.target.distanceTo(desiredTargetRef.current) < 0.08
-          ) {
-            isGlidingRef.current = false;
-          }
-        }
-
-        const built = builtSceneRef.current;
-        if (built) {
-          // Living Population Animation Update:
-          for (let i = 0; i < built.actors.length; i++) {
-            const actor = built.actors[i];
-
-            if (actor.isPedestrian && actor.waypoints && actor.waypoints.length > 1) {
-              // Walking Pedestrian Kinematics
-              const curWp = actor.waypoints[actor.waypointIdx || 0];
-              const pPos = actor.group.position;
-              const dx = curWp.x - pPos.x;
-              const dz = curWp.z - pPos.z;
-              const dist = Math.hypot(dx, dz);
-
-              if (dist < 0.35) {
-                // Next waypoint
-                actor.waypointIdx = ((actor.waypointIdx || 0) + 1) % actor.waypoints.length;
-              } else {
-                const moveDist = (actor.walkSpeed || 1.3) * dt;
-                pPos.x += (dx / dist) * moveDist;
-                pPos.z += (dz / dist) * moveDist;
-
-                // Face moving direction smoothly
-                const targetRot = Math.atan2(dx, dz);
-                actor.group.rotation.y = THREE.MathUtils.damp(actor.group.rotation.y, targetRot, 8, dt);
-              }
-
-              // Sine wave leg & arm stride cycle
-              const stridePhase = elapsedSec * (actor.baseSpeed * 4.2) + actor.phaseOffset;
-              if (actor.leftLeg && actor.rightLeg) {
-                actor.leftLeg.rotation.x = Math.sin(stridePhase) * 0.48;
-                actor.rightLeg.rotation.x = -Math.sin(stridePhase) * 0.48;
-              }
-              if (actor.leftArm && actor.rightArm) {
-                actor.leftArm.rotation.x = -Math.sin(stridePhase) * 0.38;
-                actor.rightArm.rotation.x = Math.sin(stridePhase) * 0.38;
-              }
-              // Subtle walking head/torso bob
-              pPos.y = actor.baseY + Math.abs(Math.sin(stridePhase * 2)) * 0.06;
-            } else {
-              // Stationary Guide Character Animation
-              const phase = elapsedSec * actor.baseSpeed + actor.phaseOffset;
-              actor.group.position.y = actor.baseY + Math.sin(phase) * 0.025;
-              if (actor.head) {
-                actor.head.rotation.y = Math.sin(phase * 0.6) * 0.22;
-              }
-              if (actor.rightArm) {
-                actor.rightArm.rotation.x = -0.3 + Math.sin(phase * 1.2) * 0.24;
-              }
-            }
-          }
-
-          // Moored Boats subtle water pitch & roll
-          for (let i = 0; i < built.boatsAndCarts.length; i++) {
-            const craft = built.boatsAndCarts[i];
-            craft.position.y = 0.12 + Math.sin(elapsedSec * 1.6 + i) * 0.04;
-            craft.rotation.z = Math.sin(elapsedSec * 1.2 + i) * 0.025;
-          }
-
-          // Target Beacon Halo Ring Pulse
-          for (let i = 0; i < built.targets.length; i++) {
-            const t = built.targets[i];
-            if (t.ringMesh) {
-              const isSel =
-                (t.kind === 'object' && t.id === selectedObjectIdRef.current) ||
-                (t.kind === 'character' && t.id === selectedCharacterIdRef.current);
-              const s = isSel
-                ? 1.2 + Math.sin(elapsedSec * 4.8) * 0.12
-                : 1.0 + Math.sin(elapsedSec * 2.2 + i) * 0.05;
-              t.ringMesh.scale.set(s, s, 1);
-            }
-          }
-
-          // Project Active Character's 3D Head position to 2D Screen for In-World Speech Balloon
-          const selCharId = selectedCharacterIdRef.current;
-          if (selCharId) {
-            const target = built.targets.find((t) => t.kind === 'character' && t.id === selCharId);
-            if (target && target.worldPos) {
-              projVector.copy(target.worldPos);
-              projVector.project(camera);
-
-              // Check if point is in front of camera
-              if (projVector.z < 1.0) {
-                const rect = renderer.domElement.getBoundingClientRect();
-                const sx = (projVector.x * 0.5 + 0.5) * rect.width;
-                const sy = (-projVector.y * 0.5 + 0.5) * rect.height;
-                setBubblePos({ x: sx, y: sy, visible: true });
-              } else {
-                setBubblePos((p) => (p?.visible ? { ...p, visible: false } : null));
-              }
-            }
-          } else {
-            setBubblePos(null);
-          }
-        }
-
-        controls.update();
-        renderer.render(scene, camera);
-      };
-      rafId = requestAnimationFrame(animate);
-
-      return () => {
-        cancelAnimationFrame(rafId);
-        resizeObserver.disconnect();
-        controls.removeEventListener('start', handleControlStart);
-        controls.dispose();
-        renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-        renderer.domElement.removeEventListener('pointerup', onPointerUp);
-        if (builtSceneRef.current) {
-          scene.remove(builtSceneRef.current.rootGroup);
-          builtSceneRef.current.dispose();
-          builtSceneRef.current = null;
-        }
-        roomEnv.dispose();
-        envRT.dispose();
-        pmrem.dispose();
-        renderer.dispose();
-        rendererRef.current = null;
-        sceneRef.current = null;
-        cameraRef.current = null;
-        controlsRef.current = null;
-      };
-    }, []);
-
-    // 2. Rebuild procedural 3D settlement world cleanly whenever settlement or chronological period changes
-    useEffect(() => {
-      const scene = sceneRef.current;
-      if (!scene) return;
-
-      if (builtSceneRef.current) {
-        scene.remove(builtSceneRef.current.rootGroup);
-        builtSceneRef.current.dispose();
-        builtSceneRef.current = null;
-      }
-
-      const nextBuilt = buildIndusSettlementScene(
-        settlement,
-        period,
-        timeOfDay,
-        selectedObjectId
-      );
-      builtSceneRef.current = nextBuilt;
-      scene.add(nextBuilt.rootGroup);
-
-      desiredCamPosRef.current.set(...activeObservationPoint.cameraPosition);
-      desiredTargetRef.current.set(...activeObservationPoint.targetPosition);
-      isGlidingRef.current = true;
-    }, [settlement.id, period]);
-
-    // 3. Real Time-of-Day lighting shift (Morning / Afternoon / Evening)
-    useEffect(() => {
-      const scene = sceneRef.current;
-      const sun = sunLightRef.current;
-      const hemi = hemiLightRef.current;
-      if (!scene || !sun || !hemi) return;
-
-      const preset = TIME_LIGHT_PRESETS[timeOfDay];
-      scene.background = new THREE.Color(preset.skyHex);
-      if (scene.fog && scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.set(preset.fogHex);
-        scene.fog.density = preset.fogDensity;
-      }
-      (scene as any).environmentIntensity = preset.envIntensity;
-
-      sun.position.set(...preset.sunPos);
-      sun.color.set(preset.sunColor);
-      sun.intensity = preset.sunIntensity;
-
-      hemi.color.set(preset.hemiSky);
-      hemi.groundColor.set(preset.hemiGround);
-      hemi.intensity = preset.hemiIntensity;
-
-      if (builtSceneRef.current) {
-        builtSceneRef.current.hearthLights.forEach((pt) => {
-          pt.intensity = preset.hearthIntensity;
-        });
-        builtSceneRef.current.streetLamps.forEach((pt) => {
-          pt.intensity = preset.streetLampIntensity;
-        });
-      }
-    }, [timeOfDay]);
-
-    // 4. Smooth camera transition on Observation Point change or Reset Camera
-    useEffect(() => {
-      desiredCamPosRef.current.set(...activeObservationPoint.cameraPosition);
-      desiredTargetRef.current.set(...activeObservationPoint.targetPosition);
-      isGlidingRef.current = true;
-    }, [
-      activeObservationPoint.id,
-      activeObservationPoint.cameraPosition[0],
-      activeObservationPoint.cameraPosition[1],
-      activeObservationPoint.cameraPosition[2],
-      cameraResetNonce,
-    ]);
-
     return (
-      <div className="relative w-full h-full min-h-[360px] overflow-hidden bg-slate-900 select-none">
-        {/* Three.js Canvas Container */}
-        <div
-          ref={containerRef}
-          className="w-full h-full cursor-grab active:cursor-grabbing"
-          style={{ touchAction: 'none' }}
-          onContextMenu={(e) => e.preventDefault()}
-        />
-
-        {/* Floating In-World 3D Speech Balloon over Active Character */}
-        {bubblePos && bubblePos.visible && activeChar && (
-          <div
-            className="absolute pointer-events-auto z-30 -translate-x-1/2 -translate-y-full mb-4 animate-in fade-in zoom-in-95 duration-150"
-            style={{ left: bubblePos.x, top: bubblePos.y }}
-          >
-            <div className="relative max-w-xs w-72 p-3 rounded-2xl bg-slate-950/95 border border-amber-500/60 shadow-[0_10px_25px_rgba(0,0,0,0.6)] text-slate-100 backdrop-blur-sm">
-              {/* Header */}
-              <div className="flex items-center justify-between gap-1 mb-1.5 pb-1 border-b border-slate-800">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: activeChar.colorAccent }}
-                  />
-                  <div className="text-xs font-bold text-amber-300 truncate">
-                    {activeChar.roleTitle}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onSelectCharacter('')}
-                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
-                  title="Close Speech Bubble"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {/* Character Speech Preview */}
-              <p className="text-[11px] text-slate-200 leading-snug italic mb-2.5">
-                "{activeChar.openingQuote}"
-              </p>
-
-              {/* Action Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (onOpenCharacterDialogueModal) {
-                    onOpenCharacterDialogueModal(activeChar.id);
-                  }
-                }}
-                className="w-full py-1.5 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow transition"
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>Talk & Inquire ({activeChar.questions.length} questions)</span>
-                <ChevronRight className="w-3.5 h-3.5 ml-auto" />
-              </button>
-
-              {/* Downward Speech Tail Arrow */}
-              <div className="absolute left-1/2 -bottom-2 -translate-x-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-t-[8px] border-t-amber-500/60" />
-            </div>
-          </div>
-        )}
+      <div
+        className="relative w-full h-full min-h-[380px] overflow-hidden bg-slate-900 select-none"
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <Canvas
+          shadows
+          dpr={isSoftwareGl ? 1 : [1, 2]}
+          camera={{
+            position: activeObservationPoint.cameraPosition,
+            fov: 48,
+            near: 0.4,
+            far: 260,
+          }}
+          gl={{
+            antialias: !isSoftwareGl,
+            preserveDrawingBuffer: true,
+            toneMapping: THREE.ACESFilmicToneMapping,
+            toneMappingExposure: 1.12,
+          }}
+        >
+          <IndusWorldSceneContent
+            settlement={settlement}
+            period={period}
+            timeOfDay={timeOfDay}
+            activeObservationPoint={activeObservationPoint}
+            selectedObjectId={selectedObjectId}
+            selectedCharacterId={selectedCharacterId}
+            cameraResetNonce={cameraResetNonce}
+            isSoftwareGl={isSoftwareGl}
+            onSelectObject={onSelectObject}
+            onSelectCharacter={onSelectCharacter}
+            onOpenModal={(charId) => {
+              onOpenCharacterDialogueModal?.(charId);
+            }}
+            onUserOrbitChanged={onUserOrbitChanged}
+            focusRequestRef={focusRequestRef}
+            glBindRef={glBindRef}
+          />
+        </Canvas>
       </div>
     );
   }

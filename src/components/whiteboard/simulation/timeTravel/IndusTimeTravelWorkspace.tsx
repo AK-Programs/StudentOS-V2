@@ -33,6 +33,8 @@ import {
   GitCompare,
   Maximize2,
   Minimize2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { supabase } from '../../../../lib/supabase';
 import { INDUS_CIVILIZATION_PACKAGE } from '../../../../lib/simulations/timeTravel/indusValleyData';
@@ -51,6 +53,7 @@ import {
   DiscoveryJournalModal,
   ThenVsTodayModal,
 } from './DiscoveryAndComparisonModal';
+import { createAmbientSoundController, type AmbientSoundController } from './ambientAudio';
 
 interface IndusTimeTravelWorkspaceProps {
   onBack: () => void;
@@ -102,12 +105,13 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
   const [cameraResetNonce, setCameraResetNonce] = useState<number>(0);
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const [activeCharacterId, setActiveCharacterId] = useState<string | null>(null);
-  const [dialogueModalCharId, setDialogueModalCharId] = useState<string | null>(null);
+  const [isSoundMuted, setIsSoundMuted] = useState<boolean>(false);
 
   const [showThenVsToday, setShowThenVsToday] = useState(false);
   const [showJournal, setShowJournal] = useState(false);
 
   const viewportRef = useRef<Indus3DViewportHandle | null>(null);
+  const audioRef = useRef<AmbientSoundController | null>(null);
 
   const [progress, setProgress] = useState<HistoryTimeTravelProgress>(() => {
     try {
@@ -220,6 +224,27 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
       currentSettlement.characters.find((c) => c.id === activeCharacterId) || null,
     [currentSettlement, activeCharacterId]
   );
+
+  // Manage ambient Web Audio soundscape across 3D settlement exploration
+  useEffect(() => {
+    if (mode !== 'explore_3d') {
+      audioRef.current?.dispose();
+      audioRef.current = null;
+      return;
+    }
+    const ctrl = createAmbientSoundController();
+    audioRef.current = ctrl;
+    ctrl.setMuted(isSoundMuted);
+    const hasRiver = currentSettlement.environmentTheme !== 'kutch_arid_stone';
+    const hasMarket = currentSettlement.architectureStyle.hasLowerTown || currentSettlement.architectureStyle.hasCraftWorkshops;
+    ctrl.setTheme(currentSettlement.environmentTheme, hasRiver, hasMarket);
+    ctrl.playArrivalChime();
+
+    return () => {
+      ctrl.dispose();
+      if (audioRef.current === ctrl) audioRef.current = null;
+    };
+  }, [mode, currentSettlement.id]);
 
   const handleTravelToSite = (siteId: string) => {
     const targetSite = pkg.settlements.find((s) => s.id === siteId) || pkg.settlements[0];
@@ -399,6 +424,25 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
           >
             <BookMarked className="w-3.5 h-3.5 text-emerald-400" />
             <span>Journal ({progress.visitedSiteIds.length}/14)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsSoundMuted((prev) => {
+                const next = !prev;
+                audioRef.current?.setMuted(next);
+                return next;
+              });
+            }}
+            className={`p-2 rounded-lg border cursor-pointer ${
+              isSoundMuted
+                ? 'bg-slate-900 border-slate-800 text-slate-500'
+                : 'bg-slate-800 border-amber-500/35 text-amber-300 hover:bg-slate-700'
+            }`}
+            title={isSoundMuted ? 'Unmute Ambient Sound' : 'Mute Ambient Sound'}
+          >
+            {isSoundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
           <button
@@ -613,9 +657,6 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
                         type="button"
                         onClick={() => {
                           handleSelectCharacter(ch.id);
-                        }}
-                        onDoubleClick={() => {
-                          handleSelectCharacter(ch.id);
                           setShowDialogueModal(true);
                         }}
                         className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1.5 cursor-pointer ${
@@ -623,7 +664,7 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
                             ? 'bg-amber-600 border-amber-400 text-white'
                             : 'bg-slate-950 border-slate-800 text-slate-200 hover:border-slate-600'
                         }`}
-                        title="Click to view in-world 3D speech bubble · Double-click for full dialogue"
+                        title="Talk to this person"
                       >
                         <span
                           className="w-2 h-2 rounded-full shrink-0"

@@ -303,8 +303,8 @@ check('Archaeological Integrity: Cautious flags, Lothal debate, Undeciphered scr
   assert.ok(!vpSrc.includes("KeyW") && !vpSrc.includes("ArrowUp"), 'Viewport must NOT implement WASD walking controls');
 });
 
-check('Scene Builder: Articulated Characters, Walking Pedestrians, and Streets', async () => {
-  const { buildIndusSettlementScene } = await import(
+check('Scene Builder: Articulated Characters, Walking Pedestrians, Activities & Wall Collision', async () => {
+  const { buildIndusSettlementScene, resolveWallCollision } = await import(
     '../src/components/whiteboard/simulation/timeTravel/indus3DSceneBuilder'
   );
   const mohenjoDaro = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'mohenjo-daro')!;
@@ -312,14 +312,38 @@ check('Scene Builder: Articulated Characters, Walking Pedestrians, and Streets',
 
   assert.ok(scene.rootGroup, 'Scene must provide rootGroup');
   assert.ok(scene.actors.length >= 8, `Expected >= 8 actors/pedestrians, got ${scene.actors.length}`);
+  assert.ok(scene.wallColliders.length >= 8, 'Must generate wall bounding box colliders');
+  assert.ok(scene.potteryWheels.length >= 1, 'Must generate spinning potter wheel');
+  assert.ok(scene.activityCharacters.some((c) => c.id.includes('worker-trader')), 'Must include shop trader');
+  assert.ok(scene.activityCharacters.some((c) => c.id.includes('worker-farmer')), 'Must include farm cultivator');
+  assert.ok(scene.activityCharacters.some((c) => c.id.includes('worker-potter')), 'Must include potter');
+  assert.ok(scene.activityCharacters.some((c) => c.id.includes('worker-well')), 'Must include well worker');
 
-  const pedestrians = scene.actors.filter((a) => a.isPedestrian);
-  assert.ok(pedestrians.length >= 4, `Expected >= 4 walking pedestrians, got ${pedestrians.length}`);
+  // Verify wall collision stops walking straight into a solid wall
+  const wallBox = scene.wallColliders[0];
+  const midX = (wallBox.minX + wallBox.maxX) * 0.5;
+  const midZ = (wallBox.minZ + wallBox.maxZ) * 0.5;
+  const pushed = resolveWallCollision(midX, midZ, 0.4, [wallBox]);
+  assert.equal(pushed.collided, true, 'Wall collision must detect penetration');
 
-  const articulated = scene.actors.filter((a) => a.leftLeg && a.rightLeg && a.leftArm && a.rightArm);
-  assert.ok(articulated.length >= 6, `Expected articulated human figures with limbs, got ${articulated.length}`);
+  // Verify rigged GLB exists
+  const glbPath = path.resolve(process.cwd(), 'public/models/indus_character.glb');
+  assert.ok(fs.existsSync(glbPath), 'Rigged GLTF/GLB character file must exist in public/models/');
 
-  assert.ok(scene.targets.length >= 4, 'Interactive targets present');
+  // Verify TimeMachineArrival timing & DiscoveryModal crash guards
+  const arrivalSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/TimeMachineArrival.tsx'),
+    'utf8'
+  );
+  assert.ok(arrivalSrc.includes('WARP_MS = 6000') && arrivalSrc.includes('FLASH_MS = 1000') && arrivalSrc.includes('CARD_MS = 2000'));
+  assert.ok(arrivalSrc.includes('You have arrived.'));
+
+  const modalSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/DiscoveryAndComparisonModal.tsx'),
+    'utf8'
+  );
+  assert.ok(modalSrc.includes('character.dialogueOptions || []'), 'Dialogue modal must safely guard dialogueOptions');
+
   scene.dispose();
 });
 
