@@ -34,71 +34,111 @@ interface CharacterDialogueModalProps {
   onClose: () => void;
 }
 
-export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({ character, settlementName, onClose }) => {
-  const options = character.dialogueOptions || [];
-  const [selectedOptionId, setSelectedOptionId] = useState(options[0]?.id || '');
-  const [muted, setMuted] = useState(false);
-  const active = options.find((o) => o.id === selectedOptionId) || options[0];
+export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({
+  character,
+  settlementName,
+  onClose,
+}) => {
+  const safeDialogueOptions = Array.isArray(character?.dialogueOptions)
+    ? character.dialogueOptions
+    : [];
 
-  const speak = (text: string) => {
-    if (muted || typeof window === 'undefined' || !window.speechSynthesis) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.rate = 0.95;
-    utter.pitch = 1;
-    window.speechSynthesis.speak(utter);
-  };
+  const [selectedOptionId, setSelectedOptionId] = useState<string>(
+    (character.dialogueOptions || [])[0]?.id || ''
+  );
 
-  useEffect(() => {
-    speak(character.greeting);
-    return () => window.speechSynthesis?.cancel();
-  }, [character.id]);
-
-  useEffect(() => {
-    if (active?.response) speak(active.response);
-  }, [selectedOptionId]);
+  const activeOption =
+    safeDialogueOptions.find((o) => o.id === selectedOptionId) ||
+    (character.dialogueOptions || [])[0];
 
   return (
     <div className="fixed inset-0 z-[95] bg-slate-950/80 flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden text-slate-100">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-          <div>
-            <div className="text-sm font-black">{character.roleTitle}</div>
-            <div className="text-[11px] text-slate-400">{settlementName} · {character.craftOrActivity}</div>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22 }}
+        className="w-full max-w-xl rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden text-slate-100"
+      >
+        <div className="px-4 py-3 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="w-3.5 h-3.5 rounded-full shrink-0"
+              style={{ backgroundColor: character.colorAccent || '#f59e0b' }}
+            />
+            <div>
+              <h4 className="text-sm font-black text-white">{character.roleTitle}</h4>
+              <div className="text-[11px] text-amber-300">
+                {settlementName} · {character.craftOrActivity}
+              </div>
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setMuted((m) => !m)} className="p-2 rounded-lg bg-slate-800">
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-            <button type="button" onClick={onClose} className="p-2 rounded-lg bg-slate-800"><X className="w-4 h-4" /></button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
-        <div className="p-4 space-y-3">
-          <p className="text-sm text-amber-100">"{character.greeting}"</p>
-          <div className="flex flex-wrap gap-2">
-            {options.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setSelectedOptionId(opt.id)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs border ${selectedOptionId === opt.id ? 'bg-amber-600 border-amber-400' : 'bg-slate-950 border-slate-700'}`}
-              >
-                {opt.question}
-              </button>
-            ))}
+
+        <div className="p-4 space-y-4">
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 italic leading-relaxed">
+            "{character.greeting || `Welcome to ${settlementName}.`}"
           </div>
-          {active && (
-            <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm">
-              <p>{active.response}</p>
-              <p className="text-[11px] text-slate-500 mt-2">{active.evidenceBasis}</p>
+
+          {(character.dialogueOptions || []).length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Choose a Question ({(character.dialogueOptions || []).length} Topics)
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {(character.dialogueOptions || []).map((opt) => {
+                  const isSelected = opt.id === activeOption?.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSelectedOptionId(opt.id)}
+                      className={`px-3 py-2 rounded-lg text-left text-xs font-semibold border cursor-pointer flex items-center gap-2 ${
+                        isSelected
+                          ? 'bg-sky-600/20 border-sky-500 text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span>{opt.question}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">
+              No additional recorded questions for this citizen yet.
             </div>
           )}
-          {!options.length && <p className="text-xs text-slate-400">This person has no lines yet.</p>}
+
+          {activeOption && (
+            <div className="p-3.5 rounded-xl bg-slate-950 border border-amber-500/30 space-y-2">
+              <p className="text-xs text-slate-100 leading-relaxed">{activeOption.response}</p>
+              <div className="pt-2 border-t border-slate-800 flex items-start gap-1.5 text-[11px] text-sky-300">
+                <ShieldCheck className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
+                <span>
+                  <strong className="font-bold">Archaeological Basis:</strong> {activeOption.evidenceBasis}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <div className="text-[10px] text-slate-400">
+            Note: Role names and dialogue are educational reconstructions grounded in excavated materials; individual names and spoken language remain unknown because the Indus script is undeciphered.
+          </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };
+
 /* 2. Then vs Today Archaeological Comparison Modal */
 interface ThenVsTodayModalProps {
   settlement: HistoricalSettlement;
