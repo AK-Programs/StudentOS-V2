@@ -2,18 +2,18 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Interactive Storybook 3D Viewport for Indus Valley Settlements
- * Powered by React Three Fiber + @react-three/drei + @react-three/postprocessing
- * - Real rigged GLTF characters (`useGLTF('/models/indus_character.glb')` + SkeletonUtils + AnimationMixer)
- * - Wall-collision-safe walking paths (people stop at walls and enter houses only via doorways)
- * - Active daily life: Market Trader, Farmer at irrigated crops, Potter at spinning wheel, Well Worker, Riverboats
- * - Atmospheric Sky, Lightformer Environment IBL, ContactShadows, OrbitControls, Float, Html speech bubble, Bloom
- * - Crash-safe character dialogue bubble (`greeting` & `dialogueOptions || []`)
+ * Rich Three.js / React Three Fiber 3D Viewport for Indus Valley Time Travel
+ * - Preloads separate Male & Female rigged GLB characters with full facial details
+ * - Smooth non-blocking wall sliding/turning so walkers never freeze
+ * - Free OrbitControls (pan + deep zoom from close-up face to whole-city overview)
+ * - Working diamond monument checkpoints (transparent raycast hit-sphere + hover + fly-to)
+ * - Quick-Fly Places overlay bar + in-world speech bubble & Web Speech synthesis
+ * - Time-of-day lighting & active village schedule changes without zoom rebuilds
  */
 
 import React, {
-  Suspense,
   forwardRef,
+  Suspense,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -35,7 +35,7 @@ import {
 import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import { MessageSquare, X, ChevronRight } from 'lucide-react';
+import { MessageSquare, X, ChevronRight, Volume2, Navigation } from 'lucide-react';
 import type {
   HistoricalCharacterProfile,
   HistoricalSettlement,
@@ -47,10 +47,13 @@ import {
   buildIndusSettlementScene,
   resolveWallCollision,
   type ActivityCharacterDef,
+  type PlaceFlyTarget,
   type WallCollider,
 } from './indus3DSceneBuilder';
+import { speakIndusLine, stopSpeaking } from './ambientAudio';
 
-useGLTF.preload('/models/indus_character.glb');
+useGLTF.preload('/models/indus_male.glb');
+useGLTF.preload('/models/indus_female.glb');
 
 export interface Indus3DViewportHandle {
   captureSnapshot: () => string | null;
@@ -65,6 +68,7 @@ interface Indus3DViewportProps {
   selectedObjectId: string | null;
   selectedCharacterId: string | null;
   cameraResetNonce: number;
+  isMuted?: boolean;
   onSelectObject: (objectId: string) => void;
   onSelectCharacter: (characterId: string) => void;
   onOpenCharacterDialogueModal?: (characterId: string) => void;
@@ -102,7 +106,7 @@ const TIME_LIGHT_PRESETS: Record<
     rayleigh: 1.8,
     mieCoeff: 0.006,
     fogHex: '#fde6c4',
-    fogDensity: 0.0055,
+    fogDensity: 0.0045,
     hearthIntensity: 1.8,
     streetLampIntensity: 1.2,
     envTopColor: '#fde68a',
@@ -119,26 +123,26 @@ const TIME_LIGHT_PRESETS: Record<
     rayleigh: 0.9,
     mieCoeff: 0.003,
     fogHex: '#e0f2fe',
-    fogDensity: 0.003,
+    fogDensity: 0.0025,
     hearthIntensity: 0.6,
     streetLampIntensity: 0.15,
     envTopColor: '#7dd3fc',
     envHorizonColor: '#fef9c3',
   },
   evening: {
-    sunPos: [-52, 3.8, -18],
+    sunPos: [-52, 4.2, -18],
     sunColor: '#fb923c',
-    sunIntensity: 2.0,
+    sunIntensity: 2.1,
     hemiSky: '#818cf8',
     hemiGround: '#451a03',
-    hemiIntensity: 0.68,
+    hemiIntensity: 0.72,
     turbidity: 10.0,
     rayleigh: 3.4,
     mieCoeff: 0.015,
     fogHex: '#43203b',
-    fogDensity: 0.008,
-    hearthIntensity: 6.4,
-    streetLampIntensity: 7.2,
+    fogDensity: 0.0068,
+    hearthIntensity: 6.8,
+    streetLampIntensity: 7.5,
     envTopColor: '#312e81',
     envHorizonColor: '#f97316',
   },
@@ -164,7 +168,8 @@ interface RiggedIndusCharacterProps {
   wallColliders: WallCollider[];
   selectedCharacterProfile: HistoricalCharacterProfile | null;
   isSelected: boolean;
-  onSelect: (targetCharId: string) => void;
+  isMuted: boolean;
+  onSelect: (targetCharId: string, speakText: string, gender: 'male' | 'female') => void;
   onOpenModal: (targetCharId: string) => void;
   onClearSelect: () => void;
 }
@@ -174,42 +179,49 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
   wallColliders,
   selectedCharacterProfile,
   isSelected,
+  isMuted,
   onSelect,
   onOpenModal,
   onClearSelect,
 }) => {
-  const gltf = useGLTF('/models/indus_character.glb');
+  const modelUrl =
+    charDef.gender === 'female' ? '/models/indus_female.glb' : '/models/indus_male.glb';
+  const gltf = useGLTF(modelUrl);
   const rootRef = useRef<THREE.Group | null>(null);
   const wpIndexRef = useRef<number>(0);
+  const blockedTimeRef = useRef<number>(0);
+  const steerSignRef = useRef<number>(1);
 
-  // Independently cloned skeleton + AnimationMixer for each villager
   const { clonedScene, mixer } = useMemo(() => {
     const clone = SkeletonUtils.clone(gltf.scene);
     clone.traverse((child: any) => {
       if (child.isMesh) {
         child.castShadow = true;
         child.receiveShadow = true;
-        if (child.material) {
-          const mat = child.material.clone();
-          mat.emissive = new THREE.Color(charDef.colorAccent);
-          mat.emissiveIntensity = 0.08;
-          child.material = mat;
-        }
       }
     });
 
     const animMixer = new THREE.AnimationMixer(clone);
-    const clipName = charDef.animationState;
     const targetClip =
-      THREE.AnimationClip.findByName(gltf.animations, clipName) || gltf.animations[0];
+      THREE.AnimationClip.findByName(gltf.animations, charDef.animationState) ||
+      gltf.animations[0];
     if (targetClip) {
       const action = animMixer.clipAction(targetClip);
-      action.time = Math.random() * 1.5; // Offset phase naturally per citizen
+      action.time = Math.random() * 1.4;
       action.play();
     }
 
     return { clonedScene: clone, mixer: animMixer };
-  }, [gltf.scene, gltf.animations, charDef.animationState, charDef.colorAccent]);
+  }, [gltf.scene, gltf.animations, charDef.animationState]);
+
+  useEffect(() => {
+    wpIndexRef.current = 0;
+    blockedTimeRef.current = 0;
+    if (rootRef.current) {
+      rootRef.current.position.set(...charDef.position);
+      rootRef.current.rotation.y = charDef.rotationY || 0;
+    }
+  }, [charDef.position[0], charDef.position[1], charDef.position[2], charDef.rotationY]);
 
   useEffect(() => {
     return () => {
@@ -230,25 +242,54 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
       const dz = wp[2] - grp.position.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist < 0.35) {
+      if (dist < 0.45) {
         wpIndexRef.current = (wpIndexRef.current + 1) % charDef.waypoints.length;
+        blockedTimeRef.current = 0;
       } else {
-        const speed = charDef.speed || 1.45;
-        const candX = grp.position.x + (dx / dist) * speed * dt;
-        const candZ = grp.position.z + (dz / dist) * speed * dt;
+        const speed = charDef.speed || 2.35;
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
+        const prevX = grp.position.x;
+        const prevZ = grp.position.z;
+        const candX = prevX + dirX * speed * dt;
+        const candZ = prevZ + dirZ * speed * dt;
 
-        // Enforce wall collision so pedestrians stop/slide along walls and only cross open doorways!
-        const resolved = resolveWallCollision(candX, candZ, 0.38, wallColliders);
+        let resolved = resolveWallCollision(candX, candZ, 0.36, wallColliders);
+
+        if (resolved.collided) {
+          const perpX = -dirZ * steerSignRef.current;
+          const perpZ = dirX * steerSignRef.current;
+          const slideCandX = resolved.x + perpX * speed * dt * 0.95;
+          const slideCandZ = resolved.z + perpZ * speed * dt * 0.95;
+          resolved = resolveWallCollision(slideCandX, slideCandZ, 0.36, wallColliders);
+
+          const movedSq =
+            (resolved.x - prevX) * (resolved.x - prevX) +
+            (resolved.z - prevZ) * (resolved.z - prevZ);
+          if (movedSq < (speed * dt * 0.25) ** 2) {
+            blockedTimeRef.current += dt;
+            if (blockedTimeRef.current > 0.28) {
+              wpIndexRef.current = (wpIndexRef.current + 1) % charDef.waypoints.length;
+              steerSignRef.current *= -1;
+              blockedTimeRef.current = 0;
+            }
+          }
+        } else {
+          blockedTimeRef.current = 0;
+        }
+
         grp.position.x = resolved.x;
         grp.position.z = resolved.z;
         grp.position.y = THREE.MathUtils.damp(grp.position.y, wp[1], 8, dt);
 
-        const targetAngle = Math.atan2(dx, dz);
-        // Shortest-angle rotation damping
+        const moveDx = resolved.x - prevX;
+        const moveDz = resolved.z - prevZ;
+        const targetAngle =
+          Math.hypot(moveDx, moveDz) > 0.002 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
         let diff = targetAngle - grp.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        grp.rotation.y += diff * Math.min(1, dt * 8);
+        grp.rotation.y += diff * Math.min(1, dt * 9);
       }
     }
   });
@@ -256,7 +297,10 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
   const handleClick = (e: any) => {
     e.stopPropagation();
     const idToSelect = charDef.linkedCharacterId || charDef.id;
-    onSelect(idToSelect);
+    const line =
+      selectedCharacterProfile?.greeting ||
+      `I am a ${charDef.roleTitle} working on ${charDef.craftOrActivity}.`;
+    onSelect(idToSelect, line, charDef.gender);
   };
 
   const dialogueCount = (selectedCharacterProfile?.dialogueOptions || []).length;
@@ -267,19 +311,28 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
       position={charDef.position}
       rotation={[0, charDef.rotationY || 0, 0]}
       onClick={handleClick}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        if (typeof document !== 'undefined') document.body.style.cursor = 'pointer';
+      }}
+      onPointerOut={() => {
+        if (typeof document !== 'undefined') document.body.style.cursor = 'auto';
+      }}
     >
-      {/* Rigged SkinnedMesh Scene */}
       <primitive object={clonedScene} />
 
-      {/* Colored Garment Sash Marker Ring */}
+      <mesh position={[0, 1.0, 0]}>
+        <cylinderGeometry args={[0.48, 0.48, 2.0, 8]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+
       <mesh position={[0, 1.0, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[0.21, 0.032, 6, 16]} />
         <meshStandardMaterial color={charDef.colorAccent} roughness={0.5} />
       </mesh>
 
-      {/* Activity Props */}
       {charDef.propType === 'pot' && (
-        <mesh position={[0, 1.92, 0]} castShadow>
+        <mesh position={[0, 1.9, 0]} castShadow>
           <cylinderGeometry args={[0.16, 0.11, 0.28, 10]} />
           <meshStandardMaterial color="#c85a32" roughness={0.68} />
         </mesh>
@@ -302,22 +355,32 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
           </mesh>
         </group>
       )}
+      {charDef.propType === 'bead' && (
+        <mesh position={[0.22, 1.02, 0.2]} castShadow>
+          <boxGeometry args={[0.22, 0.08, 0.18]} />
+          <meshStandardMaterial color="#dc2626" roughness={0.45} />
+        </mesh>
+      )}
+      {charDef.propType === 'scroll' && (
+        <mesh position={[0.24, 1.04, 0.18]} rotation={[0.4, 0.2, 0.3]} castShadow>
+          <boxGeometry args={[0.18, 0.14, 0.04]} />
+          <meshStandardMaterial color="#d6c5a3" roughness={0.7} />
+        </mesh>
+      )}
 
-      {/* Ground Highlight Ring when Named Guide Character */}
       {charDef.id === charDef.linkedCharacterId && (
         <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.55, 0.76, 24]} />
           <meshStandardMaterial
             color={charDef.colorAccent}
             emissive={charDef.colorAccent}
-            emissiveIntensity={isSelected ? 1.1 : 0.4}
+            emissiveIntensity={isSelected ? 1.2 : 0.42}
           />
         </mesh>
       )}
 
-      {/* In-World Floating 3D Dialogue Card when Selected */}
       {isSelected && selectedCharacterProfile && (
-        <Html position={[0, 2.35, 0]} center distanceFactor={14} zIndexRange={[30, 0]}>
+        <Html position={[0, 2.38, 0]} center distanceFactor={14} zIndexRange={[30, 0]}>
           <div className="w-72 p-3 rounded-2xl bg-slate-950/95 border border-amber-500/70 shadow-2xl text-slate-100 pointer-events-auto select-none">
             <div className="flex items-center justify-between gap-1 mb-1.5 pb-1 border-b border-slate-800">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -329,16 +392,30 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
                   {selectedCharacterProfile.roleTitle}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClearSelect();
-                }}
-                className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    speakIndusLine(selectedCharacterProfile.greeting, charDef.gender, isMuted);
+                  }}
+                  title="Listen again"
+                  className="p-1 rounded text-amber-300 hover:bg-slate-800 cursor-pointer"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    stopSpeaking();
+                    onClearSelect();
+                  }}
+                  className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
             <p className="text-[11px] text-slate-200 italic leading-snug mb-2.5">
               "{selectedCharacterProfile.greeting}"
@@ -371,6 +448,8 @@ interface SceneContentProps {
   selectedCharacterId: string | null;
   cameraResetNonce: number;
   isSoftwareGl: boolean;
+  isMuted: boolean;
+  onPlaceTargetsReady: (targets: PlaceFlyTarget[]) => void;
   onSelectObject: (id: string) => void;
   onSelectCharacter: (id: string) => void;
   onOpenModal: (id: string) => void;
@@ -396,6 +475,8 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
   selectedCharacterId,
   cameraResetNonce,
   isSoftwareGl,
+  isMuted,
+  onPlaceTargetsReady,
   onSelectObject,
   onSelectCharacter,
   onOpenModal,
@@ -407,25 +488,24 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const preset = TIME_LIGHT_PRESETS[timeOfDay];
 
-  // Store renderer references for snapshot capture
   glBindRef.current = { gl, scene, camera };
 
   const [clickedActorId, setClickedActorId] = useState<string | null>(null);
+  const [hoveredCheckpointId, setHoveredCheckpointId] = useState<string | null>(null);
 
-  // Build city architecture, river, stalls, well, kiln, farm & colliders
   const built = useMemo(
-    () => buildIndusSettlementScene(settlement, period, timeOfDay, selectedObjectId),
-    [settlement.id, period]
+    () => buildIndusSettlementScene(settlement, period, timeOfDay, null),
+    [settlement.id, period, timeOfDay]
   );
 
   useEffect(() => {
     setClickedActorId(null);
+    onPlaceTargetsReady(built.placeTargets);
     return () => {
       built.dispose();
     };
-  }, [built]);
+  }, [built, onPlaceTargetsReady]);
 
-  // Update hearth/street lamp brightness cleanly when timeOfDay changes
   useEffect(() => {
     built.hearthLights.forEach((pt) => {
       pt.intensity = preset.hearthIntensity;
@@ -435,7 +515,6 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
     });
   }, [built, preset]);
 
-  // Smoothly glide camera on observation point switch or reset
   useEffect(() => {
     focusRequestRef.current.camPos.set(...activeObservationPoint.cameraPosition);
     focusRequestRef.current.targetPos.set(...activeObservationPoint.targetPosition);
@@ -453,36 +532,33 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
     const dt = Math.min(0.05, rawDelta);
     const t = state.clock.getElapsedTime();
 
-    // Camera exponential damping glide
     if (focusRequestRef.current.active && controlsRef.current) {
       const targetCam = focusRequestRef.current.camPos;
       const targetLook = focusRequestRef.current.targetPos;
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCam.x, 5.5, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCam.y, 5.5, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCam.z, 5.5, dt);
-      controlsRef.current.target.x = THREE.MathUtils.damp(controlsRef.current.target.x, targetLook.x, 6.0, dt);
-      controlsRef.current.target.y = THREE.MathUtils.damp(controlsRef.current.target.y, targetLook.y, 6.0, dt);
-      controlsRef.current.target.z = THREE.MathUtils.damp(controlsRef.current.target.z, targetLook.z, 6.0, dt);
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCam.x, 6.2, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCam.y, 6.2, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCam.z, 6.2, dt);
+      controlsRef.current.target.x = THREE.MathUtils.damp(controlsRef.current.target.x, targetLook.x, 6.5, dt);
+      controlsRef.current.target.y = THREE.MathUtils.damp(controlsRef.current.target.y, targetLook.y, 6.5, dt);
+      controlsRef.current.target.z = THREE.MathUtils.damp(controlsRef.current.target.z, targetLook.z, 6.5, dt);
+      controlsRef.current.update();
       if (
-        camera.position.distanceTo(targetCam) < 0.1 &&
-        controlsRef.current.target.distanceTo(targetLook) < 0.1
+        camera.position.distanceTo(targetCam) < 0.12 &&
+        controlsRef.current.target.distanceTo(targetLook) < 0.12
       ) {
         focusRequestRef.current.active = false;
       }
     }
 
-    // Spin active potter's wheel continuously
     for (let i = 0; i < built.potteryWheels.length; i++) {
-      built.potteryWheels[i].rotation.y += dt * 3.8;
+      built.potteryWheels[i].rotation.y += dt * 4.2;
     }
 
-    // Gentle boat glide & water bob
     for (let i = 0; i < built.boatsAndCarts.length; i++) {
       const boat = built.boatsAndCarts[i];
       boat.position.y = 0.22 + Math.sin(t * 1.5 + i) * 0.04;
       boat.rotation.z = Math.sin(t * 1.1 + i) * 0.025;
-      // Gently patrol along the river channel
-      boat.position.x += Math.sin(t * 0.22 + i * 2) * dt * 0.8;
+      boat.position.x += Math.sin(t * 0.22 + i * 2) * dt * 0.65;
     }
   });
 
@@ -493,7 +569,14 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
     }
     if (obj?.userData?.targetKind === 'object' && obj.userData.targetId) {
       e.stopPropagation();
-      onSelectObject(String(obj.userData.targetId));
+      const targetId = String(obj.userData.targetId);
+      onSelectObject(targetId);
+      const found = settlement.interactiveObjects.find((o) => o.id === targetId);
+      if (found) {
+        focusRequestRef.current.camPos.set(...found.focusCameraPosition);
+        focusRequestRef.current.targetPos.set(...found.anchorPosition);
+        focusRequestRef.current.active = true;
+      }
     }
   };
 
@@ -501,7 +584,6 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
     <>
       <fogExp2 attach="fog" args={[preset.fogHex, preset.fogDensity]} />
 
-      {/* Drei Sky & Procedural Lightformer Environment (Zero external 404 HDRIs) */}
       <Sky
         distance={450000}
         sunPosition={preset.sunPos}
@@ -530,7 +612,6 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
         />
       </Environment>
 
-      {/* Directional Sun + Hemisphere Sky/Ground Fill */}
       <hemisphereLight args={[preset.hemiSky, preset.hemiGround, preset.hemiIntensity]} />
       <directionalLight
         position={preset.sunPos}
@@ -540,57 +621,108 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
         shadow-mapSize-width={isSoftwareGl ? 1024 : 2048}
         shadow-mapSize-height={isSoftwareGl ? 1024 : 2048}
         shadow-camera-near={2}
-        shadow-camera-far={140}
-        shadow-camera-left={-42}
-        shadow-camera-right={42}
-        shadow-camera-top={42}
-        shadow-camera-bottom={-42}
+        shadow-camera-far={150}
+        shadow-camera-left={-44}
+        shadow-camera-right={44}
+        shadow-camera-top={44}
+        shadow-camera-bottom={-44}
         shadow-bias={-0.0004}
       />
 
-      {/* Soft Contact Shadows grounding the diorama */}
       <ContactShadows
         position={[0, 0.03, 0]}
-        opacity={0.32}
-        scale={70}
-        blur={2.2}
+        opacity={0.3}
+        scale={78}
+        blur={2.1}
         far={12}
         resolution={256}
         frames={1}
       />
 
-      {/* Settlement Architecture, Roads, Farm, Well, Kiln & Stalls */}
       <primitive object={built.rootGroup} onClick={handleSceneClick} />
 
-      {/* Floating Archaeological Markers Overlay */}
       {settlement.interactiveObjects.map((obj) => {
         const isSel = obj.id === selectedObjectId;
+        const isHov = obj.id === hoveredCheckpointId;
+        const handleCheckpointClick = (e?: any) => {
+          if (e?.stopPropagation) e.stopPropagation();
+          onSelectObject(obj.id);
+          focusRequestRef.current.camPos.set(...obj.focusCameraPosition);
+          focusRequestRef.current.targetPos.set(...obj.anchorPosition);
+          focusRequestRef.current.active = true;
+        };
+
         return (
-          <Float
-            key={obj.id}
-            speed={2.2}
-            rotationIntensity={0.2}
-            floatIntensity={0.35}
-            position={[obj.anchorPosition[0], obj.anchorPosition[1] + 2.3, obj.anchorPosition[2]]}
-          >
-            <mesh
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelectObject(obj.id);
-              }}
-            >
-              <octahedronGeometry args={[isSel ? 0.34 : 0.24, 0]} />
+          <group key={obj.id} position={obj.anchorPosition}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.08, 0]}>
+              <ringGeometry args={[isSel ? 1.15 : 0.85, isSel ? 1.48 : 1.05, 24]} />
               <meshStandardMaterial
                 color={isSel ? '#fb923c' : '#38bdf8'}
-                emissive={isSel ? '#f97316' : '#0ea5e9'}
-                emissiveIntensity={isSel ? 1.4 : 0.6}
+                emissive={isSel ? '#f97316' : '#0284c7'}
+                emissiveIntensity={isSel ? 1.5 : 0.6}
+                transparent
+                opacity={isSel || isHov ? 0.92 : 0.55}
               />
             </mesh>
-          </Float>
+
+            <Float
+              speed={2.4}
+              rotationIntensity={0.45}
+              floatIntensity={0.4}
+              position={[0, 2.85, 0]}
+            >
+              <group
+                onClick={handleCheckpointClick}
+                onPointerOver={(e) => {
+                  e.stopPropagation();
+                  setHoveredCheckpointId(obj.id);
+                  if (typeof document !== 'undefined') document.body.style.cursor = 'pointer';
+                }}
+                onPointerOut={() => {
+                  setHoveredCheckpointId((cur) => (cur === obj.id ? null : cur));
+                  if (typeof document !== 'undefined') document.body.style.cursor = 'auto';
+                }}
+              >
+                <mesh>
+                  <sphereGeometry args={[1.65, 10, 10]} />
+                  <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+                </mesh>
+
+                <mesh>
+                  <octahedronGeometry args={[isSel ? 0.58 : isHov ? 0.52 : 0.44, 0]} />
+                  <meshStandardMaterial
+                    color={isSel ? '#fb923c' : '#38bdf8'}
+                    emissive={isSel ? '#f97316' : '#0ea5e9'}
+                    emissiveIntensity={isSel ? 1.8 : isHov ? 1.3 : 0.85}
+                    roughness={0.22}
+                    metalness={0.25}
+                  />
+                </mesh>
+
+                {(isSel || isHov) && (
+                  <Html position={[0, 0.95, 0]} center distanceFactor={18} zIndexRange={[20, 0]}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCheckpointClick();
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap shadow-lg border cursor-pointer transition-transform hover:scale-105 ${
+                        isSel
+                          ? 'bg-orange-600 border-orange-300 text-white'
+                          : 'bg-slate-950/90 border-sky-400 text-sky-200'
+                      }`}
+                    >
+                      ◆ {obj.name}
+                    </button>
+                  </Html>
+                )}
+              </group>
+            </Float>
+          </group>
         );
       })}
 
-      {/* Rigged GLTF Townspeople, Workers & Clickable Guides */}
       <Suspense fallback={null}>
         {built.activityCharacters.map((ac) => {
           const isNamed = ac.id === ac.linkedCharacterId;
@@ -616,9 +748,11 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
               wallColliders={built.wallColliders}
               selectedCharacterProfile={profile}
               isSelected={isSelected}
-              onSelect={(charId) => {
+              isMuted={isMuted}
+              onSelect={(charId, line, gender) => {
                 setClickedActorId(ac.id);
                 onSelectCharacter(charId);
+                speakIndusLine(line, gender, isMuted);
               }}
               onOpenModal={onOpenModal}
               onClearSelect={() => {
@@ -630,18 +764,20 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
         })}
       </Suspense>
 
-      {/* Guided Observation Camera Controls */}
       <OrbitControls
         ref={controlsRef}
         makeDefault
-        enablePan={false}
-        enableZoom
+        enablePan={true}
+        screenSpacePanning={false}
+        panSpeed={0.95}
+        enableZoom={true}
+        zoomSpeed={1.05}
         enableDamping={!isSoftwareGl}
         dampingFactor={0.075}
-        minDistance={5}
-        maxDistance={68}
-        minPolarAngle={0.14}
-        maxPolarAngle={Math.PI * 0.46}
+        minDistance={1.5}
+        maxDistance={140}
+        minPolarAngle={0.08}
+        maxPolarAngle={Math.PI * 0.485}
         target={activeObservationPoint.targetPosition}
         onStart={() => {
           focusRequestRef.current.active = false;
@@ -649,11 +785,10 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
         }}
       />
 
-      {/* Storybook Soft Glow Post-Processing (Skipped on Software WebGL) */}
       {!isSoftwareGl && (
         <EffectComposer multisampling={0}>
-          <Bloom mipmapBlur luminanceThreshold={0.92} intensity={0.32} />
-          <Vignette eskil={false} offset={0.2} darkness={0.28} />
+          <Bloom mipmapBlur luminanceThreshold={0.95} intensity={0.3} />
+          <Vignette eskil={false} offset={0.2} darkness={0.26} />
         </EffectComposer>
       )}
     </>
@@ -670,6 +805,7 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
       selectedObjectId,
       selectedCharacterId,
       cameraResetNonce,
+      isMuted = false,
       onSelectObject,
       onSelectCharacter,
       onOpenCharacterDialogueModal,
@@ -678,6 +814,9 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
     ref
   ) => {
     const [isSoftwareGl] = useState(() => detectSoftwareWebGL());
+    const [placeTargets, setPlaceTargets] = useState<PlaceFlyTarget[]>([]);
+    const [activePlaceId, setActivePlaceId] = useState<string>('whole-city');
+
     const focusRequestRef = useRef({
       camPos: new THREE.Vector3(...activeObservationPoint.cameraPosition),
       targetPos: new THREE.Vector3(...activeObservationPoint.targetPosition),
@@ -711,6 +850,13 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
       []
     );
 
+    const handleFlyToPlace = (target: PlaceFlyTarget) => {
+      setActivePlaceId(target.id);
+      focusRequestRef.current.camPos.set(...target.cameraPosition);
+      focusRequestRef.current.targetPos.set(...target.targetPosition);
+      focusRequestRef.current.active = true;
+    };
+
     return (
       <div
         className="relative w-full h-full min-h-[380px] overflow-hidden bg-slate-900 select-none"
@@ -722,8 +868,8 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
           camera={{
             position: activeObservationPoint.cameraPosition,
             fov: 48,
-            near: 0.4,
-            far: 260,
+            near: 0.35,
+            far: 320,
           }}
           gl={{
             antialias: !isSoftwareGl,
@@ -741,6 +887,8 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
             selectedCharacterId={selectedCharacterId}
             cameraResetNonce={cameraResetNonce}
             isSoftwareGl={isSoftwareGl}
+            isMuted={isMuted}
+            onPlaceTargetsReady={setPlaceTargets}
             onSelectObject={onSelectObject}
             onSelectCharacter={onSelectCharacter}
             onOpenModal={(charId) => {
@@ -751,6 +899,28 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
             glBindRef={glBindRef}
           />
         </Canvas>
+
+        {placeTargets.length > 0 && (
+          <div className="pointer-events-auto absolute bottom-2.5 left-1/2 -translate-x-1/2 max-w-[96%] flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700/80 shadow-xl overflow-x-auto">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1 pr-1 shrink-0">
+              <Navigation className="w-3 h-3" /> Fly:
+            </span>
+            {placeTargets.map((pt) => (
+              <button
+                key={pt.id}
+                type="button"
+                onClick={() => handleFlyToPlace(pt)}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                  activePlaceId === pt.id
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700/60'
+                }`}
+              >
+                {pt.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

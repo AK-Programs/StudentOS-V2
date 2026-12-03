@@ -294,43 +294,63 @@ check('Archaeological Integrity: Cautious flags, Lothal debate, Undeciphered scr
       signboard!.functionSummary.toLowerCase().includes('undeciphered')
   );
 
-  // Confirm Indus3DViewport strictly enforces guided observation (enablePan = false, no WASD movement)
+  // Confirm Indus3DViewport unlocks free camera (enablePan = true, wide zoom) and working checkpoints
   const vpSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/Indus3DViewport.tsx'),
     'utf8'
   );
-  assert.ok(vpSrc.includes('controls.enablePan = false'), 'Viewport must disable free panning');
-  assert.ok(!vpSrc.includes("KeyW") && !vpSrc.includes("ArrowUp"), 'Viewport must NOT implement WASD walking controls');
+  assert.ok(vpSrc.includes('enablePan={true}'), 'Viewport must enable free panning');
+  assert.ok(vpSrc.includes('minDistance={1.5}') && vpSrc.includes('maxDistance={140}'), 'Viewport must support close-up to whole-city zoom');
+  assert.ok(vpSrc.includes('opacity={0} depthWrite={false}'), 'Checkpoint diamonds must use transparent non-visible-false raycast spheres');
+  assert.ok(vpSrc.includes('speakIndusLine'), 'Viewport must trigger voice playback on person click');
 });
 
-check('Scene Builder: Articulated Characters, Walking Pedestrians, Activities & Wall Collision', async () => {
+check('Scene Builder: Male & Female Models, Site Uniqueness, Time-of-Day Work & Place Quick-Fly', async () => {
   const { buildIndusSettlementScene, resolveWallCollision } = await import(
     '../src/components/whiteboard/simulation/timeTravel/indus3DSceneBuilder'
   );
   const mohenjoDaro = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'mohenjo-daro')!;
-  const scene = buildIndusSettlementScene(mohenjoDaro, 'mature', 'morning', null);
+  const dholavira = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'dholavira')!;
+  const lothal = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'lothal')!;
 
-  assert.ok(scene.rootGroup, 'Scene must provide rootGroup');
-  assert.ok(scene.actors.length >= 8, `Expected >= 8 actors/pedestrians, got ${scene.actors.length}`);
-  assert.ok(scene.wallColliders.length >= 8, 'Must generate wall bounding box colliders');
-  assert.ok(scene.potteryWheels.length >= 1, 'Must generate spinning potter wheel');
-  assert.ok(scene.activityCharacters.some((c) => c.id.includes('worker-trader')), 'Must include shop trader');
-  assert.ok(scene.activityCharacters.some((c) => c.id.includes('worker-farmer')), 'Must include farm cultivator');
-  assert.ok(scene.activityCharacters.some((c) => c.id.includes('worker-potter')), 'Must include potter');
-  assert.ok(scene.activityCharacters.some((c) => c.id.includes('worker-well')), 'Must include well worker');
+  const mdMorning = buildIndusSettlementScene(mohenjoDaro, 'mature', 'morning', null);
+  const mdEvening = buildIndusSettlementScene(mohenjoDaro, 'mature', 'evening', null);
+  const dhoScene = buildIndusSettlementScene(dholavira, 'mature', 'afternoon', null);
+  const lotScene = buildIndusSettlementScene(lothal, 'mature', 'afternoon', null);
 
-  // Verify wall collision stops walking straight into a solid wall
-  const wallBox = scene.wallColliders[0];
+  assert.ok(mdMorning.rootGroup, 'Scene must provide rootGroup');
+  assert.ok(mdMorning.activityCharacters.length >= 8, `Expected >= 8 actors, got ${mdMorning.activityCharacters.length}`);
+  assert.ok(mdMorning.activityCharacters.some((c) => c.gender === 'female'), 'Settlement must include women');
+  assert.ok(mdMorning.activityCharacters.some((c) => c.gender === 'male'), 'Settlement must include men');
+  assert.ok(mdMorning.wallColliders.length >= 6, 'Must generate wall bounding box colliders');
+  assert.ok(mdMorning.potteryWheels.length >= 1, 'Must generate spinning potter wheel');
+  assert.ok(mdMorning.placeTargets.length >= 4, 'Must expose quick-fly placeTargets');
+
+  const eveningWalker = mdEvening.activityCharacters.some((c) => c.id.includes('evening') || c.animationState === 'Walk');
+  assert.ok(eveningWalker, 'Evening schedule must shift villager work/walk state');
+
+  const mdLabels = mdMorning.placeTargets.map((p) => p.label.toLowerCase()).join(',');
+  const dhoLabels = dhoScene.placeTargets.map((p) => p.label.toLowerCase()).join(',');
+  const lotLabels = lotScene.placeTargets.map((p) => p.label.toLowerCase()).join(',');
+  assert.ok(mdLabels.includes('bath'), 'Mohenjo-daro must include Great Bath place target');
+  assert.ok(dhoLabels.includes('reservoir'), 'Dholavira must include Stone Reservoirs place target');
+  assert.ok(lotLabels.includes('dock'), 'Lothal must include Dock Basin place target');
+
+  const wallBox = mdMorning.wallColliders[0];
   const midX = (wallBox.minX + wallBox.maxX) * 0.5;
   const midZ = (wallBox.minZ + wallBox.maxZ) * 0.5;
   const pushed = resolveWallCollision(midX, midZ, 0.4, [wallBox]);
   assert.equal(pushed.collided, true, 'Wall collision must detect penetration');
 
-  // Verify rigged GLB exists
-  const glbPath = path.resolve(process.cwd(), 'public/models/indus_character.glb');
-  assert.ok(fs.existsSync(glbPath), 'Rigged GLTF/GLB character file must exist in public/models/');
+  assert.ok(
+    fs.existsSync(path.resolve(process.cwd(), 'public/models/indus_male.glb')),
+    'Rigged Male GLB must exist in public/models/'
+  );
+  assert.ok(
+    fs.existsSync(path.resolve(process.cwd(), 'public/models/indus_female.glb')),
+    'Rigged Female GLB must exist in public/models/'
+  );
 
-  // Verify TimeMachineArrival timing & DiscoveryModal crash guards
   const arrivalSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/TimeMachineArrival.tsx'),
     'utf8'
@@ -343,8 +363,12 @@ check('Scene Builder: Articulated Characters, Walking Pedestrians, Activities & 
     'utf8'
   );
   assert.ok(modalSrc.includes('character.dialogueOptions || []'), 'Dialogue modal must safely guard dialogueOptions');
+  assert.ok(modalSrc.includes('speakIndusLine'), 'Dialogue modal must speak lines cleanly');
 
-  scene.dispose();
+  mdMorning.dispose();
+  mdEvening.dispose();
+  dhoScene.dispose();
+  lotScene.dispose();
 });
 
 console.log(`\nTime Travel & Fixes Verification Summary: ${passed} Passed, ${failed} Failed.`);

@@ -7,7 +7,7 @@
  * Crash-safe handling of dialogueOptions across all characters.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   X,
@@ -19,6 +19,8 @@ import {
   HelpCircle,
   AlertTriangle,
   Award,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type {
   CivilizationPackage,
@@ -26,17 +28,30 @@ import type {
   HistoricalSettlement,
   HistoryTimeTravelProgress,
 } from '../../../../lib/simulations/timeTravel/types';
+import { speakIndusLine, stopSpeaking } from './ambientAudio';
+
+function inferRoleGender(character: HistoricalCharacterProfile): 'male' | 'female' {
+  const txt = `${character.roleTitle} ${character.craftOrActivity}`.toLowerCase();
+  if (/bead|potter|weaver|textile|spinner|water|woman|mother|shell/.test(txt)) {
+    return 'female';
+  }
+  return 'male';
+}
 
 /* 1. Structured Character Dialogue Modal */
 interface CharacterDialogueModalProps {
   character: HistoricalCharacterProfile;
   settlementName: string;
+  isMuted?: boolean;
+  onToggleMute?: () => void;
   onClose: () => void;
 }
 
 export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({
   character,
   settlementName,
+  isMuted = false,
+  onToggleMute,
   onClose,
 }) => {
   const safeDialogueOptions = Array.isArray(character?.dialogueOptions)
@@ -46,6 +61,20 @@ export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({
   const [selectedOptionId, setSelectedOptionId] = useState<string>(
     (character.dialogueOptions || [])[0]?.id || ''
   );
+
+  const gender = inferRoleGender(character);
+
+  useEffect(() => {
+    const greetingLine = character.greeting || `Welcome to ${settlementName}.`;
+    speakIndusLine(greetingLine, gender, isMuted);
+    return () => {
+      stopSpeaking();
+    };
+  }, [character.id]);
+
+  useEffect(() => {
+    if (isMuted) stopSpeaking();
+  }, [isMuted]);
 
   const activeOption =
     safeDialogueOptions.find((o) => o.id === selectedOptionId) ||
@@ -72,18 +101,47 @@ export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onToggleMute && (
+              <button
+                type="button"
+                onClick={onToggleMute}
+                title={isMuted ? 'Unmute Voice & Ambient' : 'Mute Voice & Ambient'}
+                className={`p-1.5 rounded-lg cursor-pointer ${
+                  isMuted
+                    ? 'bg-slate-800 text-slate-500'
+                    : 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                }`}
+              >
+                {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                stopSpeaking();
+                onClose();
+              }}
+              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="p-4 space-y-4">
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 italic leading-relaxed">
-            "{character.greeting || `Welcome to ${settlementName}.`}"
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-2 text-xs text-slate-200 italic leading-relaxed">
+            <span>"{character.greeting || `Welcome to ${settlementName}.`}"</span>
+            <button
+              type="button"
+              onClick={() =>
+                speakIndusLine(character.greeting || `Welcome to ${settlementName}.`, gender, isMuted)
+              }
+              title="Speak greeting"
+              className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 shrink-0 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           {(character.dialogueOptions || []).length > 0 ? (
@@ -98,7 +156,10 @@ export const CharacterDialogueModal: React.FC<CharacterDialogueModalProps> = ({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setSelectedOptionId(opt.id)}
+                      onClick={() => {
+                        setSelectedOptionId(opt.id);
+                        speakIndusLine(opt.response, gender, isMuted);
+                      }}
                       className={`px-3 py-2 rounded-lg text-left text-xs font-semibold border cursor-pointer flex items-center gap-2 ${
                         isSelected
                           ? 'bg-sky-600/20 border-sky-500 text-white'

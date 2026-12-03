@@ -603,6 +603,7 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
                   selectedObjectId={selectedObjectId}
                   selectedCharacterId={activeCharacterId}
                   cameraResetNonce={cameraResetNonce}
+                  isMuted={isSoundMuted}
                   onSelectObject={handleSelectObject}
                   onSelectCharacter={(charId) => {
                     handleSelectCharacter(charId);
@@ -617,7 +618,7 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
                 <div className="pointer-events-none absolute top-2.5 left-2.5 px-2.5 py-1.5 rounded-lg bg-slate-950/90 border border-slate-700 text-[11px] text-slate-200 max-w-xs shadow-md">
                   <div className="font-bold text-white">{activeObservationPoint.label}</div>
                   <div className="text-[10px] text-slate-400">
-                    Drag to orbit · Scroll/pinch to zoom · Tap people to view in-world dialogue
+                    Drag to orbit · Right-drag/2-finger pan · Scroll/pinch to zoom · Tap ◆ or people
                   </div>
                 </div>
               </div>
@@ -698,6 +699,14 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
         <CharacterDialogueModal
           character={activeCharacter}
           settlementName={currentSettlement.name}
+          isMuted={isSoundMuted}
+          onToggleMute={() => {
+            setIsSoundMuted((prev) => {
+              const next = !prev;
+              audioRef.current?.setMuted(next);
+              return next;
+            });
+          }}
           onClose={() => setShowDialogueModal(false)}
         />
       )}
