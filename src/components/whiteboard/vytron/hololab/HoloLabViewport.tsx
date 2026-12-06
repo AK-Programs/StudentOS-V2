@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type { HoloLabModule } from './holoLabTypes';
 import { buildHoloLabScene, type BuiltHoloLabScene } from './holoLabSceneBuilders';
+import { VytronHudFrame, VytronActivityPulse } from '../ui/VytronHoloReticle';
 
 interface HoloLabViewportProps {
   moduleDef: HoloLabModule;
@@ -548,7 +549,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
 
   return (
     <HoloLabErrorBoundary onReset={() => setBoundaryKey((k) => k + 1)}>
-      <div className="relative w-full h-full min-h-[360px] bg-slate-950 overflow-hidden select-none rounded-xl border border-slate-800/80">
+      <VytronHudFrame showScanlines={true} className="w-full h-full min-h-[360px] bg-[#020617] overflow-hidden select-none rounded-xl border border-sky-500/25 shadow-inner">
         {/* WebGL Mount */}
         <div ref={mountRef} className="w-full h-full" />
 
@@ -565,20 +566,26 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                   type="button"
                   onClick={() => onSelectPart(pin.id)}
                   style={{ left: `${pin.x}px`, top: `${pin.y}px` }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer backdrop-blur-md ${
                     isSelected
-                      ? 'bg-indigo-600 text-white border border-indigo-300 shadow-lg z-20'
-                      : 'bg-slate-950/85 text-slate-200 border border-slate-700/80 hover:border-sky-400 z-10'
+                      ? 'bg-sky-600/90 text-white border border-sky-300 shadow-[0_0_15px_rgba(56,189,248,0.5)] z-20 scale-105'
+                      : 'bg-slate-950/85 text-slate-200 border border-slate-700/80 hover:border-sky-400 hover:text-white z-10'
                   }`}
                 >
                   <span
-                    className="w-2 h-2 rounded-full shrink-0"
+                    className="w-2 h-2 rounded-full shrink-0 animate-pulse"
                     style={{ backgroundColor: pin.color }}
                   />
                   <span className="whitespace-nowrap max-w-[140px] truncate">{pin.name}</span>
                 </button>
               );
             })}
+
+        {/* Top-Right Cyber Telemetry HUD */}
+        <div className="absolute top-3 right-3 pointer-events-none z-10 hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-950/80 border border-sky-500/30 text-[10px] font-mono text-sky-300 backdrop-blur-sm">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+          <span>HOLO-STAGE // 60 FPS</span>
+        </div>
 
         {/* WebGL Context Lost Banner */}
         {contextLost && (
@@ -601,23 +608,28 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
         )}
 
         {/* Top-left subtle interaction hint */}
-        <div className="absolute top-3 left-3 pointer-events-none px-2.5 py-1 rounded bg-slate-950/80 border border-slate-800 text-[11px] text-slate-400">
-          {isInsideView
-            ? '🔬 Internal Ultrastructure View · Drag to inspect interior · Double-click to focus'
-            : 'Drag to orbit · Scroll to zoom inside · Double-click part to enter interior'}
+        <div className="absolute top-3 left-3 pointer-events-none px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] text-slate-300 backdrop-blur-sm flex items-center gap-1.5">
+          <span className="text-[10px] font-mono text-sky-400">[ FOCUS ]</span>
+          <span>
+            {isInsideView
+              ? 'Internal Ultrastructure View · Drag to inspect interior · Double-click to focus'
+              : 'Drag to orbit · Scroll to zoom inside · Double-click part to explore interior'}
+          </span>
         </div>
 
         {/* Floating Internal Ultrastructure HUD Banner */}
         {isInsideView && activeInsideMeta && (
-          <div className="absolute top-11 left-3 z-20 px-3 py-2 rounded-xl bg-slate-950/95 border border-indigo-500/60 text-xs shadow-2xl backdrop-blur-md max-w-xs space-y-1.5">
+          <div className="absolute top-11 left-3 z-20 px-3.5 py-2.5 rounded-xl bg-slate-950/95 border border-indigo-500/60 text-xs shadow-[0_0_30px_rgba(99,102,241,0.25)] backdrop-blur-md max-w-xs space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1">
-                <Sparkles className="w-3 h-3" /> Ultrastructure Interior
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Ultrastructure Interior</span>
+                <VytronActivityPulse active={true} color="#34d399" barCount={4} />
               </span>
               <button
                 type="button"
                 onClick={exitInsideView}
-                className="text-[10px] text-slate-300 hover:text-white cursor-pointer px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700"
+                className="text-[10px] text-slate-300 hover:text-white cursor-pointer px-2 py-0.5 rounded bg-slate-800 border border-slate-700 hover:border-slate-500 transition-colors"
               >
                 Exit
               </button>
@@ -638,21 +650,21 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
           </div>
         )}
 
-        {/* Bottom Collapsible Control Dock (solid dark surface, zero backdrop blur over canvas) */}
+        {/* Bottom Collapsible Control Dock with Glassmorphism */}
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 max-w-[95%]">
           <button
             type="button"
             onClick={() => setDockCollapsed((v) => !v)}
-            className="px-3 py-1 rounded-t-lg bg-slate-900 border border-slate-700 text-[11px] font-semibold text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
+            className="px-3 py-1 rounded-t-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-[11px] font-semibold text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer transition-colors backdrop-blur-sm"
           >
             {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             <span>{dockCollapsed ? 'Show 3D Controls' : 'Hide Controls'}</span>
           </button>
 
           {!dockCollapsed && (
-            <div className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700/90 shadow-xl flex flex-wrap items-center justify-center gap-2.5 text-xs">
-              <div className="flex items-center gap-2 pr-2 border-r border-slate-700">
-                <Layers className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <div className="px-3.5 py-2 rounded-xl bg-slate-950/85 backdrop-blur-md border border-sky-500/35 shadow-[0_0_25px_rgba(56,189,248,0.2)] flex flex-wrap items-center justify-center gap-2.5 text-xs">
+              <div className="flex items-center gap-2 pr-2 border-r border-slate-800">
+                <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                 <span className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Explode</span>
                 <input
                   type="range"
@@ -662,7 +674,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                   value={explodeFactor}
                   onChange={(e) => onChangeExplodeFactor(parseFloat(e.target.value))}
                   aria-label="Exploded View Slider"
-                  className="w-24 sm:w-28 accent-indigo-500 cursor-pointer"
+                  className="w-24 sm:w-28 accent-sky-400 cursor-pointer"
                 />
                 <span className="font-mono text-[11px] text-sky-300 w-9 text-right">
                   {Math.round(explodeFactor * 100)}%
@@ -672,10 +684,10 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
               <button
                 type="button"
                 onClick={() => setAutoOrbit((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
                   autoOrbit
-                    ? 'bg-indigo-600 border-indigo-400 text-white'
-                    : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                    ? 'bg-sky-600 border-sky-400 text-white shadow-[0_0_10px_rgba(56,189,248,0.3)]'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
                 }`}
               >
                 {autoOrbit ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -685,10 +697,10 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
               <button
                 type="button"
                 onClick={() => setShowLabels((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
                   showLabels
-                    ? 'bg-sky-600/25 border-sky-400/60 text-sky-200'
-                    : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                    ? 'bg-sky-600/30 border-sky-400 text-sky-200'
+                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
                 }`}
               >
                 <Tag className="w-3 h-3" />
@@ -698,10 +710,10 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
               <button
                 type="button"
                 onClick={() => setShowGrid((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
                   showGrid
-                    ? 'bg-slate-700 border-slate-500 text-white'
-                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                    ? 'bg-slate-800 border-slate-500 text-white'
+                    : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
                 }`}
               >
                 <Grid className="w-3 h-3" />
@@ -711,7 +723,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
               <button
                 type="button"
                 onClick={handleResetView}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
@@ -722,7 +734,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                 <button
                   type="button"
                   onClick={exitInsideView}
-                  className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 border border-indigo-400 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-lg animate-pulse"
+                  className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 border border-sky-400 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-[0_0_15px_rgba(56,189,248,0.4)] animate-pulse"
                   title="Exit internal view and restore full 3D model perspective"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
@@ -732,7 +744,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                 <button
                   type="button"
                   onClick={() => zoomInsidePart()}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-950 border border-slate-700 hover:border-indigo-500 text-slate-200 hover:text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-sky-950 border border-slate-700 hover:border-sky-500 text-slate-200 hover:text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
                   title="Zoom camera inside selected organelle / part"
                 >
                   <ZoomIn className="w-3.5 h-3.5 text-emerald-400" />
@@ -744,7 +756,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                 <button
                   type="button"
                   onClick={handleCaptureSnapshot}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Camera className="w-3 h-3" />
                   <span>Board</span>
@@ -753,7 +765,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
             </div>
           )}
         </div>
-      </div>
+      </VytronHudFrame>
     </HoloLabErrorBoundary>
   );
 };

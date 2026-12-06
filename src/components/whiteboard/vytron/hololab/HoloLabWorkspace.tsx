@@ -44,6 +44,7 @@ import {
   getHoloLabModulesBySubject,
   getHoloLabSubjectMeta,
 } from './holoLabCatalog';
+import { VytronActivityPulse } from '../ui/VytronHoloReticle';
 import type { HoloLabSubjectId } from './holoLabTypes';
 import { HoloLabViewport } from './HoloLabViewport';
 
@@ -317,7 +318,7 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
           </div>
 
           {/* Workflow Navigation Tabs */}
-          <div className="grid grid-cols-4 border-b border-slate-800 bg-slate-950/60 text-[11px] font-semibold shrink-0">
+          <div className="grid grid-cols-4 border-b border-slate-800 bg-slate-950/80 text-[11px] font-semibold shrink-0">
             {[
               { id: 'explore' as const, label: 'Explore', icon: <BookOpen className="w-3.5 h-3.5" /> },
               { id: 'challenge' as const, label: 'Challenge', icon: <Target className="w-3.5 h-3.5" /> },
@@ -328,10 +329,10 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
                 key={t.id}
                 type="button"
                 onClick={() => setPedTab(t.id)}
-                className={`py-2.5 px-2 flex items-center justify-center gap-1 border-b-2 transition-colors cursor-pointer ${
+                className={`py-2.5 px-2 flex items-center justify-center gap-1.5 border-b-2 transition-all cursor-pointer ${
                   pedTab === t.id
-                    ? 'border-indigo-500 text-white bg-slate-900'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
+                    ? 'border-sky-400 text-white bg-sky-950/40 shadow-[inset_0_-2px_10px_rgba(56,189,248,0.25)]'
+                    : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
                 }`}
               >
                 {t.icon}
@@ -435,23 +436,24 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
 
                     {/* Active Real-Time Organelle Function Mechanism */}
                     {activePart.organelleFunction && (
-                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-amber-500/35 space-y-1.5">
-                        <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-amber-400">
-                          <span className="flex items-center gap-1">
-                            <Activity className="w-3 h-3 text-amber-400 animate-pulse" />
-                            Live Mechanism: {activePart.organelleFunction.actionName}
+                      <div className="p-3 rounded-xl bg-slate-950/90 border border-amber-500/40 space-y-2 shadow-[0_0_20px_rgba(245,158,11,0.15)]">
+                        <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                          <span className="flex items-center gap-1.5">
+                            <Activity className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                            <span>Live Mechanism: {activePart.organelleFunction.actionName}</span>
                           </span>
+                          <VytronActivityPulse active={true} color="#f59e0b" barCount={4} />
                         </div>
-                        <p className="text-[11px] text-slate-200 leading-relaxed">
+                        <p className="text-xs text-slate-200 leading-relaxed">
                           {activePart.organelleFunction.mechanism}
                         </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[10px] border-t border-slate-800">
-                          <div className="text-sky-300">
-                            <span className="font-semibold text-slate-400">Output: </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1.5 text-[10px] border-t border-slate-800">
+                          <div className="p-1.5 rounded-lg bg-sky-950/40 border border-sky-500/30 text-sky-200 font-mono">
+                            <span className="font-semibold text-slate-400 block uppercase text-[9px]">Molecular Output</span>
                             {activePart.organelleFunction.molecularOutput}
                           </div>
-                          <div className="text-emerald-300">
-                            <span className="font-semibold text-slate-400">Energy: </span>
+                          <div className="p-1.5 rounded-lg bg-emerald-950/40 border border-emerald-500/30 text-emerald-200 font-mono">
+                            <span className="font-semibold text-slate-400 block uppercase text-[9px]">Energy State</span>
                             {activePart.organelleFunction.energyState}
                           </div>
                         </div>
