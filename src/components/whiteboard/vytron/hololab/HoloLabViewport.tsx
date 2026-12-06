@@ -1,0 +1,612 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * VYTRON HoloLab — Interactive Three.js WebGL 3D Viewport
+ * Features OrbitControls, smooth focus damping, raycast part picking,
+ * smooth exploded-view separation, 3D-projected annotations, software-GL
+ * detection, context-loss recovery, and unobstructed collapsible bottom dock.
+ */
+
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  Grid,
+  Layers,
+  Pause,
+  Play,
+  RotateCcw,
+  Tag,
+} from 'lucide-react';
+import type { HoloLabModule } from './holoLabTypes';
+import { buildHoloLabScene, type BuiltHoloLabScene } from './holoLabSceneBuilders';
+
+interface HoloLabViewportProps {
+  moduleDef: HoloLabModule;
+  variantId?: string;
+  selectedPartId: string | null;
+  onSelectPart: (partId: string | null) => void;
+  explodeFactor: number;
+  onChangeExplodeFactor: (next: number) => void;
+  focusRequest?: { partId?: string; nonce: number } | null;
+  onCaptureSnapshot?: (dataUrl: string) => void;
+}
+
+class HoloLabErrorBoundary extends React.Component<
+  { children: React.ReactNode; onReset: () => void },
+  { hasError: boolean; errorMsg: string }
+> {
+  constructor(props: { children: React.ReactNode; onReset: () => void }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: '' };
+  }
+  static getDerivedStateFromError(err: Error) {
+    return { hasError: true, errorMsg: err?.message || '3D Viewport encountered an error.' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 text-slate-200 p-6 text-center gap-3">
+          <p className="text-sm font-semibold text-amber-300">WebGL Renderer Notice</p>
+          <p className="text-xs text-slate-400 max-w-md">{this.state.errorMsg}</p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ hasError: false, errorMsg: '' });
+              this.props.onReset();
+            }}
+            className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer"
+          >
+            Reload 3D Laboratory
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+interface ProjectedPin {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  color: string;
+  visible: boolean;
+}
+
+export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
+  moduleDef,
+  variantId,
+  selectedPartId,
+  onSelectPart,
+  explodeFactor,
+  onChangeExplodeFactor,
+  focusRequest,
+  onCaptureSnapshot,
+}) => {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const builtSceneRef = useRef<BuiltHoloLabScene | null>(null);
+  const gridRef = useRef<THREE.GridHelper | null>(null);
+
+  const [autoOrbit, setAutoOrbit] = useState(false);
+  const [showLabels, setShowLabels] = useState(true);
+  const [showGrid, setShowGrid] = useState(true);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
+  const [pins, setPins] = useState<ProjectedPin[]>([]);
+  const [boundaryKey, setBoundaryKey] = useState(0);
+
+  const explodeTargetRef = useRef(explodeFactor);
+  const currentExplodeRef = useRef(explodeFactor);
+  const autoOrbitRef = useRef(autoOrbit);
+  const showLabelsRef = useRef(showLabels);
+  const selectedPartRef = useRef(selectedPartId);
+  const hoveredPartRef = useRef(hoveredPartId);
+  const onSelectPartRef = useRef(onSelectPart);
+  const cameraFocusTargetRef = useRef<{ pos: THREE.Vector3; look: THREE.Vector3; active: boolean }>({
+    pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
+    look: new THREE.Vector3(...moduleDef.defaultCamera.target),
+    active: false,
+  });
+
+  useEffect(() => {
+    explodeTargetRef.current = explodeFactor;
+  }, [explodeFactor]);
+
+  useEffect(() => {
+    autoOrbitRef.current = autoOrbit;
+  }, [autoOrbit]);
+
+  useEffect(() => {
+    showLabelsRef.current = showLabels;
+  }, [showLabels]);
+
+  useEffect(() => {
+    selectedPartRef.current = selectedPartId;
+  }, [selectedPartId]);
+
+  useEffect(() => {
+    hoveredPartRef.current = hoveredPartId;
+  }, [hoveredPartId]);
+
+  useEffect(() => {
+    onSelectPartRef.current = onSelectPart;
+  }, [onSelectPart]);
+
+  useEffect(() => {
+    if (gridRef.current) {
+      gridRef.current.visible = showGrid;
+    }
+  }, [showGrid]);
+
+  // Smooth camera focus when triggered by Guided Step or Inspector click
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (focusRequest.partId) {
+      const partMeta = moduleDef.parts.find((p) => p.id === focusRequest.partId);
+      if (partMeta?.cameraFocus) {
+        cameraFocusTargetRef.current = {
+          pos: new THREE.Vector3(...partMeta.cameraFocus),
+          look: new THREE.Vector3(...(partMeta.labelAnchor || moduleDef.defaultCamera.target)),
+          active: true,
+        };
+        return;
+      }
+    }
+    cameraFocusTargetRef.current = {
+      pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
+      look: new THREE.Vector3(...moduleDef.defaultCamera.target),
+      active: true,
+    };
+  }, [focusRequest, moduleDef]);
+
+  const handleResetView = () => {
+    onChangeExplodeFactor(0);
+    cameraFocusTargetRef.current = {
+      pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
+      look: new THREE.Vector3(...moduleDef.defaultCamera.target),
+      active: true,
+    };
+  };
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const width = Math.max(300, container.clientWidth);
+    const height = Math.max(260, container.clientHeight);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#070b14');
+
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 160);
+    camera.position.set(...moduleDef.defaultCamera.position);
+    cameraRef.current = camera;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    } catch {
+      setContextLost(true);
+      return;
+    }
+
+    // Detect headless / software WebGL and scale quality proportionally
+    const gl = renderer.getContext();
+    const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
+    const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+    const isSoftwareGL = /swiftshader|llvmpipe|software/i.test(gpuStr);
+
+    renderer.setSize(width, height);
+    renderer.setPixelRatio(isSoftwareGL ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = !isSoftwareGL;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    rendererRef.current = renderer;
+
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.65;
+
+    const hemi = new THREE.HemisphereLight('#cbd5e1', '#0f172a', 0.65);
+    const key = new THREE.DirectionalLight('#ffffff', 1.45);
+    key.position.set(7, 11, 8);
+    key.castShadow = !isSoftwareGL;
+    const rim = new THREE.DirectionalLight('#38bdf8', 0.55);
+    rim.position.set(-7, 4, -6);
+    scene.add(hemi, key, rim);
+
+    const grid = new THREE.GridHelper(16, 16, '#1e3a8a', '#0f172a');
+    grid.position.y = -2.35;
+    grid.visible = showGrid;
+    scene.add(grid);
+    gridRef.current = grid;
+
+    const built = buildHoloLabScene(moduleDef, variantId);
+    builtSceneRef.current = built;
+    scene.add(built.rootGroup);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(...moduleDef.defaultCamera.target);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 2.4;
+    controls.maxDistance = 22;
+    controls.update();
+    controlsRef.current = controls;
+
+    // Cancel camera auto-glide when the user drags or scrolls
+    const cancelFocus = () => {
+      cameraFocusTargetRef.current.active = false;
+    };
+    controls.addEventListener('start', cancelFocus);
+
+    const handleContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setContextLost(true);
+    };
+    const handleContextRestored = () => {
+      setContextLost(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
+    // Raycast interaction (drag-safe click picking + hover)
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let downX = 0;
+    let downY = 0;
+
+    const resolvePartHit = (clientX: number, clientY: number): string | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(built.interactiveMeshes, false);
+      for (const h of hits) {
+        let cur: THREE.Object3D | null = h.object;
+        while (cur) {
+          if (cur.userData?.partId) return String(cur.userData.partId);
+          cur = cur.parent;
+        }
+      }
+      return null;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      const hit = resolvePartHit(e.clientX, e.clientY);
+      if (hit !== hoveredPartRef.current) {
+        setHoveredPartId(hit);
+      }
+      renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (dist < 6) {
+        const hit = resolvePartHit(e.clientX, e.clientY);
+        onSelectPartRef.current(hit);
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (!container) return;
+      const w = Math.max(300, container.clientWidth);
+      const h = Math.max(260, container.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+    resizeObserver.observe(container);
+
+    let rafId = 0;
+    let prevTime = performance.now();
+    let elapsed = 0;
+    let labelTick = 0;
+    const tempV = new THREE.Vector3();
+
+    const animate = (now: number) => {
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) / 1000));
+      prevTime = now;
+      elapsed += dt;
+
+      // 1. Smoothly damp exploded view positions
+      currentExplodeRef.current = THREE.MathUtils.damp(
+        currentExplodeRef.current,
+        explodeTargetRef.current,
+        7,
+        dt
+      );
+      const exp = currentExplodeRef.current;
+      built.explodableParts.forEach((ep) => {
+        ep.group.position.set(
+          ep.basePosition.x + ep.explodeOffset.x * exp,
+          ep.basePosition.y + ep.explodeOffset.y * exp,
+          ep.basePosition.z + ep.explodeOffset.z * exp
+        );
+      });
+
+      // 2. Highlight active/hovered 3D parts
+      const selId = selectedPartRef.current;
+      const hovId = hoveredPartRef.current;
+      built.interactiveMeshes.forEach((obj) => {
+        const mesh = obj as THREE.Mesh;
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (!mat || !('emissive' in mat)) return;
+        const pid = mesh.userData?.partId;
+        const baseColor: THREE.Color = mesh.userData?.baseEmissive || new THREE.Color(0x000000);
+        const baseInt: number = mesh.userData?.baseEmissiveIntensity ?? 0;
+
+        if (pid === selId) {
+          mat.emissive.set('#6366f1');
+          mat.emissiveIntensity = 0.65;
+        } else if (pid === hovId) {
+          mat.emissive.set('#38bdf8');
+          mat.emissiveIntensity = 0.4;
+        } else {
+          mat.emissive.copy(baseColor);
+          mat.emissiveIntensity = baseInt;
+        }
+      });
+
+      // 3. Smooth focus camera glide
+      if (cameraFocusTargetRef.current.active) {
+        const f = cameraFocusTargetRef.current;
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, f.pos.x, 5.5, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, f.pos.y, 5.5, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, f.pos.z, 5.5, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, f.look.x, 5.5, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, f.look.y, 5.5, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, f.look.z, 5.5, dt);
+        if (camera.position.distanceTo(f.pos) < 0.05) {
+          f.active = false;
+        }
+      }
+
+      controls.autoRotate = autoOrbitRef.current;
+      controls.autoRotateSpeed = 1.4;
+      controls.update();
+
+      built.update(dt, elapsed);
+      renderer.render(scene, camera);
+
+      // 4. Project 3D label pins at ~15 Hz to keep DOM lightweight
+      labelTick += dt;
+      if (showLabelsRef.current && labelTick >= 0.065) {
+        labelTick = 0;
+        const cw = container.clientWidth;
+        const ch = container.clientHeight;
+        const nextPins: ProjectedPin[] = moduleDef.parts.map((p) => {
+          const anchor = p.labelAnchor || [0, 0, 0];
+          tempV.set(
+            anchor[0] + p.explodeOffset[0] * exp,
+            anchor[1] + p.explodeOffset[1] * exp,
+            anchor[2] + p.explodeOffset[2] * exp
+          );
+          tempV.project(camera);
+          const x = (tempV.x * 0.5 + 0.5) * cw;
+          const y = (-tempV.y * 0.5 + 0.5) * ch;
+          const inFront = tempV.z >= -1 && tempV.z <= 1;
+          const inBounds = x > 28 && x < cw - 28 && y > 24 && y < ch - 64;
+          return {
+            id: p.id,
+            name: p.name,
+            x,
+            y,
+            color: p.colorHex,
+            visible: inFront && inBounds,
+          };
+        });
+        setPins(nextPins);
+      } else if (!showLabelsRef.current && labelTick >= 0.2) {
+        labelTick = 0;
+        setPins([]);
+      }
+    };
+    rafId = requestAnimationFrame(animate);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      controls.removeEventListener('start', cancelFocus);
+      controls.dispose();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      built.dispose();
+      envTarget.dispose();
+      pmremGenerator.dispose();
+      renderer.dispose();
+      rendererRef.current = null;
+      builtSceneRef.current = null;
+    };
+  }, [moduleDef, variantId, boundaryKey]);
+
+  const handleCaptureSnapshot = () => {
+    if (!rendererRef.current || !onCaptureSnapshot) return;
+    try {
+      const dataUrl = rendererRef.current.domElement.toDataURL('image/png');
+      onCaptureSnapshot(dataUrl);
+    } catch {}
+  };
+
+  return (
+    <HoloLabErrorBoundary onReset={() => setBoundaryKey((k) => k + 1)}>
+      <div className="relative w-full h-full min-h-[360px] bg-slate-950 overflow-hidden select-none rounded-xl border border-slate-800/80">
+        {/* WebGL Mount */}
+        <div ref={mountRef} className="w-full h-full" />
+
+        {/* 3D Projected Part Pins */}
+        {showLabels &&
+          pins
+            .filter((p) => p.visible)
+            .map((pin) => {
+              const isSelected = pin.id === selectedPartId;
+              return (
+                <button
+                  key={pin.id}
+                  type="button"
+                  onClick={() => onSelectPart(pin.id)}
+                  style={{ left: `${pin.x}px`, top: `${pin.y}px` }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white border border-indigo-300 shadow-lg z-20'
+                      : 'bg-slate-950/85 text-slate-200 border border-slate-700/80 hover:border-sky-400 z-10'
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: pin.color }}
+                  />
+                  <span className="whitespace-nowrap max-w-[140px] truncate">{pin.name}</span>
+                </button>
+              );
+            })}
+
+        {/* WebGL Context Lost Banner */}
+        {contextLost && (
+          <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center gap-3 z-30">
+            <p className="text-sm font-bold text-amber-300">WebGL Graphics Context Paused</p>
+            <p className="text-xs text-slate-400 max-w-sm">
+              Your browser reclaimed GPU memory. Click reload to re-initialize the interactive 3D model.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setContextLost(false);
+                setBoundaryKey((k) => k + 1);
+              }}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer"
+            >
+              Restore 3D Scene
+            </button>
+          </div>
+        )}
+
+        {/* Top-left subtle interaction hint */}
+        <div className="absolute top-3 left-3 pointer-events-none px-2.5 py-1 rounded bg-slate-950/80 border border-slate-800 text-[11px] text-slate-400">
+          Drag to orbit · Scroll to zoom · Click any 3D part to inspect
+        </div>
+
+        {/* Bottom Collapsible Control Dock (solid dark surface, zero backdrop blur over canvas) */}
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 max-w-[95%]">
+          <button
+            type="button"
+            onClick={() => setDockCollapsed((v) => !v)}
+            className="px-3 py-1 rounded-t-lg bg-slate-900 border border-slate-700 text-[11px] font-semibold text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
+          >
+            {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <span>{dockCollapsed ? 'Show 3D Controls' : 'Hide Controls'}</span>
+          </button>
+
+          {!dockCollapsed && (
+            <div className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700/90 shadow-xl flex flex-wrap items-center justify-center gap-2.5 text-xs">
+              <div className="flex items-center gap-2 pr-2 border-r border-slate-700">
+                <Layers className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Explode</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={explodeFactor}
+                  onChange={(e) => onChangeExplodeFactor(parseFloat(e.target.value))}
+                  aria-label="Exploded View Slider"
+                  className="w-24 sm:w-28 accent-indigo-500 cursor-pointer"
+                />
+                <span className="font-mono text-[11px] text-sky-300 w-9 text-right">
+                  {Math.round(explodeFactor * 100)}%
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAutoOrbit((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                  autoOrbit
+                    ? 'bg-indigo-600 border-indigo-400 text-white'
+                    : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                {autoOrbit ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                <span>Orbit</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLabels((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                  showLabels
+                    ? 'bg-sky-600/25 border-sky-400/60 text-sky-200'
+                    : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                <Tag className="w-3 h-3" />
+                <span>Labels</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowGrid((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+                  showGrid
+                    ? 'bg-slate-700 border-slate-500 text-white'
+                    : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                }`}
+              >
+                <Grid className="w-3 h-3" />
+                <span>Grid</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetView}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+
+              {onCaptureSnapshot && (
+                <button
+                  type="button"
+                  onClick={handleCaptureSnapshot}
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  <Camera className="w-3 h-3" />
+                  <span>Board</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </HoloLabErrorBoundary>
+  );
+};

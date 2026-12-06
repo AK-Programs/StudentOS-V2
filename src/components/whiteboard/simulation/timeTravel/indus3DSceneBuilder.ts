@@ -307,6 +307,35 @@ function makeEarthTexture(hexA: string, hexB: string, furrowMode: 'none' | 'norm
   return tex;
 }
 
+function makeWaterRippleTexture(waterHex: string): THREE.Texture {
+  if (typeof document === 'undefined') return makeFallbackDataTexture(waterHex);
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = waterHex;
+  ctx.fillRect(0, 0, 256, 256);
+
+  const base = new THREE.Color(waterHex);
+  const lighter = base.clone().offsetHSL(0, -0.05, 0.14);
+  const darker = base.clone().offsetHSL(0, 0.04, -0.1);
+  for (let i = 0; i < 36; i++) {
+    const x = (i * 53) % 256;
+    const y = (i * 97) % 256;
+    ctx.strokeStyle = i % 2 === 0 ? `#${lighter.getHexString()}` : `#${darker.getHexString()}`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 22 + (i % 4) * 6, 7 + (i % 3) * 3, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  return tex;
+}
+
 const THEME_PALETTES: Record<
   IndusEnvironmentTheme,
   {
@@ -408,6 +437,54 @@ export function buildIndusSettlementScene(
     return t;
   };
 
+  const protectedFootprints: WallCollider[] = [];
+  const occupiedFootprints: WallCollider[] = [];
+  const orientedWaterZones: Array<{
+    cx: number;
+    cz: number;
+    cosR: number;
+    sinR: number;
+    hw: number;
+    hd: number;
+    isWater: boolean;
+  }> = [];
+
+  const isPointOrBoxInWater = (x: number, z: number, padX = 0.4, padZ = 0.4, includeDry = true): boolean => {
+    for (let i = 0; i < orientedWaterZones.length; i++) {
+      const zObj = orientedWaterZones[i];
+      if (!includeDry && !zObj.isWater) continue;
+      const dx = x - zObj.cx;
+      const dz = z - zObj.cz;
+      const lx = dx * zObj.cosR - dz * zObj.sinR;
+      const lz = dx * zObj.sinR + dz * zObj.cosR;
+      const boxPadX = padX * Math.abs(zObj.cosR) + padZ * Math.abs(zObj.sinR);
+      const boxPadZ = padX * Math.abs(zObj.sinR) + padZ * Math.abs(zObj.cosR);
+      if (Math.abs(lx) < zObj.hw + boxPadX && Math.abs(lz) < zObj.hd + boxPadZ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const boxesOverlap2D = (a: WallCollider, b: WallCollider, pad = 0.45): boolean => {
+    return (
+      a.minX - pad < b.maxX &&
+      a.maxX + pad > b.minX &&
+      a.minZ - pad < b.maxZ &&
+      a.maxZ + pad > b.minZ
+    );
+  };
+
+  const registerProtected = (minX: number, maxX: number, minZ: number, maxZ: number, label?: string) => {
+    protectedFootprints.push({
+      minX: Math.min(minX, maxX),
+      maxX: Math.max(minX, maxX),
+      minZ: Math.min(minZ, maxZ),
+      maxZ: Math.max(minZ, maxZ),
+      label,
+    });
+  };
+
   const addCollider = (minX: number, maxX: number, minZ: number, maxZ: number, label?: string) => {
     wallColliders.push({
       minX: Math.min(minX, maxX),
@@ -416,6 +493,43 @@ export function buildIndusSettlementScene(
       maxZ: Math.max(minZ, maxZ),
       label,
     });
+  };
+
+  const resolveFreePlacement = (
+    cx: number,
+    cz: number,
+    halfW: number,
+    halfD: number,
+    checkOccupied = true
+  ): [number, number] => {
+    const isClear = (x: number, z: number): boolean => {
+      const box: WallCollider = { minX: x - halfW, maxX: x + halfW, minZ: z - halfD, maxZ: z + halfD };
+      if (isPointOrBoxInWater(x, z, halfW + 0.4, halfD + 0.4, true)) return false;
+      for (let i = 0; i < protectedFootprints.length; i++) {
+        if (boxesOverlap2D(box, protectedFootprints[i], 0.55)) return false;
+      }
+      if (checkOccupied) {
+        for (let i = 0; i < occupiedFootprints.length; i++) {
+          if (boxesOverlap2D(box, occupiedFootprints[i], 0.4)) return false;
+        }
+      }
+      return true;
+    };
+
+    if (isClear(cx, cz)) return [cx, cz];
+    for (let ring = 1; ring <= 14; ring++) {
+      const rad = ring * 1.8;
+      const steps = 12;
+      for (let s = 0; s < steps; s++) {
+        const ang = (s / steps) * Math.PI * 2;
+        const tx = Math.round((cx + Math.cos(ang) * rad) * 2) / 2;
+        const tz = Math.round((cz + Math.sin(ang) * rad) * 2) / 2;
+        if (Math.abs(tx) <= 44 && Math.abs(tz) <= 44 && isClear(tx, tz)) {
+          return [tx, tz];
+        }
+      }
+    }
+    return [cx, cz];
   };
 
   const theme = THEME_PALETTES[settlement.environmentTheme] || THEME_PALETTES.indus_alluvial;
@@ -428,6 +542,7 @@ export function buildIndusSettlementScene(
   const stoneTex = trackTex(makeBrickWallTexture('#b5aa94', '#706757', true));
   const basaltTex = trackTex(makeBrickWallTexture('#6f6961', '#3f3b36', true));
   const streetTex = trackTex(makeStreetPavementTexture());
+  const waterTex = trackTex(makeWaterRippleTexture(theme.waterHex));
   const awningTexA = trackTex(makeAwningTexture('#d9532f', '#f4e4c1'));
   const awningTexB = trackTex(makeAwningTexture('#1d6f8a', '#f5e7c9'));
   const awningTexC = trackTex(makeAwningTexture('#b45309', '#fef3c7'));
@@ -446,11 +561,12 @@ export function buildIndusSettlementScene(
   const copperMat = trackMat(new THREE.MeshStandardMaterial({ color: '#b45309', metalness: 0.6, roughness: 0.35 }));
   const waterMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: theme.waterHex,
-      roughness: 0.14,
-      metalness: 0.18,
+      map: waterTex,
+      color: '#ffffff',
+      roughness: 0.16,
+      metalness: 0.22,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     })
   );
   const dryBedMat = trackMat(new THREE.MeshStandardMaterial({ color: '#a89068', roughness: 0.96 }));
@@ -482,8 +598,8 @@ export function buildIndusSettlementScene(
    * SHARED PRIMITIVE HELPERS (called selectively by each site's bespoke plan!)
    * ========================================================================= */
   const createOpenHouse = (
-    cx: number,
-    cz: number,
+    rawCx: number,
+    rawCz: number,
     w: number,
     d: number,
     h: number,
@@ -493,36 +609,76 @@ export function buildIndusSettlementScene(
       matOverride?: THREE.Material;
       rotY?: number;
       secondStory?: boolean;
+      baseY?: number;
+      skipProtectedCheck?: boolean;
     } = {}
   ) => {
+    const rotAbsCos = opts.rotY ? Math.abs(Math.cos(opts.rotY)) : 1;
+    const rotAbsSin = opts.rotY ? Math.abs(Math.sin(opts.rotY)) : 0;
+    const halfX = w * 0.5 * rotAbsCos + d * 0.5 * rotAbsSin;
+    const halfZ = w * 0.5 * rotAbsSin + d * 0.5 * rotAbsCos;
+    const [cx, cz] = opts.skipProtectedCheck
+      ? [rawCx, rawCz]
+      : resolveFreePlacement(rawCx, rawCz, halfX, halfZ, true);
+
+    occupiedFootprints.push({
+      minX: cx - halfX,
+      maxX: cx + halfX,
+      minZ: cz - halfZ,
+      maxZ: cz + halfZ,
+      label: 'house',
+    });
+
     buildingCount++;
+    const baseY = opts.baseY || 0;
     const mat = opts.matOverride || primaryWallMat;
     const house = new THREE.Group();
-    house.position.set(cx, 0, cz);
+    house.position.set(cx, baseY, cz);
     if (opts.rotY) house.rotation.y = opts.rotY;
-    const t = 0.34;
-    const doorW = 1.45;
+    const t = 0.36;
+    const doorW = 1.48;
     const doorH = Math.min(h * 0.76, 2.25);
 
-    const floorMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, 0.18, d)), plasterMat);
-    floorMesh.position.y = 0.09;
+    // Stepped stone/brick plinth apron + plastered floor
+    const plinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.34, 0.16, d + 0.34)), stoneMat);
+    plinth.position.y = 0.08;
+    plinth.receiveShadow = true;
+    plinth.castShadow = true;
+    house.add(plinth);
+
+    const floorMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, 0.14, d)), plasterMat);
+    floorMesh.position.y = 0.19;
     floorMesh.receiveShadow = true;
     house.add(floorMesh);
+
+    // 4 Corner structural brick/stone pilasters for realistic silhouette
+    [
+      [-w * 0.5 + 0.18, -d * 0.5 + 0.18],
+      [w * 0.5 - 0.18, -d * 0.5 + 0.18],
+      [-w * 0.5 + 0.18, d * 0.5 - 0.18],
+      [w * 0.5 - 0.18, d * 0.5 - 0.18],
+    ].forEach(([px, pz]) => {
+      const pilaster = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.46, h + 0.12, 0.46)), mat);
+      pilaster.position.set(px, (h + 0.12) * 0.5 + 0.16, pz);
+      pilaster.castShadow = true;
+      pilaster.receiveShadow = true;
+      house.add(pilaster);
+    });
 
     const hearthGlow = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.28, 8, 6)),
       trackMat(new THREE.MeshStandardMaterial({ color: '#ea580c', emissive: '#f97316', emissiveIntensity: 1.3 }))
     );
-    hearthGlow.position.set(0, 0.22, 0);
+    hearthGlow.position.set(0, 0.28, 0);
     house.add(hearthGlow);
 
     const hearthLight = new THREE.PointLight('#fb923c', timeOfDay === 'evening' ? 6.0 : 0.6, 10);
-    hearthLight.position.set(0, 1.3, 0);
+    hearthLight.position.set(0, 1.35, 0);
     hearthLights.push(hearthLight);
     house.add(hearthLight);
 
     const jarMesh = new THREE.Mesh(amphoraGeo, terracottaMat);
-    jarMesh.position.set(-w * 0.28, 0.18, -d * 0.25);
+    jarMesh.position.set(-w * 0.28, 0.24, -d * 0.25);
     jarMesh.castShadow = true;
     house.add(jarMesh);
 
@@ -537,16 +693,16 @@ export function buildIndusSettlementScene(
           trackGeo(new THREE.BoxGeometry(isZWall ? span : t, h, isZWall ? t : span)),
           mat
         );
-        wall.position.set(isZWall ? 0 : offsetPos, h * 0.5 + 0.18, isZWall ? offsetPos : 0);
+        wall.position.set(isZWall ? 0 : offsetPos, h * 0.5 + 0.22, isZWall ? offsetPos : 0);
         wall.castShadow = true;
         wall.receiveShadow = true;
         house.add(wall);
 
         if (!opts.rotY) {
           if (isZWall) {
-            addCollider(cx - w * 0.5, cx + w * 0.5, cz + offsetPos - t * 0.6, cz + offsetPos + t * 0.6, 'house-wall');
+            addCollider(cx - w * 0.5, cx + w * 0.5, cz + offsetPos - t * 0.65, cz + offsetPos + t * 0.65, 'house-wall');
           } else {
-            addCollider(cx + offsetPos - t * 0.6, cx + offsetPos + t * 0.6, cz - d * 0.5, cz + d * 0.5, 'house-wall');
+            addCollider(cx + offsetPos - t * 0.65, cx + offsetPos + t * 0.65, cz - d * 0.5, cz + d * 0.5, 'house-wall');
           }
         }
       } else {
@@ -557,24 +713,33 @@ export function buildIndusSettlementScene(
             mat
           );
           const centerOffset = dir * (doorW * 0.5 + segLen * 0.5);
-          seg.position.set(isZWall ? centerOffset : offsetPos, h * 0.5 + 0.18, isZWall ? offsetPos : centerOffset);
+          seg.position.set(isZWall ? centerOffset : offsetPos, h * 0.5 + 0.22, isZWall ? offsetPos : centerOffset);
           seg.castShadow = true;
           seg.receiveShadow = true;
           house.add(seg);
+
+          // Timber doorpost trim
+          const jamb = new THREE.Mesh(
+            trackGeo(new THREE.BoxGeometry(isZWall ? 0.14 : t + 0.08, doorH, isZWall ? t + 0.08 : 0.14)),
+            darkWoodMat
+          );
+          const jambPos = dir * (doorW * 0.5 - 0.06);
+          jamb.position.set(isZWall ? jambPos : offsetPos, doorH * 0.5 + 0.22, isZWall ? offsetPos : jambPos);
+          house.add(jamb);
 
           if (!opts.rotY) {
             if (isZWall) {
               addCollider(
                 cx + centerOffset - segLen * 0.5,
                 cx + centerOffset + segLen * 0.5,
-                cz + offsetPos - t * 0.6,
-                cz + offsetPos + t * 0.6,
+                cz + offsetPos - t * 0.65,
+                cz + offsetPos + t * 0.65,
                 'door-jamb'
               );
             } else {
               addCollider(
-                cx + offsetPos - t * 0.6,
-                cx + offsetPos + t * 0.6,
+                cx + offsetPos - t * 0.65,
+                cx + offsetPos + t * 0.65,
                 cz + centerOffset - segLen * 0.5,
                 cz + centerOffset + segLen * 0.5,
                 'door-jamb'
@@ -584,10 +749,10 @@ export function buildIndusSettlementScene(
         });
 
         const lintel = new THREE.Mesh(
-          trackGeo(new THREE.BoxGeometry(isZWall ? doorW + 0.3 : t + 0.08, 0.22, isZWall ? t + 0.08 : doorW + 0.3)),
+          trackGeo(new THREE.BoxGeometry(isZWall ? doorW + 0.36 : t + 0.1, 0.24, isZWall ? t + 0.1 : doorW + 0.36)),
           darkWoodMat
         );
-        lintel.position.set(isZWall ? 0 : offsetPos, doorH + 0.22, isZWall ? offsetPos : 0);
+        lintel.position.set(isZWall ? 0 : offsetPos, doorH + 0.24, isZWall ? offsetPos : 0);
         house.add(lintel);
 
         if (h > doorH + 0.35) {
@@ -596,13 +761,13 @@ export function buildIndusSettlementScene(
             trackGeo(new THREE.BoxGeometry(isZWall ? doorW : t, topWallH, isZWall ? t : doorW)),
             mat
           );
-          topWall.position.set(isZWall ? 0 : offsetPos, doorH + 0.28 + topWallH * 0.5, isZWall ? offsetPos : 0);
+          topWall.position.set(isZWall ? 0 : offsetPos, doorH + 0.32 + topWallH * 0.5, isZWall ? offsetPos : 0);
           topWall.castShadow = true;
           house.add(topWall);
         }
 
-        const doorLeaf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, doorH - 0.15, 0.08)), woodMat);
-        doorLeaf.position.set(isZWall ? -0.35 : offsetPos, doorH * 0.5 + 0.15, isZWall ? offsetPos : -0.35);
+        const doorLeaf = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.86, doorH - 0.15, 0.09)), woodMat);
+        doorLeaf.position.set(isZWall ? -0.35 : offsetPos, doorH * 0.5 + 0.18, isZWall ? offsetPos : -0.35);
         doorLeaf.rotation.y = (isZWall ? 0.95 : 0.45) + (timeOfDay === 'evening' ? -0.35 : 0);
         house.add(doorLeaf);
       }
@@ -614,59 +779,75 @@ export function buildIndusSettlementScene(
     addSegmentedWall('west', doorSide === 'west');
 
     if (opts.rotY) {
-      addCollider(cx - w * 0.45, cx + w * 0.45, cz - d * 0.45, cz + d * 0.45, 'angled-house');
+      addCollider(cx - halfX, cx + halfX, cz - halfZ, cz + halfZ, 'angled-house');
     }
 
-    const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.32, 0.22, d + 0.32)), mudBrickMat);
-    roof.position.set(0, h + 0.26, 0);
+    const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.34, 0.24, d + 0.34)), mudBrickMat);
+    roof.position.set(0, h + 0.32, 0);
     roof.castShadow = true;
     roof.receiveShadow = true;
     house.add(roof);
 
+    // Coping rim & clay roof drainage chute
+    const coping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.4, 0.12, d + 0.4)), stoneMat);
+    coping.position.set(0, h + 0.46, 0);
+    house.add(coping);
+    const roofSpout = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.12, 0.58)), terracottaMat);
+    roofSpout.position.set(w * 0.25, h + 0.32, d * 0.5 + 0.28);
+    house.add(roofSpout);
+
     if (opts.hasTerrace) {
-      const parapet = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.16, 0.42, 0.24)), mat);
-      parapet.position.set(0, h + 0.52, -d * 0.46);
+      const parapet = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.2, 0.44, 0.24)), mat);
+      parapet.position.set(0, h + 0.64, -d * 0.46);
       house.add(parapet);
     }
 
     if (opts.secondStory) {
       const upper = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.56, h * 0.68, d * 0.56)), mat);
-      upper.position.set(-w * 0.12, h + 0.36 + h * 0.34, -d * 0.12);
+      upper.position.set(-w * 0.12, h + 0.44 + h * 0.34, -d * 0.12);
       upper.castShadow = true;
       upper.receiveShadow = true;
-      const upperRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.62, 0.18, d * 0.62)), woodMat);
-      upperRoof.position.set(-w * 0.12, h + 0.36 + h * 0.68 + 0.09, -d * 0.12);
+      const upperRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.64, 0.2, d * 0.64)), woodMat);
+      upperRoof.position.set(-w * 0.12, h + 0.44 + h * 0.68 + 0.1, -d * 0.12);
       house.add(upper, upperRoof);
     }
 
     rootGroup.add(house);
   };
 
-  const createRoundThatchHut = (cx: number, cz: number, rad: number, h: number) => {
+  const createRoundThatchHut = (rawCx: number, rawCz: number, rad: number, h: number) => {
+    const [cx, cz] = resolveFreePlacement(rawCx, rawCz, rad + 0.2, rad + 0.2, true);
+    occupiedFootprints.push({ minX: cx - rad, maxX: cx + rad, minZ: cz - rad, maxZ: cz + rad, label: 'round-hut' });
     buildingCount++;
     const hut = new THREE.Group();
     hut.position.set(cx, 0, cz);
-    const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rad, rad + 0.18, 0.22, 16)), plasterMat);
-    base.position.y = 0.11;
+    const base = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rad, rad + 0.24, 0.24, 18)), plasterMat);
+    base.position.y = 0.12;
     const wall = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(rad, rad, h, 16, 1, true, 0.4, Math.PI * 1.78)),
+      trackGeo(new THREE.CylinderGeometry(rad, rad, h, 18, 1, true, 0.4, Math.PI * 1.78)),
       mudBrickMat
     );
-    wall.position.y = h * 0.5 + 0.2;
+    wall.position.y = h * 0.5 + 0.22;
     wall.castShadow = true;
     wall.receiveShadow = true;
-    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(rad + 0.55, 1.35, 16)), thatchMat);
-    roof.position.y = h + 0.85;
+    const roof = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(rad + 0.58, 1.4, 18)), thatchMat);
+    roof.position.y = h + 0.88;
     roof.castShadow = true;
+    const ridgeCap = new THREE.Mesh(amphoraGeo, terracottaMat);
+    ridgeCap.scale.set(0.45, 0.45, 0.45);
+    ridgeCap.position.set(0, h + 1.5, 0);
     const pot = new THREE.Mesh(amphoraGeo, terracottaMat);
     pot.scale.set(0.8, 0.8, 0.8);
-    pot.position.set(rad + 0.35, 0.1, 0.2);
-    hut.add(base, wall, roof, pot);
+    pot.position.set(rad + 0.35, 0.12, 0.2);
+    hut.add(base, wall, roof, ridgeCap, pot);
     rootGroup.add(hut);
-    addCollider(cx - rad, cx + rad, cz - rad, cz + rad, 'round-hut');
+    addCollider(cx - rad - 0.1, cx + rad + 0.1, cz - rad - 0.1, cz + rad + 0.1, 'round-hut');
   };
 
-  const createWell = (wx: number, wz: number, styleMat: THREE.Material = bakedBrickMat) => {
+  const createWell = (rawWx: number, rawWz: number, styleMat: THREE.Material = bakedBrickMat) => {
+    const [wx, wz] = resolveFreePlacement(rawWx, rawWz, 1.9, 1.9, true);
+    occupiedFootprints.push({ minX: wx - 1.8, maxX: wx + 1.8, minZ: wz - 1.8, maxZ: wz + 1.8, label: 'well' });
+
     const wellGroup = new THREE.Group();
     wellGroup.position.set(wx, 0, wz);
 
@@ -678,7 +859,7 @@ export function buildIndusSettlementScene(
       new THREE.Vector2(0.78, 0.15),
       new THREE.Vector2(1.12, 0.15),
       new THREE.Vector2(1.16, 0.92),
-      new THREE.Vector2(1.04, 1.02),
+      new THREE.Vector2(1.04, 1.04),
       new THREE.Vector2(0.82, 0.98),
       new THREE.Vector2(0.78, 0.15),
     ];
@@ -696,27 +877,26 @@ export function buildIndusSettlementScene(
       post.castShadow = true;
       wellGroup.add(post);
     });
-    const crossbar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 2.1, 8)), darkWoodMat);
+    const crossbar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 2.1, 8)), darkWoodMat);
     crossbar.rotation.z = Math.PI / 2;
     crossbar.position.y = 2.25;
     const rope = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.02, 0.02, 1.2, 6)), plasterMat);
     rope.position.y = 1.6;
     const bucketPot = new THREE.Mesh(amphoraGeo, terracottaMat);
-    bucketPot.scale.set(0.7, 0.7, 0.7);
-    bucketPot.position.set(1.25, 0.16, 0.45);
+    bucketPot.scale.set(0.75, 0.75, 0.75);
+    bucketPot.position.set(1.3, 0.16, 0.45);
+    const secondJar = new THREE.Mesh(amphoraGeo, terracottaMat);
+    secondJar.scale.set(0.6, 0.6, 0.6);
+    secondJar.position.set(-1.28, 0.16, -0.5);
 
-    wellGroup.add(wellPavement, wellRim, wellWater, crossbar, rope, bucketPot);
+    wellGroup.add(wellPavement, wellRim, wellWater, crossbar, rope, bucketPot, secondJar);
     rootGroup.add(wellGroup);
-    addCollider(wx - 1.25, wx + 1.25, wz - 1.25, wz + 1.25, 'brick-well');
+    addCollider(wx - 1.35, wx + 1.35, wz - 1.35, wz + 1.35, 'brick-well');
   };
 
-  /**
-   * Market Stall ALWAYS heavily stocked with goods on the counter + hanging baskets + crates,
-   * returns the counter top world coordinate & customer standing coordinate so traders can trade cleanly!
-   */
   const createMarketShop = (
-    sx: number,
-    sz: number,
+    rawSx: number,
+    rawSz: number,
     rotY: number,
     awningTex: THREE.Texture,
     waresTheme: ShopWaresTheme,
@@ -728,13 +908,20 @@ export function buildIndusSettlementScene(
     customerLookRotY: number;
     counterTopPos: [number, number, number];
   } => {
+    const cosR = Math.abs(Math.cos(rotY));
+    const sinR = Math.abs(Math.sin(rotY));
+    const halfX = 2.35 * cosR + 1.65 * sinR;
+    const halfZ = 1.65 * cosR + 2.35 * sinR;
+    const [sx, sz] = resolveFreePlacement(rawSx, rawSz, halfX, halfZ, true);
+    occupiedFootprints.push({ minX: sx - halfX, maxX: sx + halfX, minZ: sz - halfZ, maxZ: sz + halfZ, label: namePrefix });
+
     shopCount++;
     const shop = new THREE.Group();
     shop.position.set(sx, 0, sz);
     shop.rotation.y = rotY;
 
-    const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.18, 3.2)), stoneMat);
-    base.position.y = 0.09;
+    const base = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.2, 3.2)), stoneMat);
+    base.position.y = 0.1;
     base.receiveShadow = true;
     shop.add(base);
 
@@ -744,24 +931,31 @@ export function buildIndusSettlementScene(
       [-1.9, 1.3],
       [1.9, 1.3],
     ].forEach(([px, pz]) => {
-      const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.11, pz > 0 ? 2.6 : 2.9, 8)), darkWoodMat);
-      post.position.set(px, (pz > 0 ? 2.6 : 2.9) * 0.5, pz);
+      const pad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.28, 0.38)), stoneMat);
+      pad.position.set(px, 0.14, pz);
+      const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.09, 0.11, pz > 0 ? 2.65 : 2.95, 8)), darkWoodMat);
+      post.position.set(px, (pz > 0 ? 2.65 : 2.95) * 0.5, pz);
       post.castShadow = true;
-      shop.add(post);
+      shop.add(pad, post);
     });
 
     const awningMat = trackMat(new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.72, side: THREE.DoubleSide }));
-    const canopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.7, 0.1, 3.6)), awningMat);
-    canopy.position.set(0, 2.75, 0);
+    const canopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.75, 0.1, 3.65)), awningMat);
+    canopy.position.set(0, 2.78, 0);
     canopy.rotation.x = 0.14;
     canopy.castShadow = true;
-    shop.add(canopy);
+    // Front fabric valance skirt & support beam
+    const valance = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.75, 0.22, 0.08)), awningMat);
+    valance.position.set(0, 2.45, 1.78);
+    const beamF = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.1, 0.12, 0.12)), darkWoodMat);
+    beamF.position.set(0, 2.55, 1.3);
+    shop.add(canopy, valance, beamF);
 
-    const counterBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.88, 0.78)), bakedBrickMat);
-    counterBase.position.set(0, 0.54, 0.78);
+    const counterBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.9, 0.78)), bakedBrickMat);
+    counterBase.position.set(0, 0.55, 0.78);
     counterBase.castShadow = true;
-    const counterTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 0.12, 0.94)), woodMat);
-    counterTop.position.set(0, 1.0, 0.78);
+    const counterTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.85, 0.12, 0.98)), woodMat);
+    counterTop.position.set(0, 1.02, 0.78);
     counterTop.castShadow = true;
     shop.add(counterBase, counterTop);
 
@@ -860,11 +1054,9 @@ export function buildIndusSettlementScene(
     rootGroup.add(shop);
 
     // Oriented collider around counter + shop footprint
-    const cosR = Math.abs(Math.cos(rotY));
-    const sinR = Math.abs(Math.sin(rotY));
-    const halfX = 2.2 * cosR + 1.5 * sinR;
-    const halfZ = 1.5 * cosR + 2.2 * sinR;
-    addCollider(sx - halfX, sx + halfX, sz - halfZ, sz + halfZ, namePrefix);
+    const colHalfX = 2.2 * cosR + 1.5 * sinR;
+    const colHalfZ = 1.5 * cosR + 2.2 * sinR;
+    addCollider(sx - colHalfX, sx + colHalfX, sz - colHalfZ, sz + colHalfZ, namePrefix);
 
     // Compute exact world positions for Keeper (behind counter, local z = -0.15),
     // Customer (in front of counter, local z = +2.05), and Counter Top (local z = +0.78)
@@ -1013,16 +1205,33 @@ export function buildIndusSettlementScene(
     }
 
     rootGroup.add(riverGrp);
+    orientedWaterZones.push({
+      cx,
+      cz,
+      cosR: Math.cos(rotY),
+      sinR: Math.sin(rotY),
+      hw: w * 0.5,
+      hd: l * 0.5,
+      isWater: !dry,
+    });
   };
 
   const createField = (
-    fx: number,
-    fz: number,
+    rawFx: number,
+    rawFz: number,
     w: number,
     d: number,
     crisscross = false,
     stalkColor = '#84cc16'
   ) => {
+    const [fx, fz] = resolveFreePlacement(rawFx, rawFz, w * 0.5 + 0.4, d * 0.5 + 0.6, true);
+    occupiedFootprints.push({
+      minX: fx - w * 0.5,
+      maxX: fx + w * 0.5,
+      minZ: fz - d * 0.5 - 0.6,
+      maxZ: fz + d * 0.5,
+      label: 'farm-field',
+    });
     const farmField = new THREE.Group();
     farmField.position.set(fx, 0, fz);
 
@@ -1124,7 +1333,7 @@ export function buildIndusSettlementScene(
       colorAccent: keeperInfo.color,
       position: shopData.keeperPos,
       rotationY: shopData.keeperRotY,
-      propType: 'none',
+      propType: 'scroll',
       greeting: keeperInfo.greeting,
       dialogueOptions: keeperInfo.dialogue,
     });
@@ -1226,37 +1435,56 @@ export function buildIndusSettlementScene(
     createCoveredDrain(-4, 14.5, 32, 14.5);
     createCoveredDrain(-4, -5.5, 32, -5.5);
 
-    // Massive Raised Citadel Mound on West (x = -16, z = -6)
+    // Massive Raised Citadel Mound on West (x = -14, z = -6)
     const citH = 2.4 * wallHeightScale;
     const citadelPlat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28, citH, 24)), mudBrickMat);
     citadelPlat.position.set(-14, citH * 0.5, -6);
     citadelPlat.receiveShadow = true;
     citadelPlat.castShadow = true;
-    rootGroup.add(citadelPlat);
-    addCollider(-28, 0, -18, 6, 'mohenjo-citadel-mound');
+    const citadelCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28.4, 0.24, 24.4)), bakedBrickMat);
+    citadelCoping.position.set(-14, citH - 0.08, -6);
+    rootGroup.add(citadelPlat, citadelCoping);
+    registerProtected(-28.5, 0.5, -18.5, 6.5, 'mohenjo-citadel-mound');
 
-    // Monumental Watertight Great Bath + 8 Changing Rooms + Pillared Hall
-    const bathOuter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14, 1.0, 9.6)), bakedBrickMat);
-    bathOuter.position.set(-11, citH + 0.5, -6);
-    const poolBitumen = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.2, 0.82, 6.2)), bitumenMat);
-    poolBitumen.position.set(-11, citH + 0.54, -6);
-    const bathWater = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.6, 0.25, 5.6)), waterMat);
-    bathWater.position.set(-11, citH + 0.85, -6);
+    // Perimeter citadel & Great Bath colliders leaving the eastern promenade deck (-5.5..-3.9) clear!
+    addCollider(-28, -18.2, -18, 6, 'mohenjo-citadel-west');
+    addCollider(-16.2, -5.8, -9.2, -2.8, 'mohenjo-great-bath-basin');
+    addCollider(-17.4, -4.6, -2.1, -0.3, 'mohenjo-bath-colonnade');
+    addCollider(-3.6, -1.4, -11.4, -0.6, 'mohenjo-bath-cubicles');
+    addCollider(-18.2, 0, -18, -15.5, 'mohenjo-citadel-north-wall');
+    addCollider(-18.2, 0, 3.5, 6, 'mohenjo-citadel-south-wall');
+    addCollider(-1.2, 0.2, -18, 6, 'mohenjo-citadel-east-ledge');
+
+    // Monumental Watertight Great Bath + Coping Stones + Pillared Colonnade + 8 Changing Rooms
+    const bathOuter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14, 1.05, 9.8)), bakedBrickMat);
+    bathOuter.position.set(-11, citH + 0.52, -6);
+    bathOuter.castShadow = true;
+    bathOuter.receiveShadow = true;
+    const bathCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14.3, 0.16, 10.1)), stoneMat);
+    bathCoping.position.set(-11, citH + 1.06, -6);
+    const poolBitumen = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.2, 0.85, 6.2)), bitumenMat);
+    poolBitumen.position.set(-11, citH + 0.62, -6);
+    const bathWater = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.6, 0.2, 5.6)), waterMat);
+    bathWater.position.set(-11, citH + 0.96, -6);
     waterMeshes.push(bathWater);
-    rootGroup.add(bathOuter, poolBitumen, bathWater);
+    rootGroup.add(bathOuter, bathCoping, poolBitumen, bathWater);
 
     [-1, 1].forEach((dir) => {
       for (let st = 0; st < 4; st++) {
-        const step = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.0, 0.18, 0.55)), bakedBrickMat);
-        step.position.set(-11, citH + 0.84 - st * 0.16, -6 + dir * (2.6 - st * 0.5));
+        const step = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 0.18, 0.58)), bakedBrickMat);
+        step.position.set(-11, citH + 0.94 - st * 0.16, -6 + dir * (2.6 - st * 0.5));
         rootGroup.add(step);
       }
     });
     for (let px = -16.5; px <= -5.5; px += 2.2) {
+      const pBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.22, 0.92)), stoneMat);
+      pBase.position.set(px, citH + 0.11, -1.2);
       const pier = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.7, 2.3 * wallHeightScale, 0.7)), bakedBrickMat);
       pier.position.set(px, citH + 1.15 * wallHeightScale, -1.2);
       pier.castShadow = true;
-      rootGroup.add(pier);
+      const pCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.18, 0.95)), stoneMat);
+      pCap.position.set(px, citH + 2.3 * wallHeightScale + 0.08, -1.2);
+      rootGroup.add(pBase, pier, pCap);
     }
     // Changing cubicles along east edge of Great Bath
     for (let cb = -10; cb <= -2; cb += 2.6) {
@@ -1411,7 +1639,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Pouring clean well water down the Citadel Great Bath steps',
         animationState: 'Work',
         colorAccent: '#38bdf8',
-        position: [-8.2, citH + 0.9, -6.0],
+        position: [-4.7, citH, -6.0],
         rotationY: -1.5,
         propType: 'pot',
         greeting: 'Before assembly on the Citadel, visitors step down these bitumen-sealed stairs into clear bath water.',
@@ -1501,24 +1729,35 @@ export function buildIndusSettlementScene(
   } else if (settlement.id === 'harappa') {
     layoutSignature = 'harappa-moundF-granary-circles-cemetery';
     // Ancient Ravi River curving along NW
-    createRiverOrSea(-44, -28, 22, 170, 0.42, true, true);
+    createRiverOrSea(-54, -28, 20, 170, 0.24, true, true);
 
     // Mound AB Citadel & Mound F Terraces
     const terraceY = 1.9 * wallHeightScale;
     const moundF = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28, terraceY, 20)), mudBrickMat);
     moundF.position.set(0, terraceY * 0.5, -10);
     moundF.receiveShadow = true;
-    rootGroup.add(moundF);
-    addCollider(-14, 14, -20, 0, 'harappa-mound-f');
+    const moundFCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28.4, 0.22, 20.4)), bakedBrickMat);
+    moundFCoping.position.set(0, terraceY - 0.08, -10);
+    rootGroup.add(moundF, moundFCoping);
+    registerProtected(-14.6, 14.6, -20.6, 0.6, 'harappa-mound-f');
+
+    // Outer Mound F retaining rim colliders (leaving ventilated aisles & working deck walkable)
+    addCollider(-14.2, -12.8, -20, 0, 'harappa-mound-f-west');
+    addCollider(12.8, 14.2, -20, 0, 'harappa-mound-f-east');
+    addCollider(-14, 14, -20.2, -18.8, 'harappa-mound-f-north');
 
     // Great Hall ("Granary") — 2 rows of 6 parallel ventilated baked-brick blocks!
     [-16, -9].forEach((gz) => {
       for (let b = 0; b < 6; b++) {
+        const bx = -10.5 + b * 4.2;
         const bay = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 2.0, 5.0)), bakedBrickMat);
-        bay.position.set(-10.5 + b * 4.2, terraceY + 1.0, gz);
+        bay.position.set(bx, terraceY + 1.0, gz);
         bay.castShadow = true;
         bay.receiveShadow = true;
-        rootGroup.add(bay);
+        const bayCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.38, 0.16, 5.18)), stoneMat);
+        bayCap.position.set(bx, terraceY + 2.06, gz);
+        rootGroup.add(bay, bayCap);
+        addCollider(bx - 1.65, bx + 1.65, gz - 2.55, gz + 2.55, 'harappa-granary-bay');
       }
     });
 
@@ -1537,6 +1776,7 @@ export function buildIndusSettlementScene(
       );
       wheatPile.position.set(cx + 0.85, terraceY + 0.35, cz + 0.4);
       rootGroup.add(ring, mortarHole, wheatPile);
+      addCollider(cx - 0.55, cx + 0.55, cz - 0.55, cz + 0.55, 'harappa-mortar-hole');
     }
 
     // Mound E Southern Fortified Gateway & Cart Road
@@ -1619,8 +1859,8 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Pounding harvested wheat and six-row barley on Mound F brick circles',
         animationState: 'Work',
         colorAccent: '#eab308',
-        position: [p.x - 0.8, terraceY, -3.2],
-        rotationY: 1.5,
+        position: [p.x, terraceY, -1.7],
+        rotationY: Math.PI,
         propType: 'hoe',
         greeting: 'We husk winter wheat and six-row barley inside these sunken wooden mortars while the Ravi wind blows off the chaff.',
         dialogueOptions: [
@@ -1733,7 +1973,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Pounding barley inside brick circular platforms near the Granary',
         animationState: 'Work',
         colorAccent: '#d97706',
-        position: [-4.5, 0.2, -16.5],
+        position: [-8.4, terraceY, -12.5],
         rotationY: 0.6,
         propType: 'hoe',
         greeting: 'Barley and wheat chaff fly fast when crews pound grain across Mound F’s circular brick floors.',
@@ -1753,10 +1993,10 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Carrying water jars along the main north-south gate avenue',
         animationState: 'Walk',
         colorAccent: '#0ea5e9',
-        position: [-2.0, 0, 14.0],
+        position: [-7.5, 0, 14.0],
         waypoints: [
-          [-2.0, 0, 22.0],
-          [-2.0, 0, 4.0],
+          [-7.5, 0, 24.0],
+          [-7.5, 0, 7.5],
         ],
         speed: 2.0,
         propType: 'pot',
@@ -1777,10 +2017,10 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Walking up from the Ravi bank toward the Mound F storehouse',
         animationState: 'Walk',
         colorAccent: '#14b8a6',
-        position: [18.0, 0, 2.0],
+        position: [16.0, 0, 6.0],
         waypoints: [
-          [24.0, 0, -4.0],
-          [12.0, 0, 8.0],
+          [28.0, 0, 6.0],
+          [11.0, 0, 6.0],
         ],
         speed: 2.2,
         propType: 'basket',
@@ -1817,6 +2057,8 @@ export function buildIndusSettlementScene(
       dam.position.set(-18, 0.68, st.z);
       dam.castShadow = true;
       rootGroup.add(ch, dam);
+      registerProtected(-90, 90, st.z - 5.2, st.z + 5.2, st.name);
+      addCollider(-20, -16, st.z - 5.6, st.z + 5.6, `${st.name}-dam`);
     });
 
     // Tripartite Limestone City: Citadel (Castle + Bailey) at (-14, -4)
@@ -1824,7 +2066,10 @@ export function buildIndusSettlementScene(
     const citadelBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22, citH, 20)), mudBrickMat);
     citadelBase.position.set(-14, citH * 0.5, -4);
     citadelBase.receiveShadow = true;
-    rootGroup.add(citadelBase);
+    const citadelTrim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22.4, 0.24, 20.4)), stoneMat);
+    citadelTrim.position.set(-14, citH - 0.1, -4);
+    rootGroup.add(citadelBase, citadelTrim);
+    registerProtected(-25.8, -2.2, -14.8, 6.8, 'dholavira-castle');
 
     const wallH = 3.8 * wallHeightScale;
     // Dressed limestone fortification rampart with corner bastions
@@ -1835,7 +2080,22 @@ export function buildIndusSettlementScene(
     eastWall.castShadow = true;
     northWall.castShadow = true;
     rootGroup.add(eastWall, northWall);
-    addCollider(-25, -2.5, -14, 6.5, 'dholavira-castle');
+    [
+      [-24.2, -13.2],
+      [-3.8, -13.2],
+      [-24.2, 5.2],
+      [-3.8, 5.2],
+    ].forEach(([bx, bz]) => {
+      const bastion = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.6, wallH * 1.08, 2.6)), stoneMat);
+      bastion.position.set(bx, citH + wallH * 0.54, bz);
+      bastion.castShadow = true;
+      rootGroup.add(bastion);
+    });
+    // Perimeter colliders on Citadel walls (courtyard interior clear if climbed, roads outside unobstructed)
+    addCollider(-4.4, -2.6, -14, 6.4, 'dholavira-castle-east-wall');
+    addCollider(-25, -2.6, 4.6, 6.4, 'dholavira-castle-north-wall');
+    addCollider(-25, -23.2, -14, 6.4, 'dholavira-castle-west-wall');
+    addCollider(-25, -2.6, -14, -12.2, 'dholavira-castle-south-wall');
 
     // Famous 10-Sign White Gypsum Inscription Board mounted at North Gate!
     const signTex = trackTex(makeSignboardTexture());
@@ -1852,6 +2112,7 @@ export function buildIndusSettlementScene(
     stadiumFloor.rotateX(-Math.PI / 2);
     stadiumFloor.position.set(1, 0.025, 11);
     rootGroup.add(stadiumFloor);
+    registerProtected(-8.2, 10.2, 4.8, 17.2, 'dholavira-stadium');
 
     // 4 Massive Cascading Stepped Sandstone Water Reservoirs wrapping East & South!
     [
@@ -1863,15 +2124,18 @@ export function buildIndusSettlementScene(
       const tankFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(res.w, 1.4, res.d)), stoneMat);
       tankFrame.position.set(res.rx, 0.7, res.rz);
       tankFrame.receiveShadow = true;
+      const tankCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(res.w + 0.36, 0.16, res.d + 0.36)), stoneMat);
+      tankCoping.position.set(res.rx, 1.42, res.rz);
       const tankWater = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(res.w - 2.2, 0.25, res.d - 2.2)), waterMat);
       tankWater.position.set(res.rx, 1.25, res.rz);
       waterMeshes.push(tankWater);
-      rootGroup.add(tankFrame, tankWater);
+      rootGroup.add(tankFrame, tankCoping, tankWater);
       for (let st = 0; st < 4; st++) {
         const step = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 0.2, 0.55)), stoneMat);
         step.position.set(res.rx - res.w * 0.34 + st * 0.38, 1.2 - st * 0.2, res.rz);
         rootGroup.add(step);
       }
+      registerProtected(res.rx - res.w * 0.54, res.rx + res.w * 0.54, res.rz - res.d * 0.54, res.rz + res.d * 0.54, 'reservoir');
       addCollider(res.rx - res.w * 0.52, res.rx + res.w * 0.52, res.rz - res.d * 0.52, res.rz + res.d * 0.52, 'reservoir');
     });
 
@@ -2038,7 +2302,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Smoothing white gypsum paste beside the Citadel North Gate',
         animationState: 'Work',
         colorAccent: '#fb923c',
-        position: [-5.5, citH, 7.0],
+        position: [-6.0, 0, 7.8],
         rotationY: 3.1,
         propType: 'bead',
         greeting: 'Ten sparkling white gypsum signs gleam high over the North Gate—travelers spot them from across the Ceremonial Ground.',
@@ -2158,9 +2422,11 @@ export function buildIndusSettlementScene(
     // Sabarmati-Bhogavo coastal estuary on East (x = +32..+60) connecting directly into Dock Basin!
     createRiverOrSea(46, 0, 28, 230, 0, true, false);
 
-    // Massive Rectangular Baked-Brick Basin / Dockyard centered around [11, 0, -2]
+    // Massive Rectangular Baked-Brick Basin / Dockyard centered around [12.5, 0, -2]
     const basinOuter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(15.5, 1.55, 23.0)), bakedBrickMat);
     basinOuter.position.set(12.5, 0.77, -2);
+    const basinCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(15.9, 0.16, 23.4)), stoneMat);
+    basinCoping.position.set(12.5, 1.56, -2);
     const basinWater = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(12.4, 0.25, 19.8)), waterMat);
     basinWater.position.set(12.5, 1.44, -2);
     waterMeshes.push(basinWater);
@@ -2171,8 +2437,18 @@ export function buildIndusSettlementScene(
     canalWater.rotateX(-Math.PI / 2);
     canalWater.position.set(26, 1.22, -2);
     waterMeshes.push(canalWater);
-    rootGroup.add(basinOuter, basinWater, canal, canalWater);
+    rootGroup.add(basinOuter, basinCoping, basinWater, canal, canalWater);
+    // Perforated stone mooring bollards along West Dock Quay
+    [-9, -2, 5].forEach((mz) => {
+      const bollard = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.36, 0.55, 10)), stoneMat);
+      bollard.position.set(5.3, 1.82, mz);
+      bollard.castShadow = true;
+      rootGroup.add(bollard);
+    });
+    registerProtected(4.2, 20.8, -14.0, 10.0, 'lothal-dock-basin');
+    registerProtected(19.0, 33.5, -4.5, 0.5, 'lothal-canal');
     addCollider(4.5, 20.5, -13.8, 9.8, 'lothal-dock-basin');
+    addCollider(19.0, 33.0, -4.2, 0.2, 'lothal-canal');
 
     // Boats inside the Dockyard!
     [-6.5, 2.5].forEach((bz, bi) => {
@@ -2189,11 +2465,14 @@ export function buildIndusSettlementScene(
       rootGroup.add(dockBoat);
     });
 
-    // Raised Acropolis & 16/64-Block Warehouse Plinths at [-7, 0, -5]
+    // Raised Acropolis & 16/64-Block Warehouse Plinths at [-8, 0, -5]
     const acroY = 2.0 * wallHeightScale;
     const acro = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14, acroY, 13)), mudBrickMat);
     acro.position.set(-8, acroY * 0.5, -5);
-    rootGroup.add(acro);
+    const acroCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14.3, 0.2, 13.3)), bakedBrickMat);
+    acroCoping.position.set(-8, acroY - 0.08, -5);
+    rootGroup.add(acro, acroCoping);
+    registerProtected(-15.5, -0.5, -12.0, 2.0, 'lothal-acropolis');
     addCollider(-15, -1, -11.5, 1.5, 'lothal-acropolis');
 
     for (let bx = 0; bx < 4; bx++) {
@@ -2483,8 +2762,17 @@ export function buildIndusSettlementScene(
     const citH = 2.0 * wallHeightScale;
     const citBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(16, citH, 22)), mudBrickMat);
     citBase.position.set(-10, citH * 0.5, -5);
-    rootGroup.add(citBase);
-    addCollider(-18, -2, -16, 6, 'kalibangan-citadel');
+    const citCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(16.4, 0.2, 22.4)), bakedBrickMat);
+    citCoping.position.set(-10, citH - 0.08, -5);
+    rootGroup.add(citBase, citCoping);
+    registerProtected(-18.6, -1.4, -16.6, 6.6, 'kalibangan-citadel');
+
+    // Perimeter citadel walls + 7-altar plinth colliders (leaving attendant's eastern platform lane clear!)
+    addCollider(-18.2, -16.4, -16, 6, 'kalibangan-citadel-west');
+    addCollider(-18, -2, -16.2, -14.4, 'kalibangan-citadel-north');
+    addCollider(-18, -2, 4.4, 6.2, 'kalibangan-citadel-south');
+    addCollider(-3.0, -1.8, -16, 6, 'kalibangan-citadel-east-ledge');
+    addCollider(-7.9, -4.1, -12.5, 2.5, 'kalibangan-altars');
 
     // Row of 7 Rectangular Clay-Lined Fire Altars on Citadel Platform around [-6, 2.5, -5]!
     const altarPlat = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.4, 0.55, 14.5)), mudBrickMat);
@@ -2666,7 +2954,7 @@ export function buildIndusSettlementScene(
       craftOrActivity: 'Tending embers inside the seven clay-lined altars on the southern Citadel',
       animationState: 'Work',
       colorAccent: '#f97316',
-      position: [-4.2, citH, -5.0],
+      position: [-3.5, citH, -5.0],
       rotationY: -1.5,
       propType: 'pot',
       greeting: 'Seven clay-lined altars sit in a north-south row beside our Citadel bathing well—quite unlike Mohenjo-daro’s Great Bath!',
@@ -2688,10 +2976,10 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Patrolling the Lower Town mudbrick houses along the central lane',
         animationState: 'Walk',
         colorAccent: '#d97706',
-        position: [0.2, 0, 6.0],
+        position: [-0.5, 0, 6.0],
         waypoints: [
-          [0.2, 0, 16.0],
-          [0.2, 0, -14.0],
+          [-0.5, 0, 16.0],
+          [-0.5, 0, -14.0],
         ],
         speed: 2.0,
         propType: 'hoe',
@@ -2784,40 +3072,46 @@ export function buildIndusSettlementScene(
     // Seasonal Chautang/Drishadvati bend across far North
     createRiverOrSea(0, -38, 220, 14, -0.08, true, true);
 
-    // Multi-Mound Elevation Terraces (RGR-1, RGR-2, RGR-4/7)
-    const m1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24, 1.4, 20)), mudBrickMat);
-    m1.position.set(-14, 0.7, -8);
-    const m2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(26, 1.0, 22)), mudBrickMat);
-    m2.position.set(16, 0.5, 4);
+    // Multi-Mound Elevation Plinths (RGR-1, RGR-2, RGR-4/7) — low brick-curbed earthen plinths flush under quarters
+    const m1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24, 0.16, 20)), mudBrickMat);
+    m1.position.set(-14, 0.08, -8);
+    m1.receiveShadow = true;
+    const m2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(26, 0.14, 22)), mudBrickMat);
+    m2.position.set(16, 0.07, 4);
+    m2.receiveShadow = true;
     rootGroup.add(m1, m2);
 
     // Planned Haryana Avenues & Eastern Heartland Covered Brick Drains
     const aveNS = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(7.2, 66)), streetMat);
     aveNS.rotateX(-Math.PI / 2);
-    aveNS.position.set(2, 0.02, 4);
+    aveNS.position.set(2, 0.15, 4);
     const aveEW = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(58, 6.0)), streetMat);
     aveEW.rotateX(-Math.PI / 2);
-    aveEW.position.set(4, 0.022, 4);
+    aveEW.position.set(4, 0.155, 4);
     rootGroup.add(aveNS, aveEW);
     createCoveredDrain(4.8, -24, 4.8, 30);
 
-    // Dedicated Pottery & Bangle Production Quarter near [-7, 1.5, -4] (2 kilns + 3 spinning wheels + drying benches!)
+    // Dedicated Pottery & Bangle Production Quarter near [-7, 0.16, -4] (2 kilns + 3 spinning wheels + drying benches!)
     createKilnAndWheel(-14, -10, 2);
     createKilnAndWheel(-12, -2, 1);
+    registerProtected(-16.2, -7.2, -12.2, -7.5, 'rak-kiln-1');
+    registerProtected(-14.2, -8.5, -4.2, 0.5, 'rak-kiln-2');
 
-    // Bangle Polishing & Jewelry Bench right at [-7, 1.2, -4]
-    const bBench = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 0.8, 1.4)), bakedBrickMat);
-    bBench.position.set(-7, 0.4 + 1.2, -4);
+    // Bangle Polishing & Jewelry Bench right at [-7, 0.16, -4]
+    const bBench = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.2, 0.78, 1.4)), bakedBrickMat);
+    bBench.position.set(-7, 0.16 + 0.39, -4);
+    bBench.castShadow = true;
     for (let s = 0; s < 5; s++) {
       const bangleStack = new THREE.Mesh(
         trackGeo(new THREE.TorusGeometry(0.18, 0.05, 8, 16)),
         s % 2 === 0 ? terracottaMat : plasterMat
       );
       bangleStack.rotation.x = Math.PI / 2;
-      bangleStack.position.set(-8.4 + s * 0.7, 0.85 + 1.2, -4);
+      bangleStack.position.set(-8.4 + s * 0.7, 0.16 + 0.84, -4);
       rootGroup.add(bangleStack);
     }
     rootGroup.add(bBench);
+    registerProtected(-9.4, -4.6, -5.2, -2.8, 'bangle-bench');
     addCollider(-9.2, -4.8, -5.0, -3.0, 'bangle-bench');
 
     // 16 Sprawling Multi-Mound Houses
@@ -2955,7 +3249,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Throwing red-slip jars on spinning sandstone wheels beside twin kilns',
         animationState: 'Work',
         colorAccent: '#ef4444',
-        position: [-11.0, 0, -8.2],
+        position: [-10.8, 0.16, -7.8],
         rotationY: -0.9,
         propType: 'pot',
         greeting: 'Twin kilns stay firing all afternoon so Rakhigarhi’s markets never run out of storage jars and goblets!',
@@ -2975,7 +3269,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Grooving and polishing shell & terracotta bangles on sandstone blocks',
         animationState: 'Work',
         colorAccent: '#ec4899',
-        position: [-7.0, 1.2, -2.5],
+        position: [-7.0, 0.16, -2.2],
         rotationY: 3.1,
         propType: 'bead',
         greeting: 'Smooth sandstone blocks grind away rough clay seams until each bangle gleams around the wrist.',
@@ -3066,7 +3360,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Drying painted humped bull figurines beside the pottery yard',
         animationState: 'Work',
         colorAccent: '#f97316',
-        position: [-14.0, 0, -4.0],
+        position: [-14.2, 0.16, -4.5],
         rotationY: 0.4,
         propType: 'bead',
         greeting: 'Children around RGR-2 never tire of miniature carts with spinning clay wheels and painted humped cattle.',
@@ -3127,6 +3421,7 @@ export function buildIndusSettlementScene(
     for (let b = 0; b < 3; b++) {
       const bench = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.78, 1.2)), bakedBrickMat);
       bench.position.set(0.5 + b * 3.5, 0.39, -2.5);
+      bench.castShadow = true;
       const redBeads = new THREE.Mesh(
         trackGeo(new THREE.SphereGeometry(0.24, 10, 8)),
         trackMat(new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.2 }))
@@ -3136,13 +3431,16 @@ export function buildIndusSettlementScene(
       rootGroup.add(bench, redBeads);
       addCollider(-1 + b * 3.5, 2 + b * 3.5, -3.2, -1.8, 'drill-bench');
     }
+    registerProtected(-1.2, 9.4, -3.5, -1.5, 'cha-drill-yard');
 
-    // Shell-Sawing Yard around [-6, 0, 4]
+    // Shell-Sawing Yard around [-7, 0, 5.5]
     const shellTable = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 0.72, 1.3)), woodMat);
     shellTable.position.set(-7, 0.36, 5.5);
+    shellTable.castShadow = true;
     const shellPile = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.65, 0.5, 10)), plasterMat);
     shellPile.position.set(-7, 0.82, 5.5);
     rootGroup.add(shellTable, shellPile);
+    registerProtected(-9.0, -5.0, 4.5, 6.5, 'cha-shell-yard');
     addCollider(-8.7, -5.3, 4.7, 6.3, 'shell-bench');
 
     // 13 Dense Unfortified Craft Houses & Workshops
@@ -3167,6 +3465,7 @@ export function buildIndusSettlementScene(
 
     createCoveredDrain(-1.8, -22, -1.8, 26);
     createKilnAndWheel(-14, -18, 2);
+    registerProtected(-16.2, -9.2, -20.0, -15.8, 'cha-kiln-yard');
     createWell(-2.5, 14, bakedBrickMat);
     createWell(22, 4, bakedBrickMat);
 
@@ -3295,7 +3594,7 @@ export function buildIndusSettlementScene(
         colorAccent: '#06b6d4',
         position: [-7.0, 0, 7.2],
         rotationY: 3.1,
-        propType: 'none',
+        propType: 'hoe',
         greeting: 'Every conch spiral becomes three or four gleaming white bangles once cut with a toothed bronze blade.',
         dialogueOptions: [
           {
@@ -3380,10 +3679,10 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Hauling cooling water jars up from the western Indus channel',
         animationState: 'Walk',
         colorAccent: '#0ea5e9',
-        position: [-14.0, 0, -2.0],
+        position: [-14.0, 0, 1.5],
         waypoints: [
-          [-22.0, 0, -2.0],
-          [-6.0, 0, -6.0],
+          [-22.0, 0, 1.5],
+          [-6.0, 0, 1.5],
         ],
         speed: 2.0,
         propType: 'pot',
@@ -3440,6 +3739,7 @@ export function buildIndusSettlementScene(
     const radialPlaza = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(7.8, 7.8, 0.06, 24)), streetMat);
     radialPlaza.position.set(0, 0.03, 0);
     rootGroup.add(radialPlaza);
+    registerProtected(-8.0, 8.0, -8.0, 8.0, 'banawali-radial-plaza');
 
     // Semi-elliptical D-shaped outer fortification wall segments + Apsidal Inner Citadel!
     for (let seg = 0; seg < 14; seg++) {
@@ -3447,19 +3747,33 @@ export function buildIndusSettlementScene(
       if (Math.abs(ang - Math.PI * 0.5) < 0.25 || Math.abs(ang - Math.PI * 1.5) < 0.25) continue; // road gaps
       const rx = 28 * Math.cos(ang);
       const rz = 24 * Math.sin(ang);
+      const rotY = -ang + Math.PI * 0.5;
       const segWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.5, 2.8 * wallHeightScale, 1.5)), mudBrickMat);
       segWall.position.set(rx, 1.4 * wallHeightScale, rz);
-      segWall.rotation.y = -ang + Math.PI * 0.5;
+      segWall.rotation.y = rotY;
       segWall.castShadow = true;
       rootGroup.add(segWall);
-      addCollider(rx - 2.2, rx + 2.2, rz - 2.2, rz + 2.2, 'banawali-oval-wall');
+      const cosR = Math.abs(Math.cos(rotY));
+      const sinR = Math.abs(Math.sin(rotY));
+      const hx = 5.25 * cosR + 0.75 * sinR;
+      const hz = 0.75 * cosR + 5.25 * sinR;
+      registerProtected(rx - hx, rx + hx, rz - hz, rz + hz, 'banawali-oval-wall');
+      addCollider(rx - hx, rx + hx, rz - hz, rz + hz, 'banawali-oval-wall');
     }
 
-    // Apsidal Inner Citadel & Ritual Hall at [0, 0, -12]
-    const innerCit = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(8.5, 9.2, 1.8 * wallHeightScale, 18)), mudBrickMat);
-    innerCit.position.set(0, 0.9 * wallHeightScale, -13);
-    rootGroup.add(innerCit);
-    addCollider(-8, 8, -21, -5, 'banawali-apsidal-citadel');
+    // Apsidal Inner Citadel & Ritual Hall at [0, 0, -13]
+    const citY = 1.8 * wallHeightScale;
+    const innerCit = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(8.5, 9.2, citY, 18)), mudBrickMat);
+    innerCit.position.set(0, citY * 0.5, -13);
+    const innerCitCoping = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(8.65, 8.75, 0.18, 18)), bakedBrickMat);
+    innerCitCoping.position.set(0, citY - 0.06, -13);
+    rootGroup.add(innerCit, innerCitCoping);
+    registerProtected(-9.4, 9.4, -22.4, -3.6, 'banawali-apsidal-citadel');
+    // Perimeter colliders around the apsidal citadel rim (interior terrace open for attendant!)
+    addCollider(-9.0, -5.8, -21, -5, 'banawali-citadel-west');
+    addCollider(5.8, 9.0, -21, -5, 'banawali-citadel-east');
+    addCollider(-6.2, 6.2, -21.5, -18.2, 'banawali-citadel-north');
+    addCollider(-6.2, 6.2, -6.8, -4.4, 'banawali-citadel-south');
 
     // 11 Wedge-Aligned Radial Courtyard Houses
     const radialAngles = [0.22, 0.58, 0.95, 1.38, 1.85, 2.32, 2.75, 3.18, 3.65, 5.72, 6.08];
@@ -3622,7 +3936,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Maintaining the curved apsidal brick shrine platform inside the Citadel',
         animationState: 'Work',
         colorAccent: '#ea580c',
-        position: [0.0, 1.4, -12.0],
+        position: [0.0, citY, -12.0],
         rotationY: 0.2,
         propType: 'pot',
         greeting: 'Right inside our elevated apsidal Citadel sits a curved U-shaped brick room with a central hearth pit.',
@@ -3720,6 +4034,8 @@ export function buildIndusSettlementScene(
     const mEast = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24, 1.35, 18)), mudBrickMat);
     mEast.position.set(16, 0.68, -4);
     rootGroup.add(mWest, mEast);
+    registerProtected(-26.5, -1.5, -14.5, 4.5, 'gan-mound-west');
+    registerProtected(3.5, 28.5, -13.5, 5.5, 'gan-mound-east');
     addCollider(-26, -2, -14, 4, 'gan-mound-west');
     addCollider(4, 28, -13, 5, 'gan-mound-east');
 
@@ -3980,8 +4296,10 @@ export function buildIndusSettlementScene(
   } else if (settlement.id === 'surkotada') {
     layoutSignature = 'surkotada-stone-rubble-bastions-garrison';
     // NO RIVER — Compact Kutch rocky corridor transit fortress!
-    const rockyMound = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, 1.1, 26)), basaltMat);
-    rockyMound.position.set(0, 0.55, 0);
+    const surDeckY = 0.24;
+    const rockyMound = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(36, surDeckY, 26)), basaltMat);
+    rockyMound.position.set(0, surDeckY * 0.5, 0);
+    rockyMound.receiveShadow = true;
     rootGroup.add(rockyMound);
 
     // Heavy Stone-Rubble Perimeter Walls + 4 Rectangular Corner Bastions!
@@ -3996,16 +4314,18 @@ export function buildIndusSettlementScene(
         // South Gate opening in center
         [-9.5, 9.5].forEach((sx) => {
           const wall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(13, wH, 1.6)), basaltMat);
-          wall.position.set(sx, 1.1 + wH * 0.5, 12);
+          wall.position.set(sx, surDeckY + wH * 0.5, 12);
           wall.castShadow = true;
           rootGroup.add(wall);
+          registerProtected(sx - 6.6, sx + 6.6, 11.0, 13.0, 'surkotada-rampart');
           addCollider(sx - 6.5, sx + 6.5, 11.2, 12.8, 'surkotada-rampart');
         });
       } else {
         const wall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(ww, wH, wd)), basaltMat);
-        wall.position.set(wx, 1.1 + wH * 0.5, wz);
+        wall.position.set(wx, surDeckY + wH * 0.5, wz);
         wall.castShadow = true;
         rootGroup.add(wall);
+        registerProtected(wx - ww * 0.5 - 0.2, wx + ww * 0.5 + 0.2, wz - wd * 0.5 - 0.2, wz + wd * 0.5 + 0.2, 'surkotada-rampart');
         addCollider(wx - ww * 0.5, wx + ww * 0.5, wz - wd * 0.5, wz + wd * 0.5, 'surkotada-rampart');
       }
     });
@@ -4018,12 +4338,14 @@ export function buildIndusSettlementScene(
       [16.5, 12],
     ].forEach(([bx, bz]) => {
       const bast = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, wH * 1.25, 3.8)), basaltMat);
-      bast.position.set(bx, 1.1 + wH * 0.62, bz);
+      bast.position.set(bx, surDeckY + wH * 0.62, bz);
       bast.castShadow = true;
       rootGroup.add(bast);
+      registerProtected(bx - 2.0, bx + 2.0, bz - 2.0, bz + 2.0, 'surkotada-bastion');
+      addCollider(bx - 1.9, bx + 1.9, bz - 1.9, bz + 1.9, 'surkotada-bastion');
     });
 
-    // Internal Citadel Divider & Compact Garrison Storage Rooms (elevated inside stone fort)
+    // Internal Citadel Divider & Compact Garrison Storage Rooms (elevated cleanly on courtyard deck)
     (
       [
         [-8, -4, 5.2, 4.4, 2.5, 'south'],
@@ -4035,7 +4357,13 @@ export function buildIndusSettlementScene(
       ] as Array<[number, number, number, number, number, 'north' | 'south' | 'east' | 'west']>
     )
       .slice(0, Math.round(6 * densityScale))
-      .forEach(([x, z, w, d, h, door]) => createOpenHouse(x, z, w, d, h * wallHeightScale, door, { matOverride: stoneMat }));
+      .forEach(([x, z, w, d, h, door], idx) =>
+        createOpenHouse(x, z, w, d, h * wallHeightScale, door, {
+          matOverride: stoneMat,
+          baseY: idx < 4 ? surDeckY : 0,
+          skipProtectedCheck: idx < 4,
+        })
+      );
 
     const surShop = createMarketShop(4.8, 17.5, 0, awningTexC, 'copper_seals', 'sur-caravan-post');
     addTradePair(
@@ -4093,7 +4421,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Chiseling rough local sandstone blocks outside the bastion wall',
         animationState: 'Work',
         colorAccent: '#a8a29e',
-        position: [-12.0, 0, 12.0],
+        position: [-12.0, 0, 14.3],
         rotationY: 0.6,
         propType: 'hoe',
         greeting: 'Tight mud-brick blocks sit inside tough rocky stone-rubble jackets so even heavy Kutch winds can’t wear our fort down!',
@@ -4113,10 +4441,10 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Walking with red water jars along the south caravan road',
         animationState: 'Walk',
         colorAccent: '#0ea5e9',
-        position: [-6.0, 0, 14.0],
+        position: [-6.0, 0, 14.6],
         waypoints: [
-          [-14.0, 0, 14.0],
-          [8.0, 0, 14.0],
+          [-14.0, 0, 14.6],
+          [8.0, 0, 14.6],
         ],
         speed: 2.0,
         propType: 'pot',
@@ -4137,7 +4465,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Feeding wild ass and donkey pack trains outside the east gate',
         animationState: 'Work',
         colorAccent: '#84cc16',
-        position: [13.0, 0, 12.0],
+        position: [13.0, 0, 14.4],
         rotationY: -1.2,
         propType: 'basket',
         greeting: 'Tough wild Kutch donkeys carry heavy saddlebags straight across salt flats where spoked ox-carts would bog down.',
@@ -4157,10 +4485,10 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Walking along the rocky south parapet path',
         animationState: 'Walk',
         colorAccent: '#f97316',
-        position: [0.0, 0, 11.5],
+        position: [0.0, 0, 15.6],
         waypoints: [
-          [-12.0, 0, 11.5],
-          [12.0, 0, 11.5],
+          [-10.0, 0, 15.6],
+          [10.0, 0, 15.6],
         ],
         speed: 2.0,
         propType: 'scroll',
@@ -4273,6 +4601,7 @@ export function buildIndusSettlementScene(
     const bedrock = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(28, 1.8, 20)), basaltMat);
     bedrock.position.set(2, 0.9, -4);
     rootGroup.add(bedrock);
+    registerProtected(-12.5, 16.5, -14.5, 6.5, 'sut-bedrock');
 
     const slopeWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(24, 3.6 * wallHeightScale, 2.6)), stoneMat);
     slopeWall.position.set(2, 1.8 + 1.8 * wallHeightScale, -12);
@@ -4281,7 +4610,14 @@ export function buildIndusSettlementScene(
     slopeWall.castShadow = true;
     westWall.castShadow = true;
     rootGroup.add(slopeWall, westWall);
-    addCollider(-11, 15, -13.5, 5.5, 'sut-bedrock-citadel');
+    [-9.5, 2, 13.5].forEach((bx) => {
+      const buttress = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.2, 2.6 * wallHeightScale, 1.4)), stoneMat);
+      buttress.position.set(bx, 1.8 + 1.3 * wallHeightScale, -10.5);
+      buttress.castShadow = true;
+      rootGroup.add(buttress);
+    });
+    addCollider(-10.5, 14.5, -13.6, -9.6, 'sut-north-rampart');
+    addCollider(-11.2, -7.8, -13.5, 5.5, 'sut-west-rampart');
 
     // Modest coastal relay sheds in sandy lower terrace
     (
@@ -4331,10 +4667,12 @@ export function buildIndusSettlementScene(
         color: '#ec4899',
         approachPath: [
           [-2.0, 0, 14.0],
+          [-2.0, 0, 3.5],
           [9.0, 0, 3.5],
         ],
         returnPath: [
           [9.0, 0, 3.5],
+          [-2.0, 0, 3.5],
           [-2.0, 0, 14.0],
         ],
         goodColor: '#38bdf8',
@@ -4554,6 +4892,7 @@ export function buildIndusSettlementScene(
       .forEach(([x, z, w, d, h, door]) => createOpenHouse(x, z, w, d, h, door, { matOverride: mudBrickMat }));
 
     createKilnAndWheel(3, -10, 1);
+    registerProtected(1.0, 7.2, -12.0, -8.0, 'ala-kiln');
     createField(20, 4, 12, 11, false, '#65a30d');
     [
       [-20, 14, 1.2],
@@ -4792,23 +5131,28 @@ export function buildIndusSettlementScene(
     // Fast rushing snowmelt Chenab River along East + Pine conifer forest!
     createRiverOrSea(38, 0, 20, 230, -0.15, true, false);
 
-    // Cobble-retaining foothill terraces
-    const t1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(30, 1.4, 24)), stoneMat);
-    t1.position.set(-4, 0.7, -4);
+    // Cobble-retaining foothill terrace (flush 0.22m stone terrace under all outpost cabins & log yard)
+    const manTerraceY = 0.22;
+    const t1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(30, manTerraceY, 27)), stoneMat);
+    t1.position.set(-4, manTerraceY * 0.5, -2.5);
+    t1.receiveShadow = true;
     rootGroup.add(t1);
 
-    // Stacked Deodar Cedar Timber Yards & River Log Piles around [5, 1.4, -3]
+    // Stacked Deodar Cedar Timber Yards & River Log Piles around [5..17, 0.22, -5.2]
     for (let stack = 0; stack < 3; stack++) {
       for (let row = 0; row < 4; row++) {
         const log = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.22, 0.24, 4.8, 8)), darkWoodMat);
         log.rotation.z = Math.PI * 0.5;
-        log.position.set(5.5 + stack * 5.2, 1.62 + (row > 2 ? 0.35 : 0), -5.2 + (row % 3) * 0.52);
+        log.position.set(5.5 + stack * 5.2, manTerraceY + 0.24 + (row > 2 ? 0.35 : 0), -5.2 + (row % 3) * 0.52);
         log.castShadow = true;
         rootGroup.add(log);
       }
+      const lx = 5.5 + stack * 5.2;
+      addCollider(lx - 2.5, lx + 2.5, -5.6, -3.7, 'manda-log-pile');
     }
+    registerProtected(2.8, 19.0, -6.2, -3.4, 'manda-timber-yard');
 
-    // 5 Modest River-Cobble Outpost Buildings
+    // 5 Modest River-Cobble Outpost Buildings cleanly seated on cobble terrace
     (
       [
         [-8, -5, 5.2, 4.4, 2.5, 'south'],
@@ -4819,7 +5163,13 @@ export function buildIndusSettlementScene(
       ] as Array<[number, number, number, number, number, 'north' | 'south' | 'east' | 'west']>
     )
       .slice(0, Math.round(5 * densityScale))
-      .forEach(([x, z, w, d, h, door]) => createOpenHouse(x, z, w, d, h * wallHeightScale, door, { matOverride: stoneMat }));
+      .forEach(([x, z, w, d, h, door]) =>
+        createOpenHouse(x, z, w, d, h * wallHeightScale, door, {
+          matOverride: stoneMat,
+          baseY: manTerraceY,
+          skipProtectedCheck: true,
+        })
+      );
 
     // Himalayan Pine Trees!
     [
@@ -4933,7 +5283,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Packing smooth rounded Chenab river cobbles into terrace walls',
         animationState: 'Work',
         colorAccent: '#78716c',
-        position: [-12.0, 0, 2.0],
+        position: [-12.0, manTerraceY, 2.0],
         rotationY: 0.8,
         propType: 'hoe',
         greeting: 'Why bake mud bricks up here on rocky slopes when the roaring Chenab piles up sturdy rounded cobbles right at our doorstep?',
@@ -5071,14 +5421,18 @@ export function buildIndusSettlementScene(
     lane.position.set(0, 0.02, 2);
     rootGroup.add(lane);
 
-    // Exhibition Plinth for the Debated 4-Piece Bronze Hoard at [-5, 1.2, 3]
+    // Exhibition Plinth for the Debated 4-Piece Bronze Hoard at [-5, 0.9, 3]
     const bronzePlinth = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.4, 0.9, 2.4)), basaltMat);
     bronzePlinth.position.set(-5, 0.45, 3);
+    bronzePlinth.castShadow = true;
+    const bronzeCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.14, 2.6)), stoneMat);
+    bronzeCap.position.set(-5, 0.92, 3);
     const miniChariot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, 0.55, 0.65)), copperMat);
-    miniChariot.position.set(-5.6, 1.18, 3);
+    miniChariot.position.set(-5.6, 1.24, 3);
     const miniAnimal = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, 0.5, 0.42)), copperMat);
-    miniAnimal.position.set(-4.3, 1.15, 3);
-    rootGroup.add(bronzePlinth, miniChariot, miniAnimal);
+    miniAnimal.position.set(-4.3, 1.2, 3);
+    rootGroup.add(bronzePlinth, bronzeCap, miniChariot, miniAnimal);
+    registerProtected(-7.2, -2.8, 1.4, 4.6, 'bronze-plinth');
     addCollider(-6.8, -3.2, 1.7, 4.3, 'bronze-plinth');
 
     // Blend of 5 Deccan lime-floored mud-brick dwellings + 3 round rural huts!
@@ -5311,9 +5665,9 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Examining the heavy cast-bronze bull chariot beside the basalt plinth',
         animationState: 'Idle',
         colorAccent: '#fb923c',
-        position: [-3.0, 0, 2.5],
+        position: [-2.6, 0, 2.5],
         rotationY: -1.5,
-        propType: 'none',
+        propType: 'scroll',
         greeting: 'Heavy solid-cast copper and arsenical bronze sculptures weigh over sixty kilos combined—no ordinary village trinket!',
         dialogueOptions: [
           {
@@ -5391,6 +5745,144 @@ export function buildIndusSettlementScene(
       greeting: char.greeting,
       dialogueOptions: char.dialogueOptions,
     });
+  });
+
+  /* =========================================================================
+   * UNIVERSAL SPAWN & WALK PATH COLLISION VALIDATION
+   * Guarantee: zero actors spawn inside solid wallColliders or river water,
+   * and multi-segment paths route cleanly around intervening obstacles.
+   * ========================================================================= */
+  const isBlockedPoint = (px: number, pz: number, py: number, rad = 0.42): boolean => {
+    if (resolveWallCollision(px, pz, rad, wallColliders).collided) return true;
+    if (py <= 0.8 && isPointOrBoxInWater(px, pz, rad, rad, false)) return true;
+    return false;
+  };
+
+  const findClearSpawn = (px: number, py: number, pz: number): [number, number, number] => {
+    if (!isBlockedPoint(px, pz, py, 0.44)) return [px, py, pz];
+    for (let r = 0.55; r <= 7.5; r += 0.55) {
+      for (let a = 0; a < 16; a++) {
+        const ang = (a / 16) * Math.PI * 2;
+        const cx = Number((px + Math.cos(ang) * r).toFixed(2));
+        const cz = Number((pz + Math.sin(ang) * r).toFixed(2));
+        if (!isBlockedPoint(cx, cz, py, 0.46)) return [cx, py, cz];
+      }
+    }
+    return [px, py, pz];
+  };
+
+  const segmentFirstHit = (
+    p1: [number, number, number],
+    p2: [number, number, number]
+  ): WallCollider | null => {
+    const dist = Math.hypot(p2[0] - p1[0], p2[2] - p1[2]);
+    const steps = Math.max(2, Math.ceil(dist / 0.35));
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
+      const sx = p1[0] + (p2[0] - p1[0]) * t;
+      const sz = p1[2] + (p2[2] - p1[2]) * t;
+      for (let ci = 0; ci < wallColliders.length; ci++) {
+        const b = wallColliders[ci];
+        const cx = Math.max(b.minX, Math.min(sx, b.maxX));
+        const cz = Math.max(b.minZ, Math.min(sz, b.maxZ));
+        if ((sx - cx) ** 2 + (sz - cz) ** 2 < 0.38 * 0.38) {
+          return b;
+        }
+      }
+    }
+    return null;
+  };
+
+  const sanitizeSegment = (
+    p1: [number, number, number],
+    p2: [number, number, number],
+    depth = 0
+  ): Array<[number, number, number]> => {
+    if (depth > 3) return [];
+    const hitCollider = segmentFirstHit(p1, p2);
+    if (!hitCollider) return [];
+
+    const pad = 0.85;
+    const rawCorners: Array<[number, number, number]> = [
+      [Number((hitCollider.minX - pad).toFixed(2)), p1[1], Number((hitCollider.minZ - pad).toFixed(2))],
+      [Number((hitCollider.maxX + pad).toFixed(2)), p1[1], Number((hitCollider.minZ - pad).toFixed(2))],
+      [Number((hitCollider.minX - pad).toFixed(2)), p1[1], Number((hitCollider.maxZ + pad).toFixed(2))],
+      [Number((hitCollider.maxX + pad).toFixed(2)), p1[1], Number((hitCollider.maxZ + pad).toFixed(2))],
+    ];
+    const corners = rawCorners.filter((c) => !isBlockedPoint(c[0], c[2], p1[1], 0.38));
+
+    // Try 1-corner detour where BOTH sub-segments are immediately clear first
+    let bestPath: Array<[number, number, number]> | null = null;
+    let bestLen = Infinity;
+    for (const c of corners) {
+      if (!segmentFirstHit(p1, c) && !segmentFirstHit(c, p2)) {
+        const len = Math.hypot(c[0] - p1[0], c[2] - p1[2]) + Math.hypot(p2[0] - c[0], p2[2] - c[2]);
+        if (len < bestLen) {
+          bestLen = len;
+          bestPath = [c];
+        }
+      }
+    }
+    if (bestPath) return bestPath;
+
+    // Otherwise try 2-corner detour around opposing sides of the collider
+    for (let i = 0; i < corners.length; i++) {
+      for (let j = 0; j < corners.length; j++) {
+        if (i === j) continue;
+        const c1 = corners[i];
+        const c2 = corners[j];
+        if (!segmentFirstHit(p1, c1) && !segmentFirstHit(c1, c2) && !segmentFirstHit(c2, p2)) {
+          const len =
+            Math.hypot(c1[0] - p1[0], c1[2] - p1[2]) +
+            Math.hypot(c2[0] - c1[0], c2[2] - c1[2]) +
+            Math.hypot(p2[0] - c2[0], p2[2] - c2[2]);
+          if (len < bestLen) {
+            bestLen = len;
+            bestPath = [c1, c2];
+          }
+        }
+      }
+    }
+    if (bestPath) return bestPath;
+
+    // Fallback: pick closest clear corner and recursively sanitize sub-segments
+    for (const c of corners) {
+      const len = Math.hypot(c[0] - p1[0], c[2] - p1[2]) + Math.hypot(p2[0] - c[0], p2[2] - c[2]);
+      if (len < bestLen) {
+        bestLen = len;
+        bestPath = [...sanitizeSegment(p1, c, depth + 1), c, ...sanitizeSegment(c, p2, depth + 1)];
+      }
+    }
+    return bestPath || [];
+  };
+
+  const sanitizeWaypointLoop = (
+    pts: Array<[number, number, number]>,
+    closedLoop = true
+  ): Array<[number, number, number]> => {
+    if (pts.length < 2) return pts;
+    const cleanPts = pts.map(([x, y, z]) => findClearSpawn(x, y, z));
+    const out: Array<[number, number, number]> = [cleanPts[0]];
+    for (let i = 0; i < cleanPts.length - 1; i++) {
+      const mid = sanitizeSegment(cleanPts[i], cleanPts[i + 1]);
+      out.push(...mid, cleanPts[i + 1]);
+    }
+    if (closedLoop && cleanPts.length >= 2) {
+      const closeMid = sanitizeSegment(cleanPts[cleanPts.length - 1], cleanPts[0]);
+      out.push(...closeMid);
+    }
+    return out;
+  };
+
+  activityCharacters.forEach((ac) => {
+    ac.position = findClearSpawn(ac.position[0], ac.position[1], ac.position[2]);
+    if (ac.waypoints && ac.waypoints.length >= 2) {
+      ac.waypoints = sanitizeWaypointLoop(ac.waypoints, true);
+    }
+    if (ac.tradeRoute) {
+      ac.tradeRoute.approachPath = sanitizeWaypointLoop(ac.tradeRoute.approachPath, false);
+      ac.tradeRoute.returnPath = sanitizeWaypointLoop(ac.tradeRoute.returnPath, false);
+    }
   });
 
   /* =========================================================================

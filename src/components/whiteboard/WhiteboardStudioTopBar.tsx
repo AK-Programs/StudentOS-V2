@@ -305,17 +305,18 @@ export const WhiteboardStudioTopBar: React.FC<WhiteboardStudioTopBarProps> = ({
             <div className="absolute top-full right-0 mt-2 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-2.5 flex flex-col gap-1 w-64 z-50 text-xs">
               <button
                 type="button"
+                data-testid="whiteboard-vytron-menu-btn"
                 onClick={() => {
                   onOpenSimulationLab();
                   onCloseMoreMenu();
                 }}
-                className="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25 border border-indigo-500/30 font-semibold text-left cursor-pointer mb-1"
+                className="flex items-center justify-between px-3 py-2 rounded-xl bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25 border border-indigo-500/30 font-semibold text-left cursor-pointer mb-1"
               >
                 <span className="flex items-center gap-2">
-                  <FlaskConical className="w-4 h-4 text-indigo-400" /> Simulation Laboratory
+                  <FlaskConical className="w-4 h-4 text-sky-400" /> VYTRON
                 </span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/25 text-indigo-200 font-bold">
-                  42+
+                <span className="text-[10px] text-sky-300 font-semibold">
+                  HoloLab · Sandbox
                 </span>
               </button>
 

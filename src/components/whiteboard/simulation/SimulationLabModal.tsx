@@ -44,6 +44,8 @@ interface SimulationLabModalProps {
   isOpen: boolean;
   onClose: () => void;
   onInsertSnapshotToBoard?: (title: string, imageDataUrl: string) => void;
+  embeddedInVytron?: boolean;
+  onBackToVytron?: () => void;
 }
 
 const SUBJECT_ICONS: Record<SimulationSubject, React.ReactNode> = {
@@ -57,7 +59,9 @@ const SUBJECT_ICONS: Record<SimulationSubject, React.ReactNode> = {
 export const SimulationLabModal: React.FC<SimulationLabModalProps> = ({
   isOpen,
   onClose,
-  onInsertSnapshotToBoard
+  onInsertSnapshotToBoard,
+  embeddedInVytron = false,
+  onBackToVytron,
 }) => {
   const [view, setView] = useState<'home' | 'library' | 'workspace'>('home');
   const [activeSubject, setActiveSubject] = useState<SimulationSubject>('physics');
@@ -174,74 +178,85 @@ export const SimulationLabModal: React.FC<SimulationLabModalProps> = ({
     }
   };
 
-  return (
+  const innerShell = (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-2 sm:p-4"
-      onClick={onClose}
+      className={
+        embeddedInVytron
+          ? 'w-full h-full flex flex-col overflow-hidden text-slate-100 bg-slate-950'
+          : 'w-full max-w-6xl h-[92vh] rounded-2xl bg-slate-900 border border-slate-700/80 shadow-2xl flex flex-col overflow-hidden text-slate-100'
+      }
+      onClick={(e) => e.stopPropagation()}
     >
-      <div
-        className="w-full max-w-6xl h-[92vh] rounded-2xl bg-slate-900 border border-slate-700/80 shadow-2xl flex flex-col overflow-hidden text-slate-100"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top Modal Shell Header (Hidden inside workspace which has its own header) */}
-        {view !== 'workspace' && (
-          <div className="px-4 sm:px-6 py-3.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
-              {view === 'library' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setView('home');
-                    setSearchQuery('');
-                    setCategoryFilter('All');
-                    setDifficultyFilter('All');
-                  }}
-                  className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                  title="Back to Simulation Lab Home"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
-              )}
-              <div className="p-2 rounded-xl bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 shrink-0">
-                <FlaskConical className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-base font-black text-white truncate">
-                  {view === 'home'
-                    ? 'Veylentra Simulation Laboratory'
-                    : `${SIMULATION_SUBJECT_META[activeSubject].label} Simulation Library`}
-                </h2>
-                <p className="text-xs text-slate-400 truncate">
-                  {view === 'home'
-                    ? '43 Real-Time Interactive Labs (Physics · Biology · Chemistry · Mathematics · History Time Travel)'
-                    : SIMULATION_SUBJECT_META[activeSubject].tagline}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
+      {/* Top Modal Shell Header (Hidden inside workspace which has its own header) */}
+      {view !== 'workspace' && (
+        <div className="px-4 sm:px-6 py-3.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            {view === 'home' && embeddedInVytron && onBackToVytron && (
+              <button
+                type="button"
+                onClick={onBackToVytron}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+                title="Back to VYTRON"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>VYTRON</span>
+              </button>
+            )}
+            {view === 'library' && (
               <button
                 type="button"
                 onClick={() => {
-                  setReqSubject(activeSubject);
-                  setRequestOpen(true);
+                  setView('home');
+                  setSearchQuery('');
+                  setCategoryFilter('All');
+                  setDifficultyFilter('All');
                 }}
-                className="px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                title="Back to Simulation Sandbox Home"
               >
-                <PlusCircle className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Request a Simulation</span>
+                <ArrowLeft className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
-                aria-label="Close Simulation Laboratory"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            )}
+            <div className="p-2 rounded-xl bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 shrink-0">
+              <FlaskConical className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-black text-white truncate">
+                {view === 'home'
+                  ? 'Simulation Sandbox'
+                  : `${SIMULATION_SUBJECT_META[activeSubject].label} Simulation Sandbox`}
+              </h2>
+              <p className="text-xs text-slate-400 truncate">
+                {view === 'home'
+                  ? '43 Real-Time Interactive Labs · Physics · Biology · Chemistry · Mathematics · History Time Travel'
+                  : SIMULATION_SUBJECT_META[activeSubject].tagline}
+              </p>
             </div>
           </div>
-        )}
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setReqSubject(activeSubject);
+                setRequestOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-500/40 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Request a Simulation</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+              aria-label="Close Simulation Sandbox"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
         {/* VIEW 1: HOME SCREEN */}
         {view === 'home' && (
@@ -468,7 +483,7 @@ export const SimulationLabModal: React.FC<SimulationLabModalProps> = ({
         {view === 'workspace' && (
           <SimulationWorkspace
             sim={activeSim}
-            onBack={() => setView('library')}
+            onBack={() => setView(activeSim.subject === 'history' ? 'home' : 'library')}
             onInsertSnapshotToBoard={onInsertSnapshotToBoard}
           />
         )}
@@ -595,7 +610,19 @@ export const SimulationLabModal: React.FC<SimulationLabModalProps> = ({
             </div>
           </div>
         )}
-      </div>
+    </div>
+  );
+
+  if (embeddedInVytron) {
+    return innerShell;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/90 flex items-center justify-center p-2 sm:p-4"
+      onClick={onClose}
+    >
+      {innerShell}
     </div>
   );
 };

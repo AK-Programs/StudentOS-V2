@@ -19,7 +19,7 @@ import { SelectionAIModal, SelectionActionTab } from './whiteboard/SelectionAIMo
 import { WhiteboardStudioTopBar, CloudSaveStatus, PalmInputMode } from './whiteboard/WhiteboardStudioTopBar';
 import { WhiteboardToolRail, WhiteboardToolType, WhiteboardShapeType } from './whiteboard/WhiteboardToolRail';
 import { WhiteboardSelectionBar } from './whiteboard/WhiteboardSelectionBar';
-import { SimulationLabModal } from './whiteboard/simulation/SimulationLabModal';
+import { VytronModal } from './whiteboard/vytron/VytronModal';
 import {
   exportWhiteboardDocumentFile,
   validateAndParseWhiteboardFile,
@@ -5673,8 +5673,8 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
           onInsert3DScene={handleInsert3DFromSelection}
         />
 
-        {/* Veylentra Simulation Laboratory Modal */}
-        <SimulationLabModal
+        {/* VYTRON Unified Immersive Learning Environment (HoloLab + Simulation Sandbox) */}
+        <VytronModal
           isOpen={simulationLabOpen}
           onClose={() => setSimulationLabOpen(false)}
           onInsertSnapshotToBoard={(simTitle, dataUrl) => {
@@ -5702,7 +5702,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               });
               setTool('select');
               setSelectedIds([{ id: snapShape.id, type: 'shape' }]);
-              setAiTip(`Inserted simulation snapshot: "${simTitle}"`);
+              setAiTip(`Inserted VYTRON snapshot: "${simTitle}"`);
             };
           }}
         />

@@ -188,7 +188,7 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
     charDef.gender === 'female' ? '/models/indus_female.glb' : '/models/indus_male.glb';
   const gltf = useGLTF(modelUrl);
   const rootRef = useRef<THREE.Group | null>(null);
-  const tradeGoodRef = useRef<THREE.Mesh | null>(null);
+  const tradeGoodRef = useRef<THREE.Group | null>(null);
   const wpIndexRef = useRef<number>(0);
   const blockedTimeRef = useRef<number>(0);
   const steerSignRef = useRef<number>(1);
@@ -281,14 +281,24 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
     let resolved = resolveWallCollision(candX, candZ, 0.34, wallColliders);
     let blockedLong = false;
     if (resolved.collided) {
-      const perpX = -dirZ * steerSignRef.current;
-      const perpZ = dirX * steerSignRef.current;
-      resolved = resolveWallCollision(
-        resolved.x + perpX * speed * dt * 0.95,
-        resolved.z + perpZ * speed * dt * 0.95,
-        0.34,
-        wallColliders
-      );
+      // Try smooth angled steering around corners before perpendicular slide
+      const angles = [0.65 * steerSignRef.current, 1.15 * steerSignRef.current, (Math.PI * 0.5) * steerSignRef.current];
+      for (const ang of angles) {
+        const cosA = Math.cos(ang);
+        const sinA = Math.sin(ang);
+        const sx = dirX * cosA - dirZ * sinA;
+        const sz = dirX * sinA + dirZ * cosA;
+        const attempt = resolveWallCollision(
+          prevX + sx * speed * dt,
+          prevZ + sz * speed * dt,
+          0.34,
+          wallColliders
+        );
+        if (!attempt.collided || (attempt.x - prevX) ** 2 + (attempt.z - prevZ) ** 2 > (speed * dt * 0.35) ** 2) {
+          resolved = attempt;
+          break;
+        }
+      }
       const movedSq = (resolved.x - prevX) ** 2 + (resolved.z - prevZ) ** 2;
       if (movedSq < (speed * dt * 0.22) ** 2) {
         blockedTimeRef.current += dt;
@@ -429,6 +439,12 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
         if (typeof document !== 'undefined') document.body.style.cursor = 'auto';
       }}
     >
+      {/* Soft ground contact shadow disc */}
+      <mesh position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[0.42, 20]} />
+        <meshBasicMaterial color="#0f172a" transparent opacity={0.3} depthWrite={false} />
+      </mesh>
+
       <primitive object={clonedScene} />
 
       <mesh position={[0, 1.0, 0]}>
@@ -441,53 +457,126 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
         <meshStandardMaterial color={charDef.colorAccent} roughness={0.5} />
       </mesh>
 
-      {charDef.propType === 'pot' && (
-        <mesh position={[0, 1.9, 0]} castShadow>
-          <cylinderGeometry args={[0.16, 0.11, 0.28, 10]} />
-          <meshStandardMaterial color="#c85a32" roughness={0.68} />
-        </mesh>
-      )}
+      {charDef.propType === 'pot' &&
+        (charDef.animationState === 'Walk' ? (
+          <group position={[0, charDef.gender === 'female' ? 1.66 : 1.74, 0]}>
+            <mesh position={[0, 0.02, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <torusGeometry args={[0.12, 0.03, 8, 14]} />
+              <meshStandardMaterial color="#d97706" roughness={0.88} />
+            </mesh>
+            <mesh position={[0, 0.16, 0]} castShadow>
+              <sphereGeometry args={[0.15, 12, 10]} />
+              <meshStandardMaterial color="#c85a32" roughness={0.62} />
+            </mesh>
+            <mesh position={[0, 0.3, 0]} castShadow>
+              <cylinderGeometry args={[0.09, 0.07, 0.1, 10]} />
+              <meshStandardMaterial color="#b45309" roughness={0.62} />
+            </mesh>
+            <mesh position={[0, 0.35, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <torusGeometry args={[0.09, 0.018, 6, 12]} />
+              <meshStandardMaterial color="#9a3412" roughness={0.65} />
+            </mesh>
+          </group>
+        ) : (
+          <group position={[0.2, 0.96, 0.24]}>
+            <mesh position={[0, 0, 0]} castShadow>
+              <sphereGeometry args={[0.13, 12, 10]} />
+              <meshStandardMaterial color="#c85a32" roughness={0.62} />
+            </mesh>
+            <mesh position={[0, 0.12, 0]} castShadow>
+              <cylinderGeometry args={[0.075, 0.06, 0.09, 10]} />
+              <meshStandardMaterial color="#9a3412" roughness={0.65} />
+            </mesh>
+          </group>
+        ))}
+
       {charDef.propType === 'basket' && (
-        <mesh position={[0.26, 0.92, 0.22]} castShadow>
-          <cylinderGeometry args={[0.18, 0.14, 0.22, 10]} />
-          <meshStandardMaterial color="#d97706" roughness={0.85} />
-        </mesh>
-      )}
-      {charDef.propType === 'hoe' && (
-        <group position={[0.28, 0.9, 0.15]} rotation={[0.25, 0, -0.15]}>
+        <group position={[0.26, 0.92, 0.22]}>
           <mesh castShadow>
-            <cylinderGeometry args={[0.024, 0.024, 1.35, 6]} />
+            <cylinderGeometry args={[0.19, 0.14, 0.22, 12]} />
+            <meshStandardMaterial color="#b45309" roughness={0.88} />
+          </mesh>
+          <mesh position={[0, 0.11, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.185, 0.022, 6, 14]} />
+            <meshStandardMaterial color="#92400e" roughness={0.85} />
+          </mesh>
+          <mesh position={[0, 0.14, 0]}>
+            <coneGeometry args={[0.16, 0.12, 10]} />
+            <meshStandardMaterial color="#eab308" roughness={0.9} />
+          </mesh>
+        </group>
+      )}
+
+      {charDef.propType === 'hoe' && (
+        <group position={[0.28, 0.9, 0.16]} rotation={[0.25, 0, -0.15]}>
+          <mesh castShadow>
+            <cylinderGeometry args={[0.024, 0.026, 1.38, 6]} />
             <meshStandardMaterial color="#78350f" roughness={0.82} />
           </mesh>
+          <mesh position={[0, -0.58, 0.03]}>
+            <cylinderGeometry args={[0.04, 0.04, 0.09, 8]} />
+            <meshStandardMaterial color="#b45309" metalness={0.4} roughness={0.45} />
+          </mesh>
           <mesh position={[0, -0.62, 0.14]} rotation={[Math.PI / 2, 0, 0]}>
-            <boxGeometry args={[0.14, 0.28, 0.03]} />
+            <boxGeometry args={[0.15, 0.28, 0.035]} />
             <meshStandardMaterial color="#78716c" metalness={0.5} roughness={0.5} />
           </mesh>
         </group>
       )}
+
       {charDef.propType === 'bead' && (
-        <mesh position={[0.22, 1.02, 0.2]} castShadow>
-          <boxGeometry args={[0.22, 0.08, 0.18]} />
-          <meshStandardMaterial color="#dc2626" roughness={0.45} />
-        </mesh>
+        <group position={[0.22, 1.0, 0.22]}>
+          <mesh castShadow>
+            <boxGeometry args={[0.28, 0.04, 0.2]} />
+            <meshStandardMaterial color="#78350f" roughness={0.8} />
+          </mesh>
+          {[
+            { x: -0.07, z: -0.04, c: '#dc2626' },
+            { x: 0.05, z: -0.04, c: '#2563eb' },
+            { x: -0.05, z: 0.05, c: '#f59e0b' },
+            { x: 0.07, z: 0.05, c: '#14b8a6' },
+          ].map((g, gi) => (
+            <mesh key={gi} position={[g.x, 0.045, g.z]} castShadow>
+              <sphereGeometry args={[0.032, 8, 8]} />
+              <meshStandardMaterial color={g.c} roughness={0.22} metalness={0.1} />
+            </mesh>
+          ))}
+        </group>
       )}
+
       {charDef.propType === 'scroll' && (
-        <mesh position={[0.24, 1.04, 0.18]} rotation={[0.4, 0.2, 0.3]} castShadow>
-          <boxGeometry args={[0.18, 0.14, 0.04]} />
-          <meshStandardMaterial color="#d6c5a3" roughness={0.7} />
-        </mesh>
+        <group position={[0.24, 1.02, 0.2]} rotation={[0.45, 0.25, 0.25]}>
+          <mesh castShadow>
+            <boxGeometry args={[0.2, 0.18, 0.04]} />
+            <meshStandardMaterial color="#e7dec8" roughness={0.62} />
+          </mesh>
+          <mesh position={[0, 0, 0.028]}>
+            <boxGeometry args={[0.12, 0.1, 0.015]} />
+            <meshStandardMaterial color="#b09c7c" roughness={0.75} />
+          </mesh>
+          <mesh position={[0.08, -0.02, 0.04]} rotation={[0, 0, 0.35]}>
+            <cylinderGeometry args={[0.012, 0.008, 0.18, 6]} />
+            <meshStandardMaterial color="#78350f" roughness={0.7} />
+          </mesh>
+        </group>
       )}
 
       {charDef.tradeRoute && (
-        <mesh ref={tradeGoodRef} visible={false} castShadow>
-          <boxGeometry args={[0.24, 0.18, 0.24]} />
-          <meshStandardMaterial
-            color={charDef.tradeRoute.exchangeGoodColor}
-            emissive={charDef.tradeRoute.exchangeGoodColor}
-            emissiveIntensity={0.25}
-            roughness={0.45}
-          />
-        </mesh>
+        <group ref={tradeGoodRef} visible={false}>
+          <mesh castShadow>
+            <cylinderGeometry args={[0.11, 0.09, 0.2, 10]} />
+            <meshStandardMaterial
+              color={charDef.tradeRoute.exchangeGoodColor}
+              emissive={charDef.tradeRoute.exchangeGoodColor}
+              emissiveIntensity={0.22}
+              roughness={0.45}
+            />
+          </mesh>
+          <mesh position={[0, 0.11, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.1, 0.02, 6, 12]} />
+            <meshStandardMaterial color="#fef3c7" roughness={0.5} />
+          </mesh>
+        </group>
       )}
 
       {charDef.id === charDef.linkedCharacterId && (
