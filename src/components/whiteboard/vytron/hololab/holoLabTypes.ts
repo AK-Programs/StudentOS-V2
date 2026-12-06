@@ -17,17 +17,27 @@ export type HoloLabSceneType =
   | 'bio_heart'
   | 'bio_cell'
   | 'bio_plant'
+  | 'bio_dna'
+  | 'bio_synapse'
   | 'chem_vsepr'
   | 'chem_atom'
+  | 'chem_crystal'
+  | 'chem_galvanic'
   | 'phys_circuit'
   | 'phys_magnetism'
   | 'phys_optics'
+  | 'phys_wave'
+  | 'phys_gravity'
   | 'astro_solar_system'
   | 'astro_planet_interior'
+  | 'astro_black_hole'
+  | 'astro_star'
   | 'earth_volcano_plates'
   | 'earth_layers'
+  | 'earth_water_cycle'
   | 'math_platonic'
-  | 'math_vectors';
+  | 'math_vectors'
+  | 'math_surfaces';
 
 export interface HoloLabSubjectMeta {
   id: HoloLabSubjectId;
@@ -49,6 +59,15 @@ export interface HoloLabPartMeta {
   explodeOffset: [number, number, number];
   cameraFocus?: [number, number, number];
   labelAnchor?: [number, number, number];
+  internalCameraFocus?: [number, number, number];
+  internalTarget?: [number, number, number];
+  internalFeatures?: string[];
+  organelleFunction?: {
+    actionName: string;
+    mechanism: string;
+    molecularOutput: string;
+    energyState: string;
+  };
 }
 
 export interface HoloLabGuidedStep {

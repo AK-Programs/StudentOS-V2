@@ -10,6 +10,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowLeft,
   Atom,
   BookOpen,
@@ -26,6 +27,7 @@ import {
   X,
   XCircle,
   Zap,
+  ZoomIn,
 } from 'lucide-react';
 import {
   CartesianGrid,
@@ -84,7 +86,7 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
   const [activeStepIdx, setActiveStepIdx] = useState(0);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(activeModule.parts[0]?.id || null);
   const [explodeFactor, setExplodeFactor] = useState(0);
-  const [focusRequest, setFocusRequest] = useState<{ partId?: string; nonce: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ partId?: string; nonce: number; inside?: boolean } | null>(null);
   const [pedTab, setPedTab] = useState<PedTab>('explore');
 
   // Challenge & Quiz states
@@ -379,7 +381,7 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
 
                 {/* Contextual Selected 3D Part Inspector */}
                 {activePart && (
-                  <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                  <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
@@ -388,18 +390,75 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
                         />
                         <h4 className="text-sm font-bold text-white truncate">{activePart.name}</h4>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setFocusRequest({ partId: activePart.id, nonce: Date.now() })}
-                        className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 shrink-0 cursor-pointer"
-                      >
-                        Focus Camera
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setFocusRequest({ partId: activePart.id, nonce: Date.now(), inside: false })}
+                          className="text-[11px] font-semibold text-slate-300 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-700 cursor-pointer"
+                        >
+                          Focus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFocusRequest({ partId: activePart.id, nonce: Date.now(), inside: true })}
+                          className="text-[11px] font-bold text-emerald-300 hover:text-white px-2 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-800 border border-emerald-500/50 flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
+                          title="Fly camera right into the interior ultrastructure of this part"
+                        >
+                          <ZoomIn className="w-3 h-3 text-emerald-400" />
+                          <span>Zoom Inside</span>
+                        </button>
+                      </div>
                     </div>
                     <div className="text-[11px] font-medium text-slate-400">{activePart.category}</div>
                     <p className="text-xs text-slate-200 leading-relaxed">{activePart.summary}</p>
                     <p className="text-[11px] text-slate-400 leading-relaxed">{activePart.functionDetail}</p>
-                    <div className="pt-1.5 border-t border-slate-800/80 text-[11px] text-emerald-300">
+
+                    {/* Internal Ultrastructure Features (when zooming inside) */}
+                    {activePart.internalFeatures && activePart.internalFeatures.length > 0 && (
+                      <div className="p-2 rounded-lg bg-indigo-950/40 border border-indigo-500/30 space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1">
+                          <Sparkles className="w-3 h-3 text-indigo-400" />
+                          Internal Ultrastructure
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {activePart.internalFeatures.map((feat) => (
+                            <span
+                              key={feat}
+                              className="px-1.5 py-0.5 rounded text-[10px] bg-indigo-900/60 border border-indigo-500/35 text-indigo-200 font-medium"
+                            >
+                              {feat}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Active Real-Time Organelle Function Mechanism */}
+                    {activePart.organelleFunction && (
+                      <div className="p-2.5 rounded-lg bg-slate-900/90 border border-amber-500/35 space-y-1.5">
+                        <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-amber-400">
+                          <span className="flex items-center gap-1">
+                            <Activity className="w-3 h-3 text-amber-400 animate-pulse" />
+                            Live Mechanism: {activePart.organelleFunction.actionName}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-200 leading-relaxed">
+                          {activePart.organelleFunction.mechanism}
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[10px] border-t border-slate-800">
+                          <div className="text-sky-300">
+                            <span className="font-semibold text-slate-400">Output: </span>
+                            {activePart.organelleFunction.molecularOutput}
+                          </div>
+                          <div className="text-emerald-300">
+                            <span className="font-semibold text-slate-400">Energy: </span>
+                            {activePart.organelleFunction.energyState}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="pt-1 border-t border-slate-800/80 text-[11px] text-emerald-300">
                       <span className="font-semibold">Key Principle:</span> {activePart.keyFact}
                     </div>
                   </div>

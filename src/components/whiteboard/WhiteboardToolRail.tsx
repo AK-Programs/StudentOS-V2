@@ -110,14 +110,7 @@ const FILL_SWATCHES = [
 ];
 
 const PEN_TYPES: Array<{ id: InkToolType; label: string; short: string }> = [
-  { id: 'pen', label: 'Ballpoint Ink Pen', short: 'Ballpoint' },
-  { id: 'fountain_pen', label: 'Fountain Pen (Pressure Nib)', short: 'Fountain' },
-  { id: 'brush_pen', label: 'Brush Pen (Expressive Taper)', short: 'Brush' },
-  { id: 'calligraphy_pen', label: 'Calligraphy Chisel Nib (38°)', short: 'Calligraphy' },
-  { id: 'pencil', label: 'Graphite Pencil (Textured)', short: 'Pencil' },
-  { id: 'marker', label: 'Dry-Erase Marker', short: 'Marker' },
-  { id: 'highlighter', label: 'Chisel Highlighter', short: 'Highlighter' },
-  { id: 'formula_pen', label: 'Formula Pen (OCR)', short: 'Formula' }
+  { id: 'pen', label: 'Pen', short: 'Pen' },
 ];
 
 const GEOMETRY_SHAPES: Array<{ id: WhiteboardShapeType; label: string; icon: React.ReactNode }> = [
@@ -570,7 +563,7 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
                     className="absolute inset-y-0 left-0 bg-rose-600/35 transition-none pointer-events-none"
                     style={{ width: `${Math.round(clearSlideProgress * 100)}%` }}
                   />
-                  <span className="w-full text-center pl-6 text-[11px] font-semibold tracking-wide text-rose-200/90 pointer-events-none">
+                  <span className="absolute inset-0 flex items-center justify-center text-center pl-8 pr-4 text-[11px] font-semibold tracking-wide text-rose-200/90 pointer-events-none">
                     {clearSlideProgress >= 0.92 ? 'Release to Clear Slide!' : 'Slide to Clear Current Slide →'}
                   </span>
                   <button
@@ -587,9 +580,9 @@ export const WhiteboardToolRail: React.FC<WhiteboardToolRailProps> = ({
                       } catch {}
                     }}
                     style={{
-                      transform: `translateX(${clearSlideProgress * Math.max(40, (clearTrackRef.current?.clientWidth || 280) - 42)}px)`
+                      transform: `translateX(${clearSlideProgress * Math.max(40, (clearTrackRef.current?.clientWidth || 280) - 40)}px)`
                     }}
-                    className={`relative z-10 w-8 h-7 rounded-lg flex items-center justify-center shadow-md cursor-grab active:cursor-grabbing ${
+                    className={`absolute left-1 top-1 z-10 w-8 h-7 rounded-lg flex items-center justify-center shadow-md cursor-grab active:cursor-grabbing ${
                       clearSlideProgress >= 0.92
                         ? 'bg-rose-500 text-white'
                         : 'bg-rose-600/90 hover:bg-rose-500 text-white'

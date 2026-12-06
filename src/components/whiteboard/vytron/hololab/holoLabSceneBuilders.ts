@@ -314,13 +314,26 @@ export function buildHoloLabScene(
     );
     addPartMesh(memG, 'plasma_membrane', trackGeo(new THREE.CylinderGeometry(2.5, 2.42, 0.14, 36)), cytoMat, [0, 0.24, 0]);
 
-    // Nucleus + glowing Nucleolus
+    // Radial Microtubule Cytoskeleton Filaments (Intracellular Highway Tracks)
+    const microMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#7dd3fc', roughness: 0.3, emissive: '#38bdf8', emissiveIntensity: 0.3, transparent: true, opacity: 0.55 })
+    );
+    for (let m = 0; m < 8; m++) {
+      const mang = (m / 8) * Math.PI * 2;
+      const mfil = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 2.8, 6)), microMat);
+      mfil.position.set(Math.cos(mang) * 1.25, 0.32, Math.sin(mang) * 1.25);
+      mfil.rotation.x = Math.PI * 0.5;
+      mfil.rotation.z = -mang;
+      memG.add(mfil);
+    }
+
+    // Nucleus + glowing Nucleolus + Chromatin + Nuclear Pores
     const nucG = createPartGroup('nucleus');
     const nucMat = trackMat(
       new THREE.MeshStandardMaterial({ color: '#7e22ce', roughness: 0.4, side: THREE.DoubleSide })
     );
     const nucleolusMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#f0abfc', emissive: '#d946ef', emissiveIntensity: 0.65, roughness: 0.3 })
+      new THREE.MeshStandardMaterial({ color: '#f0abfc', emissive: '#d946ef', emissiveIntensity: 0.75, roughness: 0.3 })
     );
     addPartMesh(
       nucG,
@@ -331,12 +344,45 @@ export function buildHoloLabScene(
     );
     addPartMesh(nucG, 'nucleus', trackGeo(new THREE.SphereGeometry(0.32, 20, 16)), nucleolusMat, [0, 0.55, 0]);
 
-    // Mitochondria (2 pill capsules with cristae baffles)
+    // Internal Chromatin Double-Helix Loop inside Nucleus
+    const dnaHelixMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#c084fc', emissive: '#a855f7', emissiveIntensity: 0.5, roughness: 0.3 })
+    );
+    const dnaKnot = new THREE.Mesh(trackGeo(new THREE.TorusKnotGeometry(0.24, 0.035, 48, 8, 2, 3)), dnaHelixMat);
+    dnaKnot.position.set(0, 0.55, 0.12);
+    nucG.add(dnaKnot);
+
+    // Nuclear Pores (Hexagonal Ring Complexes)
+    const poreMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#e879f9', emissive: '#c026d3', emissiveIntensity: 0.6 })
+    );
+    for (let p = 0; p < 6; p++) {
+      const pang = (p / 6) * Math.PI * 1.6;
+      const pore = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.065, 0.02, 6, 8)), poreMat);
+      pore.position.set(Math.cos(pang) * 0.82, 0.55 + ((p % 2) - 0.5) * 0.3, Math.sin(pang) * 0.82);
+      pore.lookAt(0, 0.55, 0);
+      nucG.add(pore);
+    }
+
+    // Active mRNA Messenger Transcripts emerging from Nuclear Pores to Rough ER
+    const mrnaParticles: THREE.Mesh[] = [];
+    const mrnaMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 1.4 })
+    );
+    for (let r = 0; r < 4; r++) {
+      const mrna = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.045, 8, 8)), mrnaMat);
+      nucG.add(mrna);
+      mrnaParticles.push(mrna);
+    }
+
+    // Mitochondria (ATP Powerhouse with Active Streaming ATP Molecules)
     const mitoG = createPartGroup('mitochondrion');
     const mitoMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.35, emissive: '#9a3412', emissiveIntensity: 0.2 })
+      new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.35, emissive: '#9a3412', emissiveIntensity: 0.25 })
     );
-    const cristaeMat = trackMat(new THREE.MeshStandardMaterial({ color: '#fdba74', roughness: 0.45 }));
+    const cristaeMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#fdba74', roughness: 0.45, emissive: '#f97316', emissiveIntensity: 0.35 })
+    );
     [
       [1.45, 0.48, 0.85, 0.4],
       [1.25, 0.42, -1.1, -0.75],
@@ -354,7 +400,18 @@ export function buildHoloLabScene(
       }
     });
 
-    // Rough ER folded sheets
+    // Active ATP Synthesis Streaming Particles (Golden/Yellow energy sparks)
+    const atpParticles: THREE.Mesh[] = [];
+    const atpMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#facc15', emissive: '#eab308', emissiveIntensity: 1.8 })
+    );
+    for (let a = 0; a < 8; a++) {
+      const atp = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.05, 8, 8)), atpMat);
+      mitoG.add(atp);
+      atpParticles.push(atp);
+    }
+
+    // Rough ER folded sheets with Ribosome Translation Studs
     const erG = createPartGroup('endoplasmic_reticulum');
     const erMat = trackMat(new THREE.MeshStandardMaterial({ color: '#14b8a6', roughness: 0.42, metalness: 0.08 }));
     for (let r = 0; r < 4; r++) {
@@ -368,8 +425,19 @@ export function buildHoloLabScene(
         [Math.PI * 0.5, 0, Math.PI * 0.58 + r * 0.08]
       );
     }
+    // Ribosome Protein Synthesis Granules
+    const riboMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#2dd4bf', emissive: '#0d9488', emissiveIntensity: 0.5 })
+    );
+    for (let s = 0; s < 18; s++) {
+      const sang = Math.PI * 0.6 + (s / 18) * Math.PI * 0.85;
+      const srad = 1.18 + (s % 3) * 0.18;
+      const ribo = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.035, 6, 6)), riboMat);
+      ribo.position.set(-0.1 + Math.cos(sang) * srad, 0.45 + (s % 2) * 0.12, Math.sin(sang) * srad);
+      erG.add(ribo);
+    }
 
-    // Golgi Apparatus curved cisternae stack
+    // Golgi Apparatus curved cisternae stack + Active Vesicle Trafficking
     const golG = createPartGroup('golgi_apparatus');
     const golMat = trackMat(new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.38 }));
     for (let g = 0; g < 5; g++) {
@@ -382,14 +450,87 @@ export function buildHoloLabScene(
         [Math.PI * 0.5, 0, -Math.PI * 0.35]
       );
     }
-    // Budding vesicles
-    const vesSphere = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.09, 12, 10)),
-      trackMat(new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#eab308', emissiveIntensity: 0.5 }))
+    // Budding & Migrating Secretory Transport Vesicles
+    const golgiVesicles: THREE.Mesh[] = [];
+    const vesMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#eab308', emissiveIntensity: 0.9 })
     );
-    golG.add(vesSphere);
+    for (let v = 0; v < 5; v++) {
+      const ves = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.075, 10, 8)), vesMat);
+      golG.add(ves);
+      golgiVesicles.push(ves);
+    }
+
+    // Lysosome & Peroxisome (Acidic Digestive Recycler)
+    const lysoG = createPartGroup('lysosome');
+    const lysoMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#db2777', roughness: 0.35, emissive: '#be185d', emissiveIntensity: 0.3 })
+    );
+    addPartMesh(lysoG, 'lysosome', trackGeo(new THREE.SphereGeometry(0.28, 16, 14)), lysoMat, [0.55, 0.35, -1.1]);
+    const churnCore = new THREE.Mesh(
+      trackGeo(new THREE.DodecahedronGeometry(0.12, 0)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#f472b6', emissive: '#f43f5e', emissiveIntensity: 0.8 }))
+    );
+    churnCore.position.set(0.55, 0.35, -1.1);
+    lysoG.add(churnCore);
+
+    // Continuous Real-Time Biological Functions Loop
     animCallbacks.push((_dt, elapsed) => {
-      vesSphere.position.set(-1.35 + Math.sin(elapsed * 1.8) * 0.35, 0.55 + Math.cos(elapsed * 2.2) * 0.08, -1.25 + Math.cos(elapsed * 1.4) * 0.25);
+      // 1. Mitochondria ATP Pulsing & Streaming outward into Cytosol
+      const pulse = 0.25 + 0.3 * Math.sin(elapsed * 4.8);
+      cristaeMat.emissiveIntensity = pulse;
+      atpParticles.forEach((p, idx) => {
+        const offset = idx * 0.78;
+        const phase = ((elapsed * 0.85 + offset) % 3.0) / 3.0;
+        const originX = idx % 2 === 0 ? 1.45 : 1.25;
+        const originY = 0.48;
+        const originZ = idx % 2 === 0 ? 0.85 : -1.1;
+        const spreadAngle = (idx / 8) * Math.PI * 2;
+        p.position.set(
+          originX + Math.cos(spreadAngle) * (phase * 1.1),
+          originY + Math.sin(phase * Math.PI) * 0.25,
+          originZ + Math.sin(spreadAngle) * (phase * 1.1)
+        );
+        p.scale.setScalar(0.7 + (1 - phase) * 0.6);
+      });
+
+      // 2. mRNA Transcription Export from Nucleus to Rough ER
+      mrnaParticles.forEach((m, idx) => {
+        const phase = ((elapsed * 0.55 + idx * 0.8) % 2.5) / 2.5;
+        const startX = 0;
+        const startY = 0.55;
+        const startZ = 0.45;
+        const targetX = -0.85;
+        const targetY = 0.45;
+        const targetZ = 0.65;
+        m.position.set(
+          startX + (targetX - startX) * phase + Math.sin(phase * Math.PI) * 0.12,
+          startY + (targetY - startY) * phase,
+          startZ + (targetZ - startZ) * phase
+        );
+      });
+
+      // 3. Golgi Secretory Vesicle Trafficking toward Plasma Membrane
+      golgiVesicles.forEach((v, idx) => {
+        const phase = ((elapsed * 0.65 + idx * 0.62) % 3.2) / 3.2;
+        const startX = -1.1;
+        const startY = 0.5;
+        const startZ = -0.9;
+        const endX = -1.95;
+        const endY = 0.3;
+        const endZ = -1.55;
+        v.position.set(
+          startX + (endX - startX) * phase,
+          startY + (endY - startY) * phase + Math.sin(phase * Math.PI) * 0.1,
+          startZ + (endZ - startZ) * phase
+        );
+        v.scale.setScalar(0.7 + Math.sin(phase * Math.PI) * 0.5);
+      });
+
+      // 4. Lysosomal Enzymatic Churning & DNA knot rotation
+      dnaKnot.rotation.y = elapsed * 0.45;
+      churnCore.rotation.x = elapsed * 1.2;
+      churnCore.rotation.y = elapsed * 0.9;
     });
   }
 
@@ -1255,6 +1396,677 @@ export function buildHoloLabScene(
         })
       )
     );
+  }
+
+  // ===========================================================================
+  // 15. BIOLOGY — DNA DOUBLE HELIX & REPLICATION FORK
+  // ===========================================================================
+  else if (sceneType === 'bio_dna') {
+    const heliG = createPartGroup('helicase_enzyme');
+    const leadG = createPartGroup('leading_strand');
+    const lagG = createPartGroup('lagging_strand');
+    const baseG = createPartGroup('base_pairs');
+
+    // Hexameric Helicase Unwinding Ring Motor
+    const heliMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#10b981', roughness: 0.35, emissive: '#059669', emissiveIntensity: 0.45 })
+    );
+    const heliRing = addPartMesh(heliG, 'helicase_enzyme', trackGeo(new THREE.TorusGeometry(0.55, 0.16, 12, 24)), heliMat, [0, 0.2, 0], [Math.PI * 0.5, 0, 0]);
+    // 6 subunit wedge teeth
+    for (let h = 0; h < 6; h++) {
+      const hang = (h / 6) * Math.PI * 2;
+      addPartMesh(
+        heliG,
+        'helicase_enzyme',
+        trackGeo(new THREE.ConeGeometry(0.12, 0.35, 8)),
+        heliMat,
+        [Math.cos(hang) * 0.55, 0.2, Math.sin(hang) * 0.55],
+        [0, -hang, Math.PI * 0.5]
+      );
+    }
+
+    // Double Helix Curves: Unzipped branches and parent helical trunk
+    const leadPts: THREE.Vector3[] = [];
+    const lagPts: THREE.Vector3[] = [];
+    const height = 4.2;
+    const turns = 2.4;
+    for (let i = 0; i <= 40; i++) {
+      const t = i / 40;
+      const y = -height * 0.5 + t * height;
+      const angle = t * turns * Math.PI * 2;
+      const forkFactor = Math.max(0, (y - 0.2) / (height * 0.5));
+      const spreadX = forkFactor * 1.35;
+
+      leadPts.push(new THREE.Vector3(Math.cos(angle) * 0.75 - spreadX, y, Math.sin(angle) * 0.75));
+      lagPts.push(new THREE.Vector3(Math.cos(angle + Math.PI) * 0.75 + spreadX, y, Math.sin(angle + Math.PI) * 0.75));
+    }
+    const leadCurve = new THREE.CatmullRomCurve3(leadPts);
+    const lagCurve = new THREE.CatmullRomCurve3(lagPts);
+
+    const leadMat = trackMat(new THREE.MeshStandardMaterial({ color: '#3b82f6', roughness: 0.35, metalness: 0.1 }));
+    const lagMat = trackMat(new THREE.MeshStandardMaterial({ color: '#6366f1', roughness: 0.35, metalness: 0.1 }));
+    addPartMesh(leadG, 'leading_strand', trackGeo(new THREE.TubeGeometry(leadCurve, 48, 0.08, 12, false)), leadMat);
+    addPartMesh(lagG, 'lagging_strand', trackGeo(new THREE.TubeGeometry(lagCurve, 48, 0.08, 12, false)), lagMat);
+
+    // Watson-Crick Base Pair Rungs bridging the strands
+    const atMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#d97706', emissiveIntensity: 0.3 }));
+    const gcMat = trackMat(new THREE.MeshStandardMaterial({ color: '#ec4899', emissive: '#db2777', emissiveIntensity: 0.3 }));
+    for (let r = 0; r <= 28; r++) {
+      const t = r / 28;
+      const p1 = leadCurve.getPoint(t * 0.65);
+      const p2 = lagCurve.getPoint(t * 0.65);
+      const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+      const len = p1.distanceTo(p2);
+      const dir = new THREE.Vector3().subVectors(p2, p1).normalize();
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+
+      const rungMesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.045, 0.045, len, 8)), r % 2 === 0 ? atMat : gcMat);
+      rungMesh.position.copy(mid);
+      rungMesh.quaternion.copy(quat);
+      rungMesh.userData = { partId: 'base_pairs' };
+      baseG.add(rungMesh);
+      interactiveMeshes.push(rungMesh);
+    }
+
+    animCallbacks.push((_dt, elapsed) => {
+      heliRing.rotation.z = elapsed * 1.6;
+    });
+  }
+
+  // ===========================================================================
+  // 16. BIOLOGY — SYNAPSE & ACTION POTENTIAL
+  // ===========================================================================
+  else if (sceneType === 'bio_synapse') {
+    const preG = createPartGroup('presynaptic_terminal');
+    const vesG = createPartGroup('synaptic_vesicles');
+    const cleftG = createPartGroup('synaptic_cleft');
+    const postG = createPartGroup('postsynaptic_receptors');
+
+    // Presynaptic Bouton Terminal (Cutaway Hemisphere Bulb)
+    const preMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#0284c7', roughness: 0.3, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+    );
+    addPartMesh(
+      preG,
+      'presynaptic_terminal',
+      trackGeo(new THREE.SphereGeometry(1.65, 28, 20, 0, Math.PI * 2, 0, Math.PI * 0.6)),
+      preMat,
+      [0, 1.45, 0],
+      [Math.PI, 0, 0]
+    );
+
+    // Axon Shaft arriving from above
+    addPartMesh(
+      preG,
+      'presynaptic_terminal',
+      trackGeo(new THREE.CylinderGeometry(0.38, 0.42, 1.8, 16)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#0369a1', roughness: 0.4 })),
+      [0, 2.6, 0]
+    );
+
+    // Synaptic Vesicles (ACh / Glutamate Quantum Packets)
+    const vesMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#facc15', emissive: '#ca8a04', emissiveIntensity: 0.8, roughness: 0.25 })
+    );
+    const vesicleMeshes: THREE.Mesh[] = [];
+    for (let v = 0; v < 14; v++) {
+      const vAng = (v / 14) * Math.PI * 2;
+      const vRad = 0.35 + (v % 3) * 0.32;
+      const vMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.12, 10, 8)), vesMat);
+      vMesh.position.set(Math.cos(vAng) * vRad, 0.95 + (v % 4) * 0.22, Math.sin(vAng) * vRad);
+      vMesh.userData = { partId: 'synaptic_vesicles' };
+      vesG.add(vMesh);
+      vesicleMeshes.push(vMesh);
+      interactiveMeshes.push(vMesh);
+    }
+
+    // Synaptic Cleft Plane (20nm gap)
+    const cleftMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#ec4899', roughness: 0.4, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+    );
+    addPartMesh(cleftG, 'synaptic_cleft', trackGeo(new THREE.CylinderGeometry(1.5, 1.5, 0.12, 28)), cleftMat, [0, 0, 0]);
+
+    // Postsynaptic Plate & Receptors
+    const postPlateMat = trackMat(new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.7 }));
+    addPartMesh(postG, 'postsynaptic_receptors', trackGeo(new THREE.CylinderGeometry(1.6, 1.55, 0.22, 28)), postPlateMat, [0, -0.65, 0]);
+
+    const recMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#059669', emissiveIntensity: 0.6, roughness: 0.3 })
+    );
+    for (let r = 0; r < 7; r++) {
+      const rang = (r / 7) * Math.PI * 2;
+      const rrad = 0.55 + (r % 2) * 0.45;
+      const rec = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 0.32, 10)), recMat);
+      rec.position.set(Math.cos(rang) * rrad, -0.42, Math.sin(rang) * rrad);
+      rec.userData = { partId: 'postsynaptic_receptors' };
+      postG.add(rec);
+      interactiveMeshes.push(rec);
+    }
+
+    // Diffusing Neurotransmitter Sparks in Cleft
+    const diffParticles: THREE.Mesh[] = [];
+    const diffMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#eab308', emissiveIntensity: 1.5 })
+    );
+    for (let d = 0; d < 8; d++) {
+      const dp = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.045, 6, 6)), diffMat);
+      cleftG.add(dp);
+      diffParticles.push(dp);
+    }
+
+    animCallbacks.push((_dt, elapsed) => {
+      diffParticles.forEach((p, idx) => {
+        const phase = ((elapsed * 0.9 + idx * 0.35) % 1.6) / 1.6;
+        const ang = (idx / 8) * Math.PI * 2;
+        p.position.set(Math.cos(ang) * (phase * 1.1), 0.1 - phase * 0.5, Math.sin(ang) * (phase * 1.1));
+        p.scale.setScalar(0.7 + Math.sin(phase * Math.PI) * 0.5);
+      });
+    });
+  }
+
+  // ===========================================================================
+  // 17. CHEMISTRY — CRYSTALLINE SOLIDS & UNIT CELLS
+  // ===========================================================================
+  else if (sceneType === 'chem_crystal') {
+    const latG = createPartGroup('unit_cell_lattice');
+    const catG = createPartGroup('cation_sites');
+    const aniG = createPartGroup('anion_sites');
+    const polyG = createPartGroup('coordination_polyhedra');
+
+    // Unit Cell Wireframe Cage
+    const boxGeo = trackGeo(new THREE.BoxGeometry(2.4, 2.4, 2.4));
+    const edgeGeo = trackGeo(new THREE.EdgesGeometry(boxGeo));
+    const wireMat = trackMat(new THREE.LineBasicMaterial({ color: '#38bdf8', linewidth: 2 }));
+    const cage = new THREE.LineSegments(edgeGeo, wireMat);
+    cage.userData = { partId: 'unit_cell_lattice' };
+    latG.add(cage);
+    addPartMesh(latG, 'unit_cell_lattice', boxGeo, trackMat(new THREE.MeshBasicMaterial({ color: '#38bdf8', wireframe: true, transparent: true, opacity: 0.25 })));
+
+    // FCC Na+ / Cation Spheres (8 corners + 6 face centers)
+    const catMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#a855f7', emissive: '#7e22ce', emissiveIntensity: 0.35, roughness: 0.25 })
+    );
+    const catCoords: Array<[number, number, number]> = [
+      // 8 corners
+      [-1.2, -1.2, -1.2], [1.2, -1.2, -1.2], [-1.2, 1.2, -1.2], [1.2, 1.2, -1.2],
+      [-1.2, -1.2, 1.2], [1.2, -1.2, 1.2], [-1.2, 1.2, 1.2], [1.2, 1.2, 1.2],
+      // 6 face centers
+      [0, 0, -1.2], [0, 0, 1.2], [0, -1.2, 0], [0, 1.2, 0], [-1.2, 0, 0], [1.2, 0, 0],
+    ];
+    catCoords.forEach(([cx, cy, cz]) => {
+      addPartMesh(catG, 'cation_sites', trackGeo(new THREE.SphereGeometry(0.24, 16, 12)), catMat, [cx, cy, cz]);
+    });
+
+    // Anion Sites (12 edges + 1 body center)
+    const aniMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#059669', emissiveIntensity: 0.3, roughness: 0.25 })
+    );
+    const aniCoords: Array<[number, number, number]> = [
+      [0, 0, 0], // Center
+      // 12 edges
+      [0, -1.2, -1.2], [0, 1.2, -1.2], [0, -1.2, 1.2], [0, 1.2, 1.2],
+      [-1.2, 0, -1.2], [1.2, 0, -1.2], [-1.2, 0, 1.2], [1.2, 0, 1.2],
+      [-1.2, -1.2, 0], [1.2, -1.2, 0], [-1.2, 1.2, 0], [1.2, 1.2, 0],
+    ];
+    aniCoords.forEach(([ax, ay, az]) => {
+      addPartMesh(aniG, 'anion_sites', trackGeo(new THREE.SphereGeometry(0.26, 16, 12)), aniMat, [ax, ay, az]);
+    });
+
+    // Central Octahedral Coordination Polyhedron
+    const octGeo = trackGeo(new THREE.OctahedronGeometry(1.2));
+    const polyMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#f59e0b', roughness: 0.2, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+    );
+    addPartMesh(polyG, 'coordination_polyhedra', octGeo, polyMat);
+  }
+
+  // =========================================================================
+  // 18. CHEMISTRY — DANIELL GALVANIC CELL
+  // =========================================================================
+  else if (sceneType === 'chem_galvanic') {
+    const znG = createPartGroup('zinc_anode');
+    const cuG = createPartGroup('copper_cathode');
+    const saltG = createPartGroup('salt_bridge');
+    const voltG = createPartGroup('voltmeter_circuit');
+
+    // Beakers (glass cylinders)
+    const glassMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#cbd5e1', roughness: 0.1, transmission: 0.85, transparent: true, opacity: 0.5, side: THREE.DoubleSide })
+    );
+    [-1.6, 1.6].forEach((bx) => {
+      const beaker = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.85, 0.85, 1.8, 24, 1, true)), glassMat);
+      beaker.position.set(bx, 0.9, 0);
+      rootGroup.add(beaker);
+    });
+
+    // Solutions: Clear ZnSO4 on left, Blue CuSO4 on right
+    const znSol = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.8, 0.8, 1.4, 20)), trackMat(new THREE.MeshStandardMaterial({ color: '#e2e8f0', transparent: true, opacity: 0.55 })));
+    znSol.position.set(-1.6, 0.7, 0);
+    const cuSol = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.8, 0.8, 1.4, 20)), trackMat(new THREE.MeshStandardMaterial({ color: '#0284c7', transparent: true, opacity: 0.65 })));
+    cuSol.position.set(1.6, 0.7, 0);
+    rootGroup.add(znSol, cuSol);
+
+    // Zinc Anode Bar
+    const znMat = trackMat(new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.8, roughness: 0.35 }));
+    addPartMesh(znG, 'zinc_anode', trackGeo(new THREE.BoxGeometry(0.35, 1.9, 0.18)), znMat, [-1.6, 1.1, 0]);
+
+    // Copper Cathode Bar
+    const cuMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f97316', metalness: 0.85, roughness: 0.3 }));
+    addPartMesh(cuG, 'copper_cathode', trackGeo(new THREE.BoxGeometry(0.35, 1.9, 0.18)), cuMat, [1.6, 1.1, 0]);
+
+    // U-shaped Salt Bridge
+    const saltMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#a855f7', roughness: 0.2, transparent: true, opacity: 0.7, side: THREE.DoubleSide })
+    );
+    const uCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.95, 0.6, 0),
+      new THREE.Vector3(-0.95, 1.7, 0),
+      new THREE.Vector3(0, 1.9, 0),
+      new THREE.Vector3(0.95, 1.7, 0),
+      new THREE.Vector3(0.95, 0.6, 0),
+    ]);
+    addPartMesh(saltG, 'salt_bridge', trackGeo(new THREE.TubeGeometry(uCurve, 24, 0.12, 12, false)), saltMat);
+
+    // External Circuit Wire + Voltmeter
+    const wireMat = trackMat(new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.4 }));
+    const wireCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.6, 2.05, 0),
+      new THREE.Vector3(-1.6, 2.7, 0),
+      new THREE.Vector3(0, 2.7, 0),
+      new THREE.Vector3(1.6, 2.7, 0),
+      new THREE.Vector3(1.6, 2.05, 0),
+    ]);
+    addPartMesh(voltG, 'voltmeter_circuit', trackGeo(new THREE.TubeGeometry(wireCurve, 28, 0.04, 8, false)), wireMat);
+
+    // Voltmeter Case displaying 1.10 V
+    const meterMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.5 }));
+    addPartMesh(voltG, 'voltmeter_circuit', trackGeo(new THREE.BoxGeometry(0.75, 0.55, 0.3)), meterMat, [0, 2.7, 0]);
+    const screenMat = trackMat(new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 1.2 }));
+    addPartMesh(voltG, 'voltmeter_circuit', trackGeo(new THREE.PlaneGeometry(0.6, 0.38)), screenMat, [0, 2.7, 0.16]);
+
+    // Animated Electron Stream travelling from Zn to Cu
+    const electronSpheres: THREE.Mesh[] = [];
+    const elecMat = trackMat(new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#eab308', emissiveIntensity: 1.8 }));
+    for (let e = 0; e < 5; e++) {
+      const el = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.045, 6, 6)), elecMat);
+      voltG.add(el);
+      electronSpheres.push(el);
+    }
+
+    animCallbacks.push((_dt, elapsed) => {
+      electronSpheres.forEach((el, idx) => {
+        const t = ((elapsed * 0.45 + idx * 0.2) % 1.0);
+        wireCurve.getPoint(t, el.position);
+      });
+    });
+  }
+
+  // =========================================================================
+  // 19. PHYSICS — YOUNG'S DOUBLE-SLIT & WAVE INTERFERENCE
+  // =========================================================================
+  else if (sceneType === 'phys_wave') {
+    const srcG = createPartGroup('coherent_source');
+    const slitG = createPartGroup('double_slit_aperture');
+    const waveG = createPartGroup('diffraction_wavefronts');
+    const detG = createPartGroup('interference_detector');
+
+    // Laser Emitter Box
+    const laserMat = trackMat(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.5 }));
+    addPartMesh(srcG, 'coherent_source', trackGeo(new THREE.BoxGeometry(0.9, 0.9, 1.4)), laserMat, [-2.6, 0.5, 0]);
+    const lensMat = trackMat(new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#16a34a', emissiveIntensity: 1.6 }));
+    addPartMesh(srcG, 'coherent_source', trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.2, 16)), lensMat, [-2.1, 0.5, 0], [0, 0, Math.PI * 0.5]);
+
+    // Barrier Plate with Dual Micro-Slits
+    const plateMat = trackMat(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.6 }));
+    addPartMesh(slitG, 'double_slit_aperture', trackGeo(new THREE.BoxGeometry(0.12, 2.4, 3.2)), plateMat, [-0.6, 0.5, 0]);
+
+    // Expanding Diffracting Wave Crests (Torus segments propagating toward detector)
+    const waveMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#38bdf8', roughness: 0.2, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+    );
+    const waveMeshes: THREE.Mesh[] = [];
+    [-0.32, 0.32].forEach((sz) => {
+      for (let w = 1; w <= 4; w++) {
+        const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(w * 0.55, 0.035, 8, 24, Math.PI)), waveMat);
+        ring.position.set(-0.55, 0.5, sz);
+        ring.rotation.y = -Math.PI * 0.5;
+        ring.userData = { partId: 'diffraction_wavefronts' };
+        waveG.add(ring);
+        waveMeshes.push(ring);
+        interactiveMeshes.push(ring);
+      }
+    });
+
+    // Interference Detector Screen with Green Interference Fringes
+    const detTex = trackTex(
+      makeCanvasTex(256, 256, (ctx, w, h) => {
+        ctx.fillStyle = '#020617';
+        ctx.fillRect(0, 0, w, h);
+        for (let i = 0; i < 9; i++) {
+          const x = (i / 8) * w;
+          const grad = ctx.createLinearGradient(x - 14, 0, x + 14, 0);
+          grad.addColorStop(0, 'rgba(34,197,94,0)');
+          grad.addColorStop(0.5, 'rgba(34,197,94,0.95)');
+          grad.addColorStop(1, 'rgba(34,197,94,0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(x - 14, 0, 28, h);
+        }
+      })
+    );
+    const screenMat = trackMat(new THREE.MeshStandardMaterial({ map: detTex, roughness: 0.4 }));
+    addPartMesh(detG, 'interference_detector', trackGeo(new THREE.BoxGeometry(0.1, 2.4, 3.2)), screenMat, [2.5, 0.5, 0]);
+
+    animCallbacks.push((_dt, elapsed) => {
+      waveMeshes.forEach((m, idx) => {
+        const baseRad = 0.4 + ((idx % 4) + 1) * 0.55;
+        const offset = (elapsed * 0.8) % 0.55;
+        m.scale.setScalar((baseRad + offset) / baseRad);
+      });
+    });
+  }
+
+  // =========================================================================
+  // 20. PHYSICS — SPACETIME CURVATURE & GEODESIC ORBITS
+  // =========================================================================
+  else if (sceneType === 'phys_gravity') {
+    const starG = createPartGroup('central_mass');
+    const funG = createPartGroup('spacetime_funnel');
+    const satG = createPartGroup('orbiting_satellite');
+    const vecG = createPartGroup('gravitational_vector');
+
+    // Central Glowing Star
+    const starMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#ea580c', emissiveIntensity: 1.4, roughness: 0.3 })
+    );
+    addPartMesh(starG, 'central_mass', trackGeo(new THREE.SphereGeometry(0.72, 24, 20)), starMat, [0, -0.15, 0]);
+
+    // Warped 3D Spacetime Funnel Mesh
+    const funGeo = trackGeo(new THREE.CylinderGeometry(3.0, 0.45, 1.6, 32, 10, true));
+    const funMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#6366f1', wireframe: true, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+    );
+    addPartMesh(funG, 'spacetime_funnel', funGeo, funMat, [0, -0.65, 0]);
+
+    // Orbiting Satellite Test Body
+    const satMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.6, roughness: 0.3 })
+    );
+    const satMesh = addPartMesh(satG, 'orbiting_satellite', trackGeo(new THREE.SphereGeometry(0.15, 14, 10)), satMat, [1.8, 0.2, 0]);
+
+    // Dynamic Gravitational Acceleration Arrow
+    const gravArrow = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.8, 8)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#dc2626', emissiveIntensity: 0.8 }))
+    );
+    gravArrow.userData = { partId: 'gravitational_vector' };
+    vecG.add(gravArrow);
+    interactiveMeshes.push(gravArrow);
+
+    animCallbacks.push((_dt, elapsed) => {
+      // Keplerian orbit with periapsis acceleration
+      const a = 1.9;
+      const b = 1.35;
+      const ang = elapsed * 1.5;
+      const sx = Math.cos(ang) * a;
+      const sz = Math.sin(ang) * b;
+      const sy = -0.15 + (Math.hypot(sx, sz) / a) * 0.35;
+      satMesh.position.set(sx, sy, sz);
+
+      gravArrow.position.set(sx * 0.75, sy, sz * 0.75);
+      gravArrow.lookAt(0, -0.15, 0);
+    });
+  }
+
+  // =========================================================================
+  // 21. ASTRONOMY — KERR ROTATING BLACK HOLE & ACCRETION DISK
+  // =========================================================================
+  else if (sceneType === 'astro_black_hole') {
+    const ehG = createPartGroup('event_horizon');
+    const accG = createPartGroup('accretion_disk');
+    const phG = createPartGroup('photon_sphere');
+    const jetG = createPartGroup('relativistic_jets');
+
+    // Pitch Black Event Horizon
+    const ehMat = trackMat(new THREE.MeshBasicMaterial({ color: '#000000' }));
+    addPartMesh(ehG, 'event_horizon', trackGeo(new THREE.SphereGeometry(0.85, 32, 24)), ehMat);
+
+    // Relativistic Accretion Disk (Doppler-beamed gradient)
+    const diskTex = trackTex(
+      makeCanvasTex(256, 256, (ctx, w, h) => {
+        const grad = ctx.createRadialGradient(w * 0.5, h * 0.5, 45, w * 0.5, h * 0.5, 128);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.18, '#38bdf8');
+        grad.addColorStop(0.45, '#f97316');
+        grad.addColorStop(0.85, '#dc2626');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      })
+    );
+    const diskMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: diskTex,
+        roughness: 0.2,
+        emissive: '#f97316',
+        emissiveIntensity: 0.8,
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+      })
+    );
+    const diskMesh = addPartMesh(accG, 'accretion_disk', trackGeo(new THREE.RingGeometry(0.95, 2.9, 48)), diskMat, [0, 0, 0], [Math.PI * 0.45, 0, 0]);
+
+    // Photon Sphere Einstein Halo Ring
+    const phMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 1.6, roughness: 0.2 })
+    );
+    addPartMesh(phG, 'photon_sphere', trackGeo(new THREE.TorusGeometry(1.28, 0.035, 12, 48)), phMat, [0, 0, 0], [Math.PI * 0.45, 0, 0]);
+
+    // Collimated Relativistic Plasma Jets (North & South poles)
+    const jetMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#a855f7', emissive: '#9333ea', emissiveIntensity: 1.8, transparent: true, opacity: 0.75 })
+    );
+    [1, -1].forEach((dir) => {
+      addPartMesh(
+        jetG,
+        'relativistic_jets',
+        trackGeo(new THREE.ConeGeometry(0.42, 3.4, 16, 1, true)),
+        jetMat,
+        [0, dir * 1.9, 0],
+        [dir === 1 ? 0 : Math.PI, 0, 0]
+      );
+    });
+
+    animCallbacks.push((_dt, elapsed) => {
+      diskMesh.rotation.z = elapsed * 1.2;
+    });
+  }
+
+  // =========================================================================
+  // 22. ASTRONOMY — STELLAR ANATOMY & NUCLEAR FUSION CORE
+  // =========================================================================
+  else if (sceneType === 'astro_star') {
+    const coreG = createPartGroup('fusion_core');
+    const radG = createPartGroup('radiative_zone');
+    const convG = createPartGroup('convective_cells');
+    const flareG = createPartGroup('photosphere_flares');
+
+    // Superheated Fusion Core
+    const coreMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#fef08a', emissiveIntensity: 2.2, roughness: 0.2 })
+    );
+    addPartMesh(coreG, 'fusion_core', trackGeo(new THREE.SphereGeometry(0.75, 24, 18)), coreMat);
+
+    // Radiative Diffusion Shell
+    const radMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#f59e0b', roughness: 0.3, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
+    );
+    addPartMesh(radG, 'radiative_zone', trackGeo(new THREE.SphereGeometry(1.35, 28, 20, 0, Math.PI * 1.6)), radMat);
+
+    // Convective Granulation Outer Shell
+    const convMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.5, side: THREE.DoubleSide })
+    );
+    addPartMesh(convG, 'convective_cells', trackGeo(new THREE.SphereGeometry(1.95, 32, 24, 0, Math.PI * 1.6)), convMat);
+
+    // Magnetic Coronal Prominence Loops
+    const loopMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#dc2626', emissiveIntensity: 1.5 })
+    );
+    for (let l = 0; l < 4; l++) {
+      const lang = (l / 4) * Math.PI * 2;
+      const loop = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.55, 0.05, 8, 20, Math.PI * 0.85)), loopMat);
+      loop.position.set(Math.cos(lang) * 1.85, 0.35 + (l % 2) * 0.45, Math.sin(lang) * 1.85);
+      loop.lookAt(0, 0, 0);
+      loop.userData = { partId: 'photosphere_flares' };
+      flareG.add(loop);
+      interactiveMeshes.push(loop);
+    }
+
+    animCallbacks.push((_dt, elapsed) => {
+      coreMat.emissiveIntensity = 2.0 + Math.sin(elapsed * 5.0) * 0.4;
+    });
+  }
+
+  // =========================================================================
+  // 23. EARTH SCIENCE — ATMOSPHERIC HYDROLOGIC WATER CYCLE
+  // =========================================================================
+  else if (sceneType === 'earth_water_cycle') {
+    const ocG = createPartGroup('ocean_evaporation');
+    const cldG = createPartGroup('cloud_condensation');
+    const rainG = createPartGroup('orographic_precipitation');
+    const rivG = createPartGroup('surface_runoff_river');
+    const aqG = createPartGroup('groundwater_aquifer');
+
+    // Ocean Basin
+    const oceanMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#0284c7', roughness: 0.15, transparent: true, opacity: 0.85 })
+    );
+    addPartMesh(ocG, 'ocean_evaporation', trackGeo(new THREE.BoxGeometry(2.4, 0.6, 3.2)), oceanMat, [-1.7, -0.4, 0]);
+
+    // Rising Evaporation Vapor Spheres
+    const vapMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#bae6fd', emissive: '#7dd3fc', emissiveIntensity: 0.8, transparent: true, opacity: 0.65 })
+    );
+    const vaporMeshes: THREE.Mesh[] = [];
+    for (let vp = 0; vp < 6; vp++) {
+      const v = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.085, 8, 8)), vapMat);
+      ocG.add(v);
+      vaporMeshes.push(v);
+    }
+
+    // Cumulus Clouds
+    const cldMat = trackMat(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.85 }));
+    [-0.8, 0.4].forEach((cx, idx) => {
+      const cMesh = addPartMesh(cldG, 'cloud_condensation', trackGeo(new THREE.DodecahedronGeometry(0.55, 1)), cldMat, [cx, 2.1 + (idx % 2) * 0.2, 0.1]);
+      cMesh.scale.set(1.4, 0.65, 0.9);
+    });
+
+    // Mountain Range & Rain Shadow
+    const mntMat = trackMat(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.8 }));
+    addPartMesh(rainG, 'orographic_precipitation', trackGeo(new THREE.ConeGeometry(1.6, 2.2, 5)), mntMat, [1.1, 0.5, 0]);
+
+    // Falling Raindrops
+    const rainMat = trackMat(new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 1.2 }));
+    const rainMeshes: THREE.Mesh[] = [];
+    for (let r = 0; r < 6; r++) {
+      const rm = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.015, 0.22, 6)), rainMat);
+      rainG.add(rm);
+      rainMeshes.push(rm);
+    }
+
+    // Runoff River Ribbon
+    const rivCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(1.1, 0.8, 0),
+      new THREE.Vector3(0.4, 0.2, 0.4),
+      new THREE.Vector3(-0.5, 0.05, 0.2),
+      new THREE.Vector3(-1.0, -0.1, 0),
+    ]);
+    const rivMat = trackMat(new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#059669', emissiveIntensity: 0.4 }));
+    addPartMesh(rivG, 'surface_runoff_river', trackGeo(new THREE.TubeGeometry(rivCurve, 20, 0.09, 8, false)), rivMat);
+
+    // Subterranean Aquifer Strata
+    const aqMat = trackMat(new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.9 }));
+    addPartMesh(aqG, 'groundwater_aquifer', trackGeo(new THREE.BoxGeometry(2.4, 0.8, 3.2)), aqMat, [0.8, -0.9, 0]);
+
+    animCallbacks.push((_dt, elapsed) => {
+      vaporMeshes.forEach((v, idx) => {
+        const phase = ((elapsed * 0.6 + idx * 0.3) % 1.5) / 1.5;
+        v.position.set(-1.7 + (idx % 3) * 0.4 - 0.4, -0.1 + phase * 1.9, (idx % 2) * 0.6 - 0.3);
+      });
+      rainMeshes.forEach((rm, idx) => {
+        const phase = ((elapsed * 1.8 + idx * 0.25) % 1.0);
+        rm.position.set(0.6 + (idx % 3) * 0.35, 1.6 - phase * 1.4, (idx % 2) * 0.4 - 0.2);
+      });
+    });
+  }
+
+  // =========================================================================
+  // 24. MATHEMATICS — 3D SURFACE CALCULUS
+  // =========================================================================
+  else if (sceneType === 'math_surfaces') {
+    const surfG = createPartGroup('surface_mesh');
+    const tanG = createPartGroup('tangent_plane');
+    const gradG = createPartGroup('gradient_vector');
+    const normG = createPartGroup('normal_vector');
+
+    // Generate Parametric Hyperbolic Saddle Surface: z = 0.5 * (x^2 - y^2)
+    const size = 3.2;
+    const segments = 24;
+    const planeGeo = trackGeo(new THREE.PlaneGeometry(size, size, segments, segments));
+    const posAttr = planeGeo.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const y = posAttr.getY(i);
+      // z = 0.35 * (x^2 - y^2)
+      const z = 0.32 * (x * x - y * y);
+      posAttr.setZ(i, z);
+    }
+    planeGeo.computeVertexNormals();
+
+    const surfMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#6366f1', roughness: 0.25, side: THREE.DoubleSide })
+    );
+    const surfMesh = addPartMesh(surfG, 'surface_mesh', planeGeo, surfMat, [0, 0, 0], [-Math.PI * 0.5, 0, 0]);
+
+    // Tangent Plane at (x0, y0)
+    const tanPlane = addPartMesh(
+      tanG,
+      'tangent_plane',
+      trackGeo(new THREE.PlaneGeometry(1.4, 1.4)),
+      trackMat(new THREE.MeshPhysicalMaterial({ color: '#38bdf8', roughness: 0.2, transparent: true, opacity: 0.55, side: THREE.DoubleSide })),
+      [0.6, 0.4, 0.6],
+      [-Math.PI * 0.5, 0, 0]
+    );
+
+    // Gradient Vector Arrow (green) & Normal Vector (pink)
+    const gradArrow = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.8, 8)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#10b981', emissive: '#059669', emissiveIntensity: 0.8 }))
+    );
+    gradArrow.userData = { partId: 'gradient_vector' };
+    gradG.add(gradArrow);
+    interactiveMeshes.push(gradArrow);
+
+    const normArrow = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 1.0, 8)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#ec4899', emissive: '#db2777', emissiveIntensity: 0.8 }))
+    );
+    normArrow.userData = { partId: 'normal_vector' };
+    normG.add(normArrow);
+    interactiveMeshes.push(normArrow);
+
+    animCallbacks.push((_dt, elapsed) => {
+      const x0 = Math.cos(elapsed * 0.6) * 0.7;
+      const y0 = Math.sin(elapsed * 0.6) * 0.7;
+      const z0 = 0.32 * (x0 * x0 - y0 * y0);
+      tanPlane.position.set(x0, z0 + 0.05, y0);
+
+      gradArrow.position.set(x0, z0 + 0.1, y0);
+      gradArrow.rotation.set(0, -elapsed * 0.6, Math.PI * 0.5);
+
+      normArrow.position.set(x0, z0 + 0.5, y0);
+    });
   }
 
   return {

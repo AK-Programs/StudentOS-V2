@@ -118,7 +118,7 @@ export const WhiteboardSelectionBar: React.FC<WhiteboardSelectionBarProps> = ({
     primaryShape?.strokeWidth ?? primaryLine?.brushSize ?? 3;
 
   return (
-    <div className="fixed bottom-16 md:bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-[96vw] bg-slate-900/95 border border-slate-700 rounded-2xl px-3 py-2 shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-center gap-2">
+    <div className="fixed bottom-[72px] sm:bottom-[78px] left-1/2 -translate-x-1/2 z-50 max-w-[96vw] bg-slate-900/95 border border-slate-700 rounded-2xl px-3 py-2 shadow-2xl backdrop-blur-md flex flex-wrap items-center justify-center gap-2 pointer-events-auto">
       {/* Selection Badge */}
       <span className="px-2 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-[11px] font-semibold text-indigo-200 font-mono">
         {selectedIds.length > 1 ? `${selectedIds.length} Selected` : primaryShape?.type || 'Stroke'}

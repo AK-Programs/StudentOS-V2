@@ -21,7 +21,10 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Sparkles,
   Tag,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type { HoloLabModule } from './holoLabTypes';
 import { buildHoloLabScene, type BuiltHoloLabScene } from './holoLabSceneBuilders';
@@ -33,7 +36,7 @@ interface HoloLabViewportProps {
   onSelectPart: (partId: string | null) => void;
   explodeFactor: number;
   onChangeExplodeFactor: (next: number) => void;
-  focusRequest?: { partId?: string; nonce: number } | null;
+  focusRequest?: { partId?: string; nonce: number; inside?: boolean } | null;
   onCaptureSnapshot?: (dataUrl: string) => void;
 }
 
@@ -105,6 +108,8 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
   const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
   const [pins, setPins] = useState<ProjectedPin[]>([]);
   const [boundaryKey, setBoundaryKey] = useState(0);
+  const [isInsideView, setIsInsideView] = useState(false);
+  const [insidePartId, setInsidePartId] = useState<string | null>(null);
 
   const explodeTargetRef = useRef(explodeFactor);
   const currentExplodeRef = useRef(explodeFactor);
@@ -149,11 +154,37 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
     }
   }, [showGrid]);
 
-  // Smooth camera focus when triggered by Guided Step or Inspector click
+  // Smooth camera focus when triggered by Guided Step, Inspector click, or Zoom Inside
   useEffect(() => {
     if (!focusRequest) return;
     if (focusRequest.partId) {
       const partMeta = moduleDef.parts.find((p) => p.id === focusRequest.partId);
+      if (focusRequest.inside) {
+        setIsInsideView(true);
+        setInsidePartId(focusRequest.partId);
+        if (partMeta?.internalCameraFocus && partMeta?.internalTarget) {
+          cameraFocusTargetRef.current = {
+            pos: new THREE.Vector3(...partMeta.internalCameraFocus),
+            look: new THREE.Vector3(...partMeta.internalTarget),
+            active: true,
+          };
+          return;
+        } else if (partMeta?.labelAnchor) {
+          cameraFocusTargetRef.current = {
+            pos: new THREE.Vector3(
+              partMeta.labelAnchor[0] * 0.82,
+              partMeta.labelAnchor[1] + 0.12,
+              partMeta.labelAnchor[2] * 0.82 + 0.35
+            ),
+            look: new THREE.Vector3(...partMeta.labelAnchor),
+            active: true,
+          };
+          return;
+        }
+      } else {
+        setIsInsideView(false);
+        setInsidePartId(null);
+      }
       if (partMeta?.cameraFocus) {
         cameraFocusTargetRef.current = {
           pos: new THREE.Vector3(...partMeta.cameraFocus),
@@ -163,6 +194,8 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
         return;
       }
     }
+    setIsInsideView(false);
+    setInsidePartId(null);
     cameraFocusTargetRef.current = {
       pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
       look: new THREE.Vector3(...moduleDef.defaultCamera.target),
@@ -170,7 +203,54 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
     };
   }, [focusRequest, moduleDef]);
 
+  const zoomInsidePart = (targetId?: string) => {
+    const partId = targetId || selectedPartId || moduleDef.parts[0]?.id;
+    if (!partId) return;
+    const partMeta = moduleDef.parts.find((p) => p.id === partId);
+    if (!partMeta) return;
+
+    onSelectPart(partId);
+    setIsInsideView(true);
+    setInsidePartId(partId);
+
+    if (partMeta.internalCameraFocus && partMeta.internalTarget) {
+      cameraFocusTargetRef.current = {
+        pos: new THREE.Vector3(...partMeta.internalCameraFocus),
+        look: new THREE.Vector3(...partMeta.internalTarget),
+        active: true,
+      };
+    } else if (partMeta.labelAnchor) {
+      cameraFocusTargetRef.current = {
+        pos: new THREE.Vector3(
+          partMeta.labelAnchor[0] * 0.82,
+          partMeta.labelAnchor[1] + 0.12,
+          partMeta.labelAnchor[2] * 0.82 + 0.35
+        ),
+        look: new THREE.Vector3(...partMeta.labelAnchor),
+        active: true,
+      };
+    } else if (partMeta.cameraFocus) {
+      cameraFocusTargetRef.current = {
+        pos: new THREE.Vector3(...partMeta.cameraFocus).multiplyScalar(0.4),
+        look: new THREE.Vector3(...moduleDef.defaultCamera.target),
+        active: true,
+      };
+    }
+  };
+
+  const exitInsideView = () => {
+    setIsInsideView(false);
+    setInsidePartId(null);
+    cameraFocusTargetRef.current = {
+      pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
+      look: new THREE.Vector3(...moduleDef.defaultCamera.target),
+      active: true,
+    };
+  };
+
   const handleResetView = () => {
+    setIsInsideView(false);
+    setInsidePartId(null);
     onChangeExplodeFactor(0);
     cameraFocusTargetRef.current = {
       pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
@@ -245,7 +325,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
     controls.target.set(...moduleDef.defaultCamera.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 2.4;
+    controls.minDistance = 0.12;
     controls.maxDistance = 22;
     controls.update();
     controlsRef.current = controls;
@@ -307,10 +387,17 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
         onSelectPartRef.current(hit);
       }
     };
+    const onDoubleClick = (e: MouseEvent) => {
+      const hit = resolvePartHit(e.clientX, e.clientY);
+      if (hit) {
+        zoomInsidePart(hit);
+      }
+    };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('dblclick', onDoubleClick);
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
@@ -437,6 +524,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('dblclick', onDoubleClick);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       built.dispose();
@@ -456,6 +544,8 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
     } catch {}
   };
 
+  const activeInsideMeta = moduleDef.parts.find((p) => p.id === (insidePartId || selectedPartId));
+
   return (
     <HoloLabErrorBoundary onReset={() => setBoundaryKey((k) => k + 1)}>
       <div className="relative w-full h-full min-h-[360px] bg-slate-950 overflow-hidden select-none rounded-xl border border-slate-800/80">
@@ -464,6 +554,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
 
         {/* 3D Projected Part Pins */}
         {showLabels &&
+          !isInsideView &&
           pins
             .filter((p) => p.visible)
             .map((pin) => {
@@ -511,8 +602,41 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
 
         {/* Top-left subtle interaction hint */}
         <div className="absolute top-3 left-3 pointer-events-none px-2.5 py-1 rounded bg-slate-950/80 border border-slate-800 text-[11px] text-slate-400">
-          Drag to orbit · Scroll to zoom · Click any 3D part to inspect
+          {isInsideView
+            ? '🔬 Internal Ultrastructure View · Drag to inspect interior · Double-click to focus'
+            : 'Drag to orbit · Scroll to zoom inside · Double-click part to enter interior'}
         </div>
+
+        {/* Floating Internal Ultrastructure HUD Banner */}
+        {isInsideView && activeInsideMeta && (
+          <div className="absolute top-11 left-3 z-20 px-3 py-2 rounded-xl bg-slate-950/95 border border-indigo-500/60 text-xs shadow-2xl backdrop-blur-md max-w-xs space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1">
+                <Sparkles className="w-3 h-3" /> Ultrastructure Interior
+              </span>
+              <button
+                type="button"
+                onClick={exitInsideView}
+                className="text-[10px] text-slate-300 hover:text-white cursor-pointer px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700"
+              >
+                Exit
+              </button>
+            </div>
+            <div className="font-bold text-white text-xs">{activeInsideMeta.name}</div>
+            {activeInsideMeta.internalFeatures && activeInsideMeta.internalFeatures.length > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {activeInsideMeta.internalFeatures.map((f) => (
+                  <span
+                    key={f}
+                    className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-950/80 border border-indigo-500/40 text-indigo-200"
+                  >
+                    {f}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Bottom Collapsible Control Dock (solid dark surface, zero backdrop blur over canvas) */}
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 max-w-[95%]">
@@ -592,6 +716,29 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
               </button>
+
+              {/* Zoom Inside / Exit Inside View Toggle */}
+              {isInsideView ? (
+                <button
+                  type="button"
+                  onClick={exitInsideView}
+                  className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 border border-indigo-400 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-lg animate-pulse"
+                  title="Exit internal view and restore full 3D model perspective"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                  <span>Exit Inside</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => zoomInsidePart()}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-950 border border-slate-700 hover:border-indigo-500 text-slate-200 hover:text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  title="Zoom camera inside selected organelle / part"
+                >
+                  <ZoomIn className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Zoom Inside</span>
+                </button>
+              )}
 
               {onCaptureSnapshot && (
                 <button
