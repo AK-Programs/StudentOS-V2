@@ -71,7 +71,7 @@ interface Indus3DViewportProps {
   isMuted?: boolean;
   onSelectObject: (objectId: string) => void;
   onSelectCharacter: (characterId: string) => void;
-  onOpenCharacterDialogueModal?: (characterId: string) => void;
+  onOpenCharacterDialogueModal?: (characterId: string, profile?: HistoricalCharacterProfile) => void;
   onUserOrbitChanged?: () => void;
 }
 
@@ -170,7 +170,7 @@ interface RiggedIndusCharacterProps {
   isSelected: boolean;
   isMuted: boolean;
   onSelect: (targetCharId: string, speakText: string, gender: 'male' | 'female') => void;
-  onOpenModal: (targetCharId: string) => void;
+  onOpenModal: (targetCharId: string, profile?: HistoricalCharacterProfile) => void;
   onClearSelect: () => void;
 }
 
@@ -188,11 +188,17 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
     charDef.gender === 'female' ? '/models/indus_female.glb' : '/models/indus_male.glb';
   const gltf = useGLTF(modelUrl);
   const rootRef = useRef<THREE.Group | null>(null);
+  const tradeGoodRef = useRef<THREE.Mesh | null>(null);
   const wpIndexRef = useRef<number>(0);
   const blockedTimeRef = useRef<number>(0);
   const steerSignRef = useRef<number>(1);
 
-  const { clonedScene, mixer } = useMemo(() => {
+  // Shop trade state machine: 'to_shop' -> 'trading' -> 'returning' -> repeat
+  const tradePhaseRef = useRef<'to_shop' | 'trading' | 'returning'>('to_shop');
+  const tradeTimerRef = useRef<number>(0);
+  const currentClipRef = useRef<'Idle' | 'Walk' | 'Work'>(charDef.animationState);
+
+  const { clonedScene, mixer, actionsMap } = useMemo(() => {
     const clone = SkeletonUtils.clone(gltf.scene);
     clone.traverse((child: any) => {
       if (child.isMesh) {
@@ -202,21 +208,42 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
     });
 
     const animMixer = new THREE.AnimationMixer(clone);
-    const targetClip =
-      THREE.AnimationClip.findByName(gltf.animations, charDef.animationState) ||
-      gltf.animations[0];
-    if (targetClip) {
-      const action = animMixer.clipAction(targetClip);
-      action.time = Math.random() * 1.4;
-      action.play();
+    const map: Record<'Idle' | 'Walk' | 'Work', THREE.AnimationAction | null> = {
+      Idle: null,
+      Walk: null,
+      Work: null,
+    };
+    (['Idle', 'Walk', 'Work'] as const).forEach((clipName) => {
+      const clip = THREE.AnimationClip.findByName(gltf.animations, clipName) || gltf.animations[0];
+      if (clip) map[clipName] = animMixer.clipAction(clip);
+    });
+
+    const initAction = map[charDef.animationState] || map.Idle;
+    if (initAction) {
+      initAction.time = Math.random() * 1.4;
+      initAction.play();
     }
 
-    return { clonedScene: clone, mixer: animMixer };
+    return { clonedScene: clone, mixer: animMixer, actionsMap: map };
   }, [gltf.scene, gltf.animations, charDef.animationState]);
+
+  const switchClip = (nextName: 'Idle' | 'Walk' | 'Work') => {
+    if (currentClipRef.current === nextName) return;
+    const prevAct = actionsMap[currentClipRef.current];
+    const nextAct = actionsMap[nextName];
+    if (nextAct) {
+      if (prevAct && prevAct !== nextAct) prevAct.fadeOut(0.24);
+      nextAct.reset().fadeIn(0.24).play();
+      currentClipRef.current = nextName;
+    }
+  };
 
   useEffect(() => {
     wpIndexRef.current = 0;
     blockedTimeRef.current = 0;
+    tradePhaseRef.current = 'to_shop';
+    tradeTimerRef.current = 0;
+    currentClipRef.current = charDef.animationState;
     if (rootRef.current) {
       rootRef.current.position.set(...charDef.position);
       rootRef.current.rotation.y = charDef.rotationY || 0;
@@ -229,6 +256,68 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
     };
   }, [mixer]);
 
+  const moveToward = (
+    grp: THREE.Group,
+    targetX: number,
+    targetY: number,
+    targetZ: number,
+    speed: number,
+    dt: number
+  ): { arrived: boolean; blockedLong: boolean } => {
+    const dx = targetX - grp.position.x;
+    const dz = targetZ - grp.position.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.42) {
+      blockedTimeRef.current = 0;
+      return { arrived: true, blockedLong: false };
+    }
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const prevX = grp.position.x;
+    const prevZ = grp.position.z;
+    const candX = prevX + dirX * speed * dt;
+    const candZ = prevZ + dirZ * speed * dt;
+
+    let resolved = resolveWallCollision(candX, candZ, 0.34, wallColliders);
+    let blockedLong = false;
+    if (resolved.collided) {
+      const perpX = -dirZ * steerSignRef.current;
+      const perpZ = dirX * steerSignRef.current;
+      resolved = resolveWallCollision(
+        resolved.x + perpX * speed * dt * 0.95,
+        resolved.z + perpZ * speed * dt * 0.95,
+        0.34,
+        wallColliders
+      );
+      const movedSq = (resolved.x - prevX) ** 2 + (resolved.z - prevZ) ** 2;
+      if (movedSq < (speed * dt * 0.22) ** 2) {
+        blockedTimeRef.current += dt;
+        if (blockedTimeRef.current > 0.3) {
+          blockedTimeRef.current = 0;
+          steerSignRef.current *= -1;
+          blockedLong = true;
+        }
+      }
+    } else {
+      blockedTimeRef.current = 0;
+    }
+
+    grp.position.x = resolved.x;
+    grp.position.z = resolved.z;
+    grp.position.y = THREE.MathUtils.damp(grp.position.y, targetY, 8, dt);
+
+    const moveDx = resolved.x - prevX;
+    const moveDz = resolved.z - prevZ;
+    const targetAngle =
+      Math.hypot(moveDx, moveDz) > 0.002 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
+    let diff = targetAngle - grp.rotation.y;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    grp.rotation.y += diff * Math.min(1, dt * 9);
+
+    return { arrived: false, blockedLong };
+  };
+
   useFrame((_, rawDelta) => {
     const dt = Math.min(0.05, rawDelta);
     mixer.update(dt);
@@ -236,60 +325,81 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
     const grp = rootRef.current;
     if (!grp) return;
 
-    if (charDef.animationState === 'Walk' && charDef.waypoints && charDef.waypoints.length > 1) {
-      const wp = charDef.waypoints[wpIndexRef.current];
-      const dx = wp[0] - grp.position.x;
-      const dz = wp[2] - grp.position.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist < 0.45) {
-        wpIndexRef.current = (wpIndexRef.current + 1) % charDef.waypoints.length;
-        blockedTimeRef.current = 0;
-      } else {
-        const speed = charDef.speed || 2.35;
-        const dirX = dx / dist;
-        const dirZ = dz / dist;
-        const prevX = grp.position.x;
-        const prevZ = grp.position.z;
-        const candX = prevX + dirX * speed * dt;
-        const candZ = prevZ + dirZ * speed * dt;
-
-        let resolved = resolveWallCollision(candX, candZ, 0.36, wallColliders);
-
-        if (resolved.collided) {
-          const perpX = -dirZ * steerSignRef.current;
-          const perpZ = dirX * steerSignRef.current;
-          const slideCandX = resolved.x + perpX * speed * dt * 0.95;
-          const slideCandZ = resolved.z + perpZ * speed * dt * 0.95;
-          resolved = resolveWallCollision(slideCandX, slideCandZ, 0.36, wallColliders);
-
-          const movedSq =
-            (resolved.x - prevX) * (resolved.x - prevX) +
-            (resolved.z - prevZ) * (resolved.z - prevZ);
-          if (movedSq < (speed * dt * 0.25) ** 2) {
-            blockedTimeRef.current += dt;
-            if (blockedTimeRef.current > 0.28) {
-              wpIndexRef.current = (wpIndexRef.current + 1) % charDef.waypoints.length;
-              steerSignRef.current *= -1;
-              blockedTimeRef.current = 0;
-            }
+    const tr = charDef.tradeRoute;
+    if (tr) {
+      const speed = charDef.speed || 2.3;
+      if (tradePhaseRef.current === 'to_shop') {
+        switchClip('Walk');
+        const pathPts = [...tr.approachPath, tr.counterStandPos];
+        const idx = Math.min(wpIndexRef.current, pathPts.length - 1);
+        const wp = pathPts[idx];
+        const res = moveToward(grp, wp[0], wp[1], wp[2], speed, dt);
+        if (res.arrived || res.blockedLong) {
+          if (idx + 1 < pathPts.length) {
+            wpIndexRef.current = idx + 1;
+          } else {
+            tradePhaseRef.current = 'trading';
+            tradeTimerRef.current = 0;
+            wpIndexRef.current = 0;
+            switchClip('Work');
           }
-        } else {
-          blockedTimeRef.current = 0;
         }
-
-        grp.position.x = resolved.x;
-        grp.position.z = resolved.z;
-        grp.position.y = THREE.MathUtils.damp(grp.position.y, wp[1], 8, dt);
-
-        const moveDx = resolved.x - prevX;
-        const moveDz = resolved.z - prevZ;
-        const targetAngle =
-          Math.hypot(moveDx, moveDz) > 0.002 ? Math.atan2(moveDx, moveDz) : Math.atan2(dx, dz);
-        let diff = targetAngle - grp.rotation.y;
+        if (tradeGoodRef.current) tradeGoodRef.current.visible = false;
+      } else if (tradePhaseRef.current === 'trading') {
+        switchClip('Work');
+        tradeTimerRef.current += dt;
+        // Turn cleanly toward the shop counter & keeper
+        let diff = tr.counterLookRotY - grp.rotation.y;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        grp.rotation.y += diff * Math.min(1, dt * 9);
+        grp.rotation.y += diff * Math.min(1, dt * 7);
+
+        // Animate the trade good moving smoothly across the counter top!
+        if (tradeGoodRef.current) {
+          tradeGoodRef.current.visible = true;
+          const progress = Math.min(1, tradeTimerRef.current / tr.tradeDurationSec);
+          // Move from customer hand (local z = +0.35, y = 1.0) onto counter top & over to keeper
+          const worldCounter = new THREE.Vector3(...tr.counterTopPos);
+          const localCounter = grp.worldToLocal(worldCounter.clone());
+          const pingPong = progress < 0.5 ? progress * 2 : (1 - progress) * 2;
+          const arcLift = Math.sin(pingPong * Math.PI) * 0.28;
+          tradeGoodRef.current.position.set(
+            THREE.MathUtils.lerp(0.15, localCounter.x, pingPong),
+            THREE.MathUtils.lerp(0.95, localCounter.y + 0.08, pingPong) + arcLift,
+            THREE.MathUtils.lerp(0.35, localCounter.z, pingPong)
+          );
+          tradeGoodRef.current.rotation.y += dt * 2.2;
+        }
+
+        if (tradeTimerRef.current >= tr.tradeDurationSec) {
+          tradePhaseRef.current = 'returning';
+          wpIndexRef.current = 0;
+          if (tradeGoodRef.current) tradeGoodRef.current.visible = false;
+          switchClip('Walk');
+        }
+      } else {
+        switchClip('Walk');
+        const idx = Math.min(wpIndexRef.current, tr.returnPath.length - 1);
+        const wp = tr.returnPath[idx];
+        const res = moveToward(grp, wp[0], wp[1], wp[2], speed, dt);
+        if (res.arrived || res.blockedLong) {
+          if (idx + 1 < tr.returnPath.length) {
+            wpIndexRef.current = idx + 1;
+          } else {
+            tradePhaseRef.current = 'to_shop';
+            wpIndexRef.current = 0;
+          }
+        }
+        if (tradeGoodRef.current) tradeGoodRef.current.visible = false;
+      }
+      return;
+    }
+
+    if (charDef.animationState === 'Walk' && charDef.waypoints && charDef.waypoints.length > 1) {
+      const wp = charDef.waypoints[wpIndexRef.current];
+      const res = moveToward(grp, wp[0], wp[1], wp[2], charDef.speed || 2.35, dt);
+      if (res.arrived || res.blockedLong) {
+        wpIndexRef.current = (wpIndexRef.current + 1) % charDef.waypoints.length;
       }
     }
   });
@@ -368,6 +478,18 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
         </mesh>
       )}
 
+      {charDef.tradeRoute && (
+        <mesh ref={tradeGoodRef} visible={false} castShadow>
+          <boxGeometry args={[0.24, 0.18, 0.24]} />
+          <meshStandardMaterial
+            color={charDef.tradeRoute.exchangeGoodColor}
+            emissive={charDef.tradeRoute.exchangeGoodColor}
+            emissiveIntensity={0.25}
+            roughness={0.45}
+          />
+        </mesh>
+      )}
+
       {charDef.id === charDef.linkedCharacterId && (
         <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.55, 0.76, 24]} />
@@ -424,7 +546,7 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenModal(selectedCharacterProfile.id);
+                onOpenModal(selectedCharacterProfile.id, selectedCharacterProfile);
               }}
               className="w-full py-1.5 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow"
             >
@@ -452,7 +574,7 @@ interface SceneContentProps {
   onPlaceTargetsReady: (targets: PlaceFlyTarget[]) => void;
   onSelectObject: (id: string) => void;
   onSelectCharacter: (id: string) => void;
-  onOpenModal: (id: string) => void;
+  onOpenModal: (id: string, profile?: HistoricalCharacterProfile) => void;
   onUserOrbitChanged?: () => void;
   focusRequestRef: React.MutableRefObject<{
     camPos: THREE.Vector3;
@@ -729,17 +851,20 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
           const isSelected = clickedActorId
             ? clickedActorId === ac.id
             : isNamed && selectedCharacterId === ac.id;
-          const profile: HistoricalCharacterProfile =
-            settlement.characters.find((c) => c.id === (ac.linkedCharacterId || ac.id)) ||
-            settlement.characters[0] || {
-              id: ac.id,
-              roleTitle: ac.roleTitle,
-              craftOrActivity: ac.craftOrActivity,
-              greeting: `Welcome to ${settlement.name}! Feel free to explore our ${ac.craftOrActivity}.`,
-              anchorPosition: ac.position,
-              colorAccent: ac.colorAccent,
-              dialogueOptions: [],
-            };
+          const datasetMatch = ac.linkedCharacterId
+            ? settlement.characters.find((c) => c.id === ac.linkedCharacterId)
+            : null;
+          const profile: HistoricalCharacterProfile = datasetMatch || {
+            id: ac.id,
+            roleTitle: ac.roleTitle,
+            craftOrActivity: ac.craftOrActivity,
+            greeting:
+              ac.greeting ||
+              `I work here at ${settlement.name} — ${ac.craftOrActivity.toLowerCase()}.`,
+            anchorPosition: ac.position,
+            colorAccent: ac.colorAccent,
+            dialogueOptions: ac.dialogueOptions || [],
+          };
 
           return (
             <RiggedIndusCharacter
@@ -891,8 +1016,8 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
             onPlaceTargetsReady={setPlaceTargets}
             onSelectObject={onSelectObject}
             onSelectCharacter={onSelectCharacter}
-            onOpenModal={(charId) => {
-              onOpenCharacterDialogueModal?.(charId);
+            onOpenModal={(charId, profile) => {
+              onOpenCharacterDialogueModal?.(charId, profile);
             }}
             onUserOrbitChanged={onUserOrbitChanged}
             focusRequestRef={focusRequestRef}

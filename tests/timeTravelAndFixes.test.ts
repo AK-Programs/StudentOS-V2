@@ -24,6 +24,17 @@ import { INDUS_CIVILIZATION_PACKAGE } from '../src/lib/simulations/timeTravel/in
 let passed = 0;
 let failed = 0;
 
+async function checkAsync(name: string, fn: () => Promise<void> | void) {
+  try {
+    await fn();
+    console.log(`✅ ${name}`);
+    passed++;
+  } catch (err: any) {
+    console.error(`❌ ${name}:`, err?.message || err);
+    failed++;
+  }
+}
+
 function check(name: string, fn: () => void) {
   try {
     fn();
@@ -305,72 +316,133 @@ check('Archaeological Integrity: Cautious flags, Lothal debate, Undeciphered scr
   assert.ok(vpSrc.includes('speakIndusLine'), 'Viewport must trigger voice playback on person click');
 });
 
-check('Scene Builder: Male & Female Models, Site Uniqueness, Time-of-Day Work & Place Quick-Fly', async () => {
-  const { buildIndusSettlementScene, resolveWallCollision } = await import(
-    '../src/components/whiteboard/simulation/timeTravel/indus3DSceneBuilder'
-  );
-  const mohenjoDaro = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'mohenjo-daro')!;
-  const dholavira = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'dholavira')!;
-  const lothal = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'lothal')!;
+(async () => {
+  await checkAsync('Scene Builder: 14 Unique Site Plans, Larger Cities, Stocked Shop Trading & Clean Dialogue', async () => {
+    const { buildIndusSettlementScene, resolveWallCollision } = await import(
+      '../src/components/whiteboard/simulation/timeTravel/indus3DSceneBuilder'
+    );
 
-  const mdMorning = buildIndusSettlementScene(mohenjoDaro, 'mature', 'morning', null);
-  const mdEvening = buildIndusSettlementScene(mohenjoDaro, 'mature', 'evening', null);
-  const dhoScene = buildIndusSettlementScene(dholavira, 'mature', 'afternoon', null);
-  const lotScene = buildIndusSettlementScene(lothal, 'mature', 'afternoon', null);
+    const layoutSigs = new Set<string>();
+    const minBuildingsBySite: Record<string, number> = {
+      'mohenjo-daro': 14,
+      harappa: 12,
+      dholavira: 12,
+      rakhigarhi: 14,
+      chanhudaro: 11,
+      kalibangan: 10,
+      lothal: 10,
+      banawali: 10,
+    };
 
-  assert.ok(mdMorning.rootGroup, 'Scene must provide rootGroup');
-  assert.ok(mdMorning.activityCharacters.length >= 8, `Expected >= 8 actors, got ${mdMorning.activityCharacters.length}`);
-  assert.ok(mdMorning.activityCharacters.some((c) => c.gender === 'female'), 'Settlement must include women');
-  assert.ok(mdMorning.activityCharacters.some((c) => c.gender === 'male'), 'Settlement must include men');
-  assert.ok(mdMorning.wallColliders.length >= 6, 'Must generate wall bounding box colliders');
-  assert.ok(mdMorning.potteryWheels.length >= 1, 'Must generate spinning potter wheel');
-  assert.ok(mdMorning.placeTargets.length >= 4, 'Must expose quick-fly placeTargets');
+    for (const site of INDUS_CIVILIZATION_PACKAGE.settlements) {
+      for (const ch of site.characters) {
+        assert.ok(
+          !ch.greeting.includes('1:2:4') && !ch.greeting.includes('1, 2, 4, 8, 16'),
+          `${site.id} dataset character greeting should not repeat 1:2:4 or 1,2,4,8,16 ratio lines`
+        );
+      }
 
-  const eveningWalker = mdEvening.activityCharacters.some((c) => c.id.includes('evening') || c.animationState === 'Walk');
-  assert.ok(eveningWalker, 'Evening schedule must shift villager work/walk state');
+      const scene = buildIndusSettlementScene(site, 'mature', 'morning', null);
+      assert.ok(scene.rootGroup, `${site.id} scene must provide rootGroup`);
+      assert.ok(scene.layoutSignature, `${site.id} missing layoutSignature`);
+      layoutSigs.add(scene.layoutSignature);
 
-  const mdLabels = mdMorning.placeTargets.map((p) => p.label.toLowerCase()).join(',');
-  const dhoLabels = dhoScene.placeTargets.map((p) => p.label.toLowerCase()).join(',');
-  const lotLabels = lotScene.placeTargets.map((p) => p.label.toLowerCase()).join(',');
-  assert.ok(mdLabels.includes('bath'), 'Mohenjo-daro must include Great Bath place target');
-  assert.ok(dhoLabels.includes('reservoir'), 'Dholavira must include Stone Reservoirs place target');
-  assert.ok(lotLabels.includes('dock'), 'Lothal must include Dock Basin place target');
+      const expectedMin = minBuildingsBySite[site.id] ?? 4;
+      assert.ok(
+        scene.buildingCount >= expectedMin,
+        `${site.id} expected >= ${expectedMin} buildings, got ${scene.buildingCount}`
+      );
+      assert.ok(scene.shopCount >= 1, `${site.id} must have >= 1 stocked market shop`);
+      assert.ok(
+        scene.activityCharacters.length >= 10,
+        `${site.id} expected >= 10 active people, got ${scene.activityCharacters.length}`
+      );
+      assert.ok(scene.activityCharacters.some((c) => c.gender === 'female'), `${site.id} must include women`);
+      assert.ok(scene.activityCharacters.some((c) => c.gender === 'male'), `${site.id} must include men`);
+      assert.ok(
+        scene.activityCharacters.some((c) => Boolean(c.tradeRoute)),
+        `${site.id} must include active counter-trading shopper routes`
+      );
+      for (const actor of scene.activityCharacters) {
+        if (actor.greeting) {
+          assert.ok(
+            !actor.greeting.includes('1:2:4') && !actor.greeting.includes('1, 2, 4, 8, 16'),
+            `${site.id} actor ${actor.id} greeting must not repeat 1:2:4 / weight ratio speech`
+          );
+        }
+      }
+      assert.ok(scene.wallColliders.length >= 5, `${site.id} must generate wall colliders`);
+      assert.ok(scene.placeTargets.length >= 2, `${site.id} must expose quick-fly placeTargets`);
+      scene.dispose();
+    }
 
-  const wallBox = mdMorning.wallColliders[0];
-  const midX = (wallBox.minX + wallBox.maxX) * 0.5;
-  const midZ = (wallBox.minZ + wallBox.maxZ) * 0.5;
-  const pushed = resolveWallCollision(midX, midZ, 0.4, [wallBox]);
-  assert.equal(pushed.collided, true, 'Wall collision must detect penetration');
+    assert.equal(layoutSigs.size, 14, `Expected 14 distinct settlement layoutSignatures, got ${layoutSigs.size}`);
 
-  assert.ok(
-    fs.existsSync(path.resolve(process.cwd(), 'public/models/indus_male.glb')),
-    'Rigged Male GLB must exist in public/models/'
-  );
-  assert.ok(
-    fs.existsSync(path.resolve(process.cwd(), 'public/models/indus_female.glb')),
-    'Rigged Female GLB must exist in public/models/'
-  );
+    const mohenjoDaro = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'mohenjo-daro')!;
+    const dholavira = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'dholavira')!;
+    const lothal = INDUS_CIVILIZATION_PACKAGE.settlements.find((s) => s.id === 'lothal')!;
 
-  const arrivalSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/TimeMachineArrival.tsx'),
-    'utf8'
-  );
-  assert.ok(arrivalSrc.includes('WARP_MS = 6000') && arrivalSrc.includes('FLASH_MS = 1000') && arrivalSrc.includes('CARD_MS = 2000'));
-  assert.ok(arrivalSrc.includes('You have arrived.'));
+    const mdMorning = buildIndusSettlementScene(mohenjoDaro, 'mature', 'morning', null);
+    const mdEvening = buildIndusSettlementScene(mohenjoDaro, 'mature', 'evening', null);
+    const dhoScene = buildIndusSettlementScene(dholavira, 'mature', 'afternoon', null);
+    const lotScene = buildIndusSettlementScene(lothal, 'mature', 'afternoon', null);
 
-  const modalSrc = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/DiscoveryAndComparisonModal.tsx'),
-    'utf8'
-  );
-  assert.ok(modalSrc.includes('character.dialogueOptions || []'), 'Dialogue modal must safely guard dialogueOptions');
-  assert.ok(modalSrc.includes('speakIndusLine'), 'Dialogue modal must speak lines cleanly');
+    assert.ok(mdMorning.potteryWheels.length >= 1, 'Must generate spinning potter wheel');
+    const eveningWalker = mdEvening.activityCharacters.some((c) => c.id.includes('evening') || c.animationState === 'Walk');
+    assert.ok(eveningWalker, 'Evening schedule must shift villager work/walk state');
 
-  mdMorning.dispose();
-  mdEvening.dispose();
-  dhoScene.dispose();
-  lotScene.dispose();
-});
+    const mdLabels = mdMorning.placeTargets.map((p) => p.label.toLowerCase()).join(',');
+    const dhoLabels = dhoScene.placeTargets.map((p) => p.label.toLowerCase()).join(',');
+    const lotLabels = lotScene.placeTargets.map((p) => p.label.toLowerCase()).join(',');
+    assert.ok(mdLabels.includes('bath'), 'Mohenjo-daro must include Great Bath place target');
+    assert.ok(dhoLabels.includes('reservoir'), 'Dholavira must include Stone Reservoirs place target');
+    assert.ok(lotLabels.includes('dock'), 'Lothal must include Dock Basin place target');
 
-console.log(`\nTime Travel & Fixes Verification Summary: ${passed} Passed, ${failed} Failed.`);
-if (failed > 0) process.exit(1);
-process.exit(0);
+    const wallBox = mdMorning.wallColliders[0];
+    const midX = (wallBox.minX + wallBox.maxX) * 0.5;
+    const midZ = (wallBox.minZ + wallBox.maxZ) * 0.5;
+    const pushed = resolveWallCollision(midX, midZ, 0.4, [wallBox]);
+    assert.equal(pushed.collided, true, 'Wall collision must detect penetration');
+
+    assert.ok(
+      fs.existsSync(path.resolve(process.cwd(), 'public/models/indus_male.glb')),
+      'Rigged Male GLB must exist in public/models/'
+    );
+    assert.ok(
+      fs.existsSync(path.resolve(process.cwd(), 'public/models/indus_female.glb')),
+      'Rigged Female GLB must exist in public/models/'
+    );
+
+    const arrivalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/TimeMachineArrival.tsx'),
+      'utf8'
+    );
+    assert.ok(arrivalSrc.includes('WARP_MS = 6000') && arrivalSrc.includes('FLASH_MS = 1000') && arrivalSrc.includes('CARD_MS = 2000'));
+    assert.ok(arrivalSrc.includes('You have arrived.'));
+
+    const modalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/DiscoveryAndComparisonModal.tsx'),
+      'utf8'
+    );
+    assert.ok(modalSrc.includes('character.dialogueOptions || []'), 'Dialogue modal must safely guard dialogueOptions');
+    assert.ok(modalSrc.includes('speakIndusLine'), 'Dialogue modal must speak lines cleanly');
+
+    const mapSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/whiteboard/simulation/timeTravel/IndusCivilizationMap.tsx'),
+      'utf8'
+    );
+    assert.ok(mapSrc.includes('SITE_TRUE_MAP_FACTS'), 'Map must include factual per-site notes');
+    assert.ok(mapSrc.includes('data-testid="map-fact-card"'), 'Map must render interactive site fact card');
+    assert.ok(mapSrc.includes('Ghaggar–Hakra'), 'Map must include Ghaggar-Hakra river label');
+    assert.ok(mapSrc.includes('Gulf of Khambhat'), 'Map must include Gulf of Khambhat coastal label');
+
+    mdMorning.dispose();
+    mdEvening.dispose();
+    dhoScene.dispose();
+    lotScene.dispose();
+  });
+
+  console.log(`\nTime Travel & Fixes Verification Summary: ${passed} Passed, ${failed} Failed.`);
+  if (failed > 0) process.exit(1);
+  process.exit(0);
+})();

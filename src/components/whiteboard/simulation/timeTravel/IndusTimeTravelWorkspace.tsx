@@ -39,6 +39,7 @@ import {
 import { supabase } from '../../../../lib/supabase';
 import { INDUS_CIVILIZATION_PACKAGE } from '../../../../lib/simulations/timeTravel/indusValleyData';
 import type {
+  HistoricalCharacterProfile,
   HistoryTimeTravelProgress,
   IndusPeriodId,
   InteractiveHistoricalObject,
@@ -218,11 +219,15 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
   );
 
   const [showDialogueModal, setShowDialogueModal] = useState<boolean>(false);
+  const [customCharacterProfile, setCustomCharacterProfile] =
+    useState<HistoricalCharacterProfile | null>(null);
 
   const activeCharacter = useMemo(
     () =>
-      currentSettlement.characters.find((c) => c.id === activeCharacterId) || null,
-    [currentSettlement, activeCharacterId]
+      customCharacterProfile ||
+      currentSettlement.characters.find((c) => c.id === activeCharacterId) ||
+      null,
+    [customCharacterProfile, currentSettlement, activeCharacterId]
   );
 
   // Manage ambient Web Audio soundscape across 3D settlement exploration
@@ -283,13 +288,16 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
   );
 
   const handleSelectCharacter = useCallback(
-    (charId: string) => {
+    (charId: string, profile?: HistoricalCharacterProfile) => {
       setActiveCharacterId(charId);
-      persistProgress((prev) => ({
-        ...prev,
-        talkedCharacterIds: Array.from(new Set([...prev.talkedCharacterIds, charId])),
-        updatedAt: new Date().toISOString(),
-      }));
+      setCustomCharacterProfile(profile || null);
+      if (charId) {
+        persistProgress((prev) => ({
+          ...prev,
+          talkedCharacterIds: Array.from(new Set([...prev.talkedCharacterIds, charId])),
+          updatedAt: new Date().toISOString(),
+        }));
+      }
     },
     [persistProgress]
   );
@@ -608,8 +616,8 @@ export const IndusTimeTravelWorkspace: React.FC<IndusTimeTravelWorkspaceProps> =
                   onSelectCharacter={(charId) => {
                     handleSelectCharacter(charId);
                   }}
-                  onOpenCharacterDialogueModal={(charId) => {
-                    handleSelectCharacter(charId);
+                  onOpenCharacterDialogueModal={(charId, profile) => {
+                    handleSelectCharacter(charId, profile);
                     setShowDialogueModal(true);
                   }}
                 />

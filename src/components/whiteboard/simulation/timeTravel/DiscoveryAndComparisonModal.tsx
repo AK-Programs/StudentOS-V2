@@ -32,7 +32,8 @@ import { speakIndusLine, stopSpeaking } from './ambientAudio';
 
 function inferRoleGender(character: HistoricalCharacterProfile): 'male' | 'female' {
   const txt = `${character.roleTitle} ${character.craftOrActivity}`.toLowerCase();
-  if (/bead|potter|weaver|textile|spinner|water|woman|mother|shell/.test(txt)) {
+  if (/\bwoman\b|\(woman\)/.test(txt)) return 'female';
+  if (/bead|potter|weaver|textile|spinner|water|mother|shell/.test(txt)) {
     return 'female';
   }
   return 'male';
