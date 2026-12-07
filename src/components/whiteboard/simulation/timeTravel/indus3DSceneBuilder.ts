@@ -93,6 +93,7 @@ export interface BuiltSettlementScene {
   boatsAndCarts: THREE.Object3D[];
   potteryWheels: THREE.Object3D[];
   waterMeshes: THREE.Mesh[];
+  waterTextures: THREE.Texture[];
   hearthLights: THREE.PointLight[];
   streetLamps: THREE.PointLight[];
   wallColliders: WallCollider[];
@@ -180,6 +181,36 @@ function makeBrickWallTexture(baseHex: string, mortarHex: string, stoneMode = fa
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+function makeBrickBumpTexture(stoneMode = false): THREE.Texture {
+  if (typeof document === 'undefined') return makeFallbackDataTexture('#808080');
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#383838';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const rows = stoneMode ? 8 : 14;
+  const cols = stoneMode ? 4 : 7;
+  const rh = 256 / rows;
+  const cw = 256 / cols;
+
+  for (let r = 0; r < rows; r++) {
+    const offset = r % 2 === 1 ? cw * 0.5 : 0;
+    for (let c = -1; c <= cols; c++) {
+      const shade = 185 + ((r * 17 + c * 29) % 55);
+      ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+      const gap = stoneMode ? 4 : 3;
+      ctx.fillRect(c * cw + offset + gap, r * rh + gap, cw - gap * 2, rh - gap * 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 2);
@@ -333,6 +364,30 @@ function makeWaterRippleTexture(waterHex: string): THREE.Texture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(4, 4);
+  return tex;
+}
+
+function makeWaterBumpTexture(): THREE.Texture {
+  if (typeof document === 'undefined') return makeFallbackDataTexture('#808080');
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#707070';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 48; i++) {
+    const x = (i * 61) % 256;
+    const y = (i * 103) % 256;
+    ctx.strokeStyle = i % 2 === 0 ? '#dcdcdc' : '#3a3a3a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 26 + (i % 5) * 6, 8 + (i % 3) * 3, 0.25, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5, 5);
   return tex;
 }
 
@@ -538,11 +593,15 @@ export function buildIndusSettlementScene(
 
   const groundTex = trackTex(makeEarthTexture(theme.groundHex, theme.groundAccent));
   const bakedBrickTex = trackTex(makeBrickWallTexture('#c26843', '#754129', false));
+  const bakedBrickBump = trackTex(makeBrickBumpTexture(false));
   const mudBrickTex = trackTex(makeBrickWallTexture('#ba966a', '#8c6e4b', false));
   const stoneTex = trackTex(makeBrickWallTexture('#b5aa94', '#706757', true));
+  const stoneBump = trackTex(makeBrickBumpTexture(true));
   const basaltTex = trackTex(makeBrickWallTexture('#6f6961', '#3f3b36', true));
   const streetTex = trackTex(makeStreetPavementTexture());
   const waterTex = trackTex(makeWaterRippleTexture(theme.waterHex));
+  const waterBumpTex = trackTex(makeWaterBumpTexture());
+  const waterTextures: THREE.Texture[] = [waterTex, waterBumpTex];
   const awningTexA = trackTex(makeAwningTexture('#d9532f', '#f4e4c1'));
   const awningTexB = trackTex(makeAwningTexture('#1d6f8a', '#f5e7c9'));
   const awningTexC = trackTex(makeAwningTexture('#b45309', '#fef3c7'));
@@ -550,28 +609,61 @@ export function buildIndusSettlementScene(
   const groundMat = trackMat(new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.94, metalness: 0.02 }));
   const streetMat = trackMat(new THREE.MeshStandardMaterial({ map: streetTex, roughness: 0.88 }));
   const dirtPathMat = trackMat(new THREE.MeshStandardMaterial({ color: '#9c7c54', roughness: 0.95 }));
-  const bakedBrickMat = trackMat(new THREE.MeshStandardMaterial({ map: bakedBrickTex, roughness: 0.84 }));
-  const mudBrickMat = trackMat(new THREE.MeshStandardMaterial({ map: mudBrickTex, roughness: 0.9 }));
-  const stoneMat = trackMat(new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.8 }));
-  const basaltMat = trackMat(new THREE.MeshStandardMaterial({ map: basaltTex, roughness: 0.86 }));
+  const bakedBrickMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: bakedBrickTex,
+      bumpMap: bakedBrickBump,
+      bumpScale: 0.055,
+      roughness: 0.84,
+    })
+  );
+  const mudBrickMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: mudBrickTex,
+      bumpMap: bakedBrickBump,
+      bumpScale: 0.04,
+      roughness: 0.9,
+    })
+  );
+  const stoneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: stoneTex,
+      bumpMap: stoneBump,
+      bumpScale: 0.065,
+      roughness: 0.78,
+    })
+  );
+  const basaltMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: basaltTex,
+      bumpMap: stoneBump,
+      bumpScale: 0.065,
+      roughness: 0.86,
+    })
+  );
   const plasterMat = trackMat(new THREE.MeshStandardMaterial({ color: '#e6d3b3', roughness: 0.86 }));
-  const terracottaMat = trackMat(new THREE.MeshStandardMaterial({ color: '#c45c38', roughness: 0.68 }));
+  const terracottaMat = trackMat(new THREE.MeshStandardMaterial({ color: '#c45c38', roughness: 0.62 }));
   const woodMat = trackMat(new THREE.MeshStandardMaterial({ color: '#784b2a', roughness: 0.82 }));
   const darkWoodMat = trackMat(new THREE.MeshStandardMaterial({ color: '#4a2c16', roughness: 0.84 }));
   const copperMat = trackMat(new THREE.MeshStandardMaterial({ color: '#b45309', metalness: 0.6, roughness: 0.35 }));
   const waterMat = trackMat(
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhysicalMaterial({
       map: waterTex,
-      color: '#ffffff',
-      roughness: 0.16,
-      metalness: 0.22,
+      bumpMap: waterBumpTex,
+      bumpScale: 0.035,
+      color: '#e0f7fa',
+      roughness: 0.08,
+      metalness: 0.16,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.1,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.86,
     })
   );
+  const riverBedMat = trackMat(new THREE.MeshStandardMaterial({ color: '#1b363d', roughness: 0.95 }));
   const dryBedMat = trackMat(new THREE.MeshStandardMaterial({ color: '#a89068', roughness: 0.96 }));
-  const bitumenMat = trackMat(new THREE.MeshStandardMaterial({ color: '#2b2826', roughness: 0.72 }));
-  const drainStoneMat = trackMat(new THREE.MeshStandardMaterial({ color: '#8f887b', roughness: 0.76 }));
+  const bitumenMat = trackMat(new THREE.MeshStandardMaterial({ color: '#24211f', roughness: 0.72 }));
+  const drainStoneMat = trackMat(new THREE.MeshStandardMaterial({ color: '#8f887b', bumpMap: stoneBump, bumpScale: 0.04, roughness: 0.76 }));
   const foliageMat = trackMat(new THREE.MeshStandardMaterial({ color: theme.foliageHex, roughness: 0.86 }));
   const pineMat = trackMat(new THREE.MeshStandardMaterial({ color: '#245836', roughness: 0.88 }));
   const thatchMat = trackMat(new THREE.MeshStandardMaterial({ color: '#b59457', roughness: 0.95 }));
@@ -586,13 +678,16 @@ export function buildIndusSettlementScene(
 
   const amphoraProfile = [
     new THREE.Vector2(0.01, 0),
-    new THREE.Vector2(0.14, 0.02),
-    new THREE.Vector2(0.24, 0.22),
-    new THREE.Vector2(0.21, 0.42),
-    new THREE.Vector2(0.1, 0.56),
-    new THREE.Vector2(0.13, 0.64),
+    new THREE.Vector2(0.11, 0.015),
+    new THREE.Vector2(0.16, 0.05),
+    new THREE.Vector2(0.25, 0.22),
+    new THREE.Vector2(0.24, 0.34),
+    new THREE.Vector2(0.17, 0.45),
+    new THREE.Vector2(0.095, 0.54),
+    new THREE.Vector2(0.135, 0.62),
+    new THREE.Vector2(0.115, 0.65),
   ];
-  const amphoraGeo = trackGeo(new THREE.LatheGeometry(amphoraProfile, 12));
+  const amphoraGeo = trackGeo(new THREE.LatheGeometry(amphoraProfile, 16));
 
   /* =========================================================================
    * SHARED PRIMITIVE HELPERS (called selectively by each site's bespoke plan!)
@@ -782,6 +877,15 @@ export function buildIndusSettlementScene(
       addCollider(cx - halfX, cx + halfX, cz - halfZ, cz + halfZ, 'angled-house');
     }
 
+    // Physical 3D Brick/Stone Stringcourses & Cornice Ledge for genuine architectural depth
+    const lowerCourse = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.16, 0.14, d + 0.16)), stoneMat);
+    lowerCourse.position.set(0, 0.26, 0);
+    const midBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.14, 0.11, d + 0.14)), bakedBrickMat);
+    midBand.position.set(0, h * 0.56 + 0.18, 0);
+    const upperCourse = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.22, 0.13, d + 0.22)), stoneMat);
+    upperCourse.position.set(0, h + 0.12, 0);
+    house.add(lowerCourse, midBand, upperCourse);
+
     const roof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.34, 0.24, d + 0.34)), mudBrickMat);
     roof.position.set(0, h + 0.32, 0);
     roof.castShadow = true;
@@ -789,7 +893,7 @@ export function buildIndusSettlementScene(
     house.add(roof);
 
     // Coping rim & clay roof drainage chute
-    const coping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.4, 0.12, d + 0.4)), stoneMat);
+    const coping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w + 0.42, 0.14, d + 0.42)), stoneMat);
     coping.position.set(0, h + 0.46, 0);
     house.add(coping);
     const roofSpout = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.12, 0.58)), terracottaMat);
@@ -807,9 +911,11 @@ export function buildIndusSettlementScene(
       upper.position.set(-w * 0.12, h + 0.44 + h * 0.34, -d * 0.12);
       upper.castShadow = true;
       upper.receiveShadow = true;
+      const upperBand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.6, 0.11, d * 0.6)), stoneMat);
+      upperBand.position.set(-w * 0.12, h + 0.44 + h * 0.64, -d * 0.12);
       const upperRoof = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.64, 0.2, d * 0.64)), woodMat);
       upperRoof.position.set(-w * 0.12, h + 0.44 + h * 0.68 + 0.1, -d * 0.12);
-      house.add(upper, upperRoof);
+      house.add(upper, upperBand, upperRoof);
     }
 
     rootGroup.add(house);
@@ -939,17 +1045,34 @@ export function buildIndusSettlementScene(
       shop.add(pad, post);
     });
 
-    const awningMat = trackMat(new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.72, side: THREE.DoubleSide }));
-    const canopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.75, 0.1, 3.65)), awningMat);
-    canopy.position.set(0, 2.78, 0);
-    canopy.rotation.x = 0.14;
+    const awningMat = trackMat(new THREE.MeshStandardMaterial({ map: awningTex, roughness: 0.78, side: THREE.DoubleSide }));
+    // Curved draped cloth roof with catenary sag + timber rafters + scalloped valance
+    const canopyGeo = trackGeo(new THREE.PlaneGeometry(4.85, 3.75, 10, 6));
+    canopyGeo.rotateX(-Math.PI / 2);
+    const cPos = canopyGeo.attributes.position;
+    for (let vi = 0; vi < cPos.count; vi++) {
+      const vx = cPos.getX(vi);
+      const vz = cPos.getZ(vi);
+      // Slight central bow and edge drape + forward tilt
+      const sag = -0.14 * Math.sin(((vx + 2.425) / 4.85) * Math.PI) * 0.35 + 0.08 * Math.cos((vz / 1.875) * Math.PI * 0.5);
+      const drapeEdge = Math.abs(vz) > 1.55 ? -0.18 : 0;
+      cPos.setY(vi, sag + drapeEdge - vz * 0.11);
+    }
+    canopyGeo.computeVertexNormals();
+    const canopy = new THREE.Mesh(canopyGeo, awningMat);
+    canopy.position.set(0, 2.86, 0);
     canopy.castShadow = true;
-    // Front fabric valance skirt & support beam
-    const valance = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.75, 0.22, 0.08)), awningMat);
-    valance.position.set(0, 2.45, 1.78);
-    const beamF = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.1, 0.12, 0.12)), darkWoodMat);
-    beamF.position.set(0, 2.55, 1.3);
-    shop.add(canopy, valance, beamF);
+
+    // Front cloth curtain valance + timber purlins & tie poles
+    const valance = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.75, 0.3)), awningMat);
+    valance.position.set(0, 2.44, 1.82);
+    const beamF = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 4.2, 8)), darkWoodMat);
+    beamF.rotation.z = Math.PI / 2;
+    beamF.position.set(0, 2.58, 1.3);
+    const beamB = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 4.2, 8)), darkWoodMat);
+    beamB.rotation.z = Math.PI / 2;
+    beamB.position.set(0, 2.86, -1.3);
+    shop.add(canopy, valance, beamF, beamB);
 
     const counterBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.6, 0.9, 0.78)), bakedBrickMat);
     counterBase.position.set(0, 0.55, 0.78);
@@ -1170,9 +1293,15 @@ export function buildIndusSettlementScene(
     const riverGrp = new THREE.Group();
     riverGrp.position.set(cx, 0, cz);
     riverGrp.rotation.y = rotY;
+    if (!dry) {
+      const riverBed = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(w + 1.4, l)), riverBedMat);
+      riverBed.rotateX(-Math.PI / 2);
+      riverBed.position.y = 0.02;
+      riverGrp.add(riverBed);
+    }
     const ch = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(w, l)), dry ? dryBedMat : waterMat);
     ch.rotateX(-Math.PI / 2);
-    ch.position.y = dry ? 0.04 : 0.08;
+    ch.position.y = dry ? 0.04 : 0.14;
     if (!dry) waterMeshes.push(ch);
     riverGrp.add(ch);
 
@@ -1455,27 +1584,59 @@ export function buildIndusSettlementScene(
     addCollider(-18.2, 0, 3.5, 6, 'mohenjo-citadel-south-wall');
     addCollider(-1.2, 0.2, -18, 6, 'mohenjo-citadel-east-ledge');
 
-    // Monumental Watertight Great Bath + Coping Stones + Pillared Colonnade + 8 Changing Rooms
-    const bathOuter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14, 1.05, 9.8)), bakedBrickMat);
-    bathOuter.position.set(-11, citH + 0.52, -6);
-    bathOuter.castShadow = true;
-    bathOuter.receiveShadow = true;
-    const bathCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14.3, 0.16, 10.1)), stoneMat);
-    bathCoping.position.set(-11, citH + 1.06, -6);
-    const poolBitumen = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.2, 0.85, 6.2)), bitumenMat);
-    poolBitumen.position.set(-11, citH + 0.62, -6);
-    const bathWater = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.6, 0.2, 5.6)), waterMat);
-    bathWater.position.set(-11, citH + 0.96, -6);
-    waterMeshes.push(bathWater);
-    rootGroup.add(bathOuter, bathCoping, poolBitumen, bathWater);
+    // Monumental Watertight Great Bath: 4-Sided Rim Walls + Coping Molding + Sunken Bitumen Basin + Flight Steps
+    const bathGroup = new THREE.Group();
+    bathGroup.position.set(-11, citH, -6);
 
-    [-1, 1].forEach((dir) => {
-      for (let st = 0; st < 4; st++) {
-        const step = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 0.18, 0.58)), bakedBrickMat);
-        step.position.set(-11, citH + 0.94 - st * 0.16, -6 + dir * (2.6 - st * 0.5));
-        rootGroup.add(step);
-      }
+    // Sunken waterproofed bitumen pool floor & apron deck
+    const poolFloor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(10.6, 0.16, 6.6)), bitumenMat);
+    poolFloor.position.set(0, 0.12, 0);
+    poolFloor.receiveShadow = true;
+    const bathDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(14.4, 0.22, 10.4)), bakedBrickMat);
+    bathDeck.position.set(0, 0.05, 0);
+    bathDeck.receiveShadow = true;
+    bathGroup.add(poolFloor, bathDeck);
+
+    // 4-sided raised masonry basin rim walls (no overlapping Z-fighting boxes!)
+    [
+      { x: 0, z: -3.9, w: 14.0, d: 1.8 },
+      { x: 0, z: 3.9, w: 14.0, d: 1.8 },
+      { x: -6.1, z: 0, w: 1.8, d: 6.2 },
+      { x: 6.1, z: 0, w: 1.8, d: 6.2 },
+    ].forEach((rw) => {
+      const wall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw.w, 1.02, rw.d)), bakedBrickMat);
+      wall.position.set(rw.x, 0.54, rw.z);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw.w + 0.18, 0.16, rw.d + 0.18)), stoneMat);
+      cap.position.set(rw.x, 1.1, rw.z);
+      bathGroup.add(wall, cap);
     });
+
+    // Clear rippled turquoise water inside the sunken rim
+    const bathWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(10.2, 5.8)), waterMat);
+    bathWater.rotateX(-Math.PI / 2);
+    bathWater.position.set(0, 0.86, 0);
+    waterMeshes.push(bathWater);
+    bathGroup.add(bathWater);
+
+    // North & South descending staircases with stepped cheeks down into the water
+    [-1, 1].forEach((dir) => {
+      for (let st = 0; st < 5; st++) {
+        const step = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.4, 0.18, 0.52)), bakedBrickMat);
+        step.position.set(0, 0.96 - st * 0.16, dir * (2.8 - st * 0.42));
+        step.castShadow = true;
+        step.receiveShadow = true;
+        bathGroup.add(step);
+      }
+      [-1.85, 1.85].forEach((cx) => {
+        const cheek = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.72, 2.2)), stoneMat);
+        cheek.position.set(cx, 0.68, dir * 2.0);
+        bathGroup.add(cheek);
+      });
+    });
+
+    rootGroup.add(bathGroup);
     for (let px = -16.5; px <= -5.5; px += 2.2) {
       const pBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.22, 0.92)), stoneMat);
       pBase.position.set(px, citH + 0.11, -1.2);
@@ -2072,14 +2233,22 @@ export function buildIndusSettlementScene(
     registerProtected(-25.8, -2.2, -14.8, 6.8, 'dholavira-castle');
 
     const wallH = 3.8 * wallHeightScale;
-    // Dressed limestone fortification rampart with corner bastions
+    // Dressed limestone fortification rampart with stepped horizontal stone courses + corner bastions
     const eastWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.5, wallH, 20)), stoneMat);
     eastWall.position.set(-3.5, citH + wallH * 0.5, -4);
+    const eastCourse1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.78, 0.18, 20.2)), drainStoneMat);
+    eastCourse1.position.set(-3.5, citH + wallH * 0.35, -4);
+    const eastCourse2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.86, 0.2, 20.3)), stoneMat);
+    eastCourse2.position.set(-3.5, citH + wallH - 0.15, -4);
     const northWall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22, wallH, 1.5)), stoneMat);
     northWall.position.set(-14, citH + wallH * 0.5, 5.5);
+    const northCourse1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22.2, 0.18, 1.78)), drainStoneMat);
+    northCourse1.position.set(-14, citH + wallH * 0.35, 5.5);
+    const northCourse2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(22.3, 0.2, 1.86)), stoneMat);
+    northCourse2.position.set(-14, citH + wallH - 0.15, 5.5);
     eastWall.castShadow = true;
     northWall.castShadow = true;
-    rootGroup.add(eastWall, northWall);
+    rootGroup.add(eastWall, eastCourse1, eastCourse2, northWall, northCourse1, northCourse2);
     [
       [-24.2, -13.2],
       [-3.8, -13.2],
@@ -2089,7 +2258,11 @@ export function buildIndusSettlementScene(
       const bastion = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.6, wallH * 1.08, 2.6)), stoneMat);
       bastion.position.set(bx, citH + wallH * 0.54, bz);
       bastion.castShadow = true;
-      rootGroup.add(bastion);
+      const bBelt = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.9, 0.22, 2.9)), drainStoneMat);
+      bBelt.position.set(bx, citH + wallH * 0.45, bz);
+      const bCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.95, 0.22, 2.95)), stoneMat);
+      bCap.position.set(bx, citH + wallH * 1.08, bz);
+      rootGroup.add(bastion, bBelt, bCap);
     });
     // Perimeter colliders on Citadel walls (courtyard interior clear if climbed, roads outside unobstructed)
     addCollider(-4.4, -2.6, -14, 6.4, 'dholavira-castle-east-wall');
@@ -2114,27 +2287,51 @@ export function buildIndusSettlementScene(
     rootGroup.add(stadiumFloor);
     registerProtected(-8.2, 10.2, 4.8, 17.2, 'dholavira-stadium');
 
-    // 4 Massive Cascading Stepped Sandstone Water Reservoirs wrapping East & South!
+    // 4 Massive Cascading Stepped Sandstone Water Reservoirs with real 4-sided stone courses & recessed clear basins!
     [
       { rx: 10, rz: -9, w: 14, d: 10 },
       { rx: 10, rz: -21, w: 12, d: 8 },
       { rx: 24, rz: -9, w: 11, d: 12 },
       { rx: -10, rz: 24, w: 15, d: 8 },
     ].forEach((res) => {
-      const tankFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(res.w, 1.4, res.d)), stoneMat);
-      tankFrame.position.set(res.rx, 0.7, res.rz);
-      tankFrame.receiveShadow = true;
-      const tankCoping = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(res.w + 0.36, 0.16, res.d + 0.36)), stoneMat);
-      tankCoping.position.set(res.rx, 1.42, res.rz);
-      const tankWater = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(res.w - 2.2, 0.25, res.d - 2.2)), waterMat);
-      tankWater.position.set(res.rx, 1.25, res.rz);
+      const tankGroup = new THREE.Group();
+      tankGroup.position.set(res.rx, 0, res.rz);
+
+      const rimThick = 1.15;
+      // Dark stone basin bed under translucent water
+      const tankBed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(res.w - 0.6, 0.14, res.d - 0.6)), riverBedMat);
+      tankBed.position.set(0, 0.1, 0);
+      tankBed.receiveShadow = true;
+      tankGroup.add(tankBed);
+
+      // 4-sided dressed sandstone embankment walls + stepped coping stone course
+      [
+        { x: 0, z: -res.d * 0.5 + rimThick * 0.5, bw: res.w, bd: rimThick },
+        { x: 0, z: res.d * 0.5 - rimThick * 0.5, bw: res.w, bd: rimThick },
+        { x: -res.w * 0.5 + rimThick * 0.5, z: 0, bw: rimThick, bd: res.d - rimThick * 2 },
+        { x: res.w * 0.5 - rimThick * 0.5, z: 0, bw: rimThick, bd: res.d - rimThick * 2 },
+      ].forEach((rw) => {
+        const bank = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw.bw, 1.35, rw.bd)), stoneMat);
+        bank.position.set(rw.x, 0.68, rw.z);
+        bank.castShadow = true;
+        bank.receiveShadow = true;
+        const cap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(rw.bw + 0.18, 0.18, rw.bd + 0.18)), drainStoneMat);
+        cap.position.set(rw.x, 1.42, rw.z);
+        tankGroup.add(bank, cap);
+      });
+
+      const tankWater = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(res.w - rimThick * 2, res.d - rimThick * 2)), waterMat);
+      tankWater.rotateX(-Math.PI / 2);
+      tankWater.position.set(0, 1.16, 0);
       waterMeshes.push(tankWater);
-      rootGroup.add(tankFrame, tankCoping, tankWater);
-      for (let st = 0; st < 4; st++) {
-        const step = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 0.2, 0.55)), stoneMat);
-        step.position.set(res.rx - res.w * 0.34 + st * 0.38, 1.2 - st * 0.2, res.rz);
-        rootGroup.add(step);
+      tankGroup.add(tankWater);
+
+      for (let st = 0; st < 5; st++) {
+        const step = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.2, 0.2, 0.58)), stoneMat);
+        step.position.set(-res.w * 0.34 + st * 0.36, 1.24 - st * 0.2, 0);
+        tankGroup.add(step);
       }
+      rootGroup.add(tankGroup);
       registerProtected(res.rx - res.w * 0.54, res.rx + res.w * 0.54, res.rz - res.d * 0.54, res.rz + res.d * 0.54, 'reservoir');
       addCollider(res.rx - res.w * 0.52, res.rx + res.w * 0.52, res.rz - res.d * 0.52, res.rz + res.d * 0.52, 'reservoir');
     });
@@ -5919,6 +6116,7 @@ export function buildIndusSettlementScene(
     boatsAndCarts,
     potteryWheels,
     waterMeshes,
+    waterTextures,
     hearthLights,
     streetLamps,
     wallColliders,

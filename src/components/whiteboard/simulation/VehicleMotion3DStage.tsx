@@ -63,6 +63,7 @@ import {
   type CalibratedVehicleRig,
 } from '../../../lib/simulations/vehicleAssetLoader';
 import type { SimulationEnvironmentId } from '../../../lib/simulations/types';
+import { Mobile3DScrollOverlay, useMobile3DScrollStrip } from './Mobile3DScrollOverlay';
 
 type CameraPreset = 'follow' | 'orbit' | 'top' | 'cockpit' | 'side';
 
@@ -602,6 +603,7 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
   const [newObstacleKind, setNewObstacleKind] = useState<ObstacleKind>('ramp');
   const [rampHeightM, setRampHeightM] = useState(1.8);
   const [modelsLoadingCount, setModelsLoadingCount] = useState(0);
+  const { isStripOpen, handleCanvasTouchStart, handleReopenStrip } = useMobile3DScrollStrip();
 
   // Mobile/Touch Input State: Vertical Two-Button Forward/Reverse Rocker + Separate Steer Left/Right
   const driveStateRef = useRef({
@@ -1176,10 +1178,12 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
         <div
           ref={mountRef}
           onPointerDown={(e) => {
+            handleCanvasTouchStart();
             pointerDownRef.current = true;
             pointerLastRef.current = { x: e.clientX, y: e.clientY };
             if (cameraMode !== 'orbit') setCameraMode('orbit');
           }}
+          onTouchStart={handleCanvasTouchStart}
           onPointerMove={(e) => {
             if (!pointerDownRef.current) return;
             const dx = e.clientX - pointerLastRef.current.x;
@@ -1200,6 +1204,8 @@ export const VehicleMotion3DStage: React.FC<VehicleMotion3DStageProps> = ({
           className="w-full h-full cursor-grab active:cursor-grabbing"
           style={{ touchAction: 'none' }}
         />
+
+        <Mobile3DScrollOverlay isStripOpen={isStripOpen} onOpenStrip={handleReopenStrip} />
 
         {modelsLoadingCount > 0 && (
           <div className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-slate-950/85 border border-sky-500/40 text-[11px] font-semibold text-sky-300 pointer-events-none">

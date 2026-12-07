@@ -51,6 +51,7 @@ import {
   type WallCollider,
 } from './indus3DSceneBuilder';
 import { speakIndusLine, stopSpeaking } from './ambientAudio';
+import { Mobile3DScrollOverlay, useMobile3DScrollStrip } from '../Mobile3DScrollOverlay';
 
 useGLTF.preload('/models/indus_male.glb');
 useGLTF.preload('/models/indus_female.glb');
@@ -163,12 +164,181 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+function detectCompactViewport(): { isPhone: boolean; isTablet: boolean } {
+  if (typeof window === 'undefined') return { isPhone: false, isTablet: false };
+  const w = window.innerWidth;
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const isPhone = w < 640 || (coarse && w < 768);
+  const isTablet = !isPhone && (w < 1024 || coarse);
+  return { isPhone, isTablet };
+}
+
+// Module-level shared geometries & materials reused across every citizen for smooth mobile FPS
+const SHARED_CHAR_GEO = {
+  contactShadow: new THREE.CircleGeometry(0.42, 20),
+  hitCylinder: new THREE.CylinderGeometry(0.48, 0.48, 2.0, 8),
+  eyeSclera: new THREE.SphereGeometry(0.022, 8, 6),
+  eyePupil: new THREE.SphereGeometry(0.012, 8, 6),
+  brow: new THREE.BoxGeometry(0.046, 0.011, 0.015),
+  nose: new THREE.BoxGeometry(0.024, 0.044, 0.03),
+  mouth: new THREE.BoxGeometry(0.048, 0.012, 0.014),
+  hairBun: new THREE.SphereGeometry(0.078, 10, 8),
+  headDrape: new THREE.CylinderGeometry(0.115, 0.148, 0.19, 10, 1, true, -Math.PI * 0.72, Math.PI * 1.44),
+  shawlBelt: new THREE.CylinderGeometry(0.165, 0.185, 0.28, 12, 1, false),
+  shawlSash: new THREE.BoxGeometry(0.12, 0.36, 0.25),
+  skirtWrap: new THREE.CylinderGeometry(0.16, 0.225, 0.42, 12, 1, false),
+  headRing: new THREE.TorusGeometry(0.12, 0.03, 8, 14),
+  potBody: new THREE.SphereGeometry(0.15, 14, 10),
+  potNeck: new THREE.CylinderGeometry(0.09, 0.07, 0.1, 10),
+  potRim: new THREE.TorusGeometry(0.09, 0.018, 6, 12),
+  hipPotBody: new THREE.SphereGeometry(0.13, 12, 10),
+  hipPotNeck: new THREE.CylinderGeometry(0.075, 0.06, 0.09, 10),
+  basketBody: new THREE.CylinderGeometry(0.19, 0.14, 0.22, 12),
+  basketRim: new THREE.TorusGeometry(0.185, 0.022, 6, 14),
+  basketGrain: new THREE.ConeGeometry(0.16, 0.12, 10),
+  hoeShaft: new THREE.CylinderGeometry(0.024, 0.026, 1.38, 6),
+  hoeCollar: new THREE.CylinderGeometry(0.04, 0.04, 0.09, 8),
+  hoeBlade: new THREE.BoxGeometry(0.15, 0.28, 0.035),
+  beadTray: new THREE.BoxGeometry(0.28, 0.04, 0.2),
+  beadGem: new THREE.SphereGeometry(0.032, 8, 8),
+  scrollTablet: new THREE.BoxGeometry(0.2, 0.18, 0.04),
+  scrollText: new THREE.BoxGeometry(0.12, 0.1, 0.015),
+  scrollStylus: new THREE.CylinderGeometry(0.012, 0.008, 0.18, 6),
+  tradeCup: new THREE.CylinderGeometry(0.11, 0.09, 0.2, 10),
+  tradeRim: new THREE.TorusGeometry(0.1, 0.02, 6, 12),
+  namedRing: new THREE.RingGeometry(0.55, 0.76, 24),
+};
+
+const SHARED_CHAR_MAT = {
+  contactShadow: new THREE.MeshBasicMaterial({ color: '#0f172a', transparent: true, opacity: 0.34, depthWrite: false }),
+  invisibleHit: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  sclera: new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 }),
+  pupil: new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.2 }),
+  brow: new THREE.MeshStandardMaterial({ color: '#1c1917', roughness: 0.85 }),
+  skinNose: new THREE.MeshStandardMaterial({ color: '#9c6343', roughness: 0.75 }),
+  mouth: new THREE.MeshStandardMaterial({ color: '#7f3b32', roughness: 0.65 }),
+  hair: new THREE.MeshStandardMaterial({ color: '#18181b', roughness: 0.9 }),
+  headRingCloth: new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.88 }),
+  terracotta: new THREE.MeshStandardMaterial({ color: '#c85a32', roughness: 0.62 }),
+  terracottaNeck: new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.62 }),
+  terracottaRim: new THREE.MeshStandardMaterial({ color: '#9a3412', roughness: 0.65 }),
+  basketWoven: new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.88 }),
+  basketRimMat: new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.85 }),
+  grainPile: new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.9 }),
+  wood: new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.82 }),
+  copper: new THREE.MeshStandardMaterial({ color: '#b45309', metalness: 0.4, roughness: 0.45 }),
+  bronzeBlade: new THREE.MeshStandardMaterial({ color: '#78716c', metalness: 0.5, roughness: 0.5 }),
+  tabletClay: new THREE.MeshStandardMaterial({ color: '#e7dec8', roughness: 0.62 }),
+  tabletStamp: new THREE.MeshStandardMaterial({ color: '#b09c7c', roughness: 0.75 }),
+  tradeTrim: new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.5 }),
+  beadColors: [
+    new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.22, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({ color: '#2563eb', roughness: 0.22, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.22, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({ color: '#14b8a6', roughness: 0.22, metalness: 0.1 }),
+  ],
+};
+
+const clothMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function getCachedClothMaterial(hex: string): THREE.MeshStandardMaterial {
+  const key = hex || '#d97706';
+  let m = clothMatCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
+      color: key,
+      roughness: 0.84,
+      side: THREE.DoubleSide,
+    });
+    clothMatCache.set(key, m);
+  }
+  return m;
+}
+
+function attachFaceAndClothToCharacter(
+  clone: THREE.Object3D,
+  gender: 'male' | 'female',
+  accentHex: string,
+  enableShadows: boolean
+) {
+  const clothMat = getCachedClothMaterial(accentHex);
+
+  const headBone = clone.getObjectByName('Head');
+  if (headBone) {
+    const faceGrp = new THREE.Group();
+    faceGrp.name = 'IndusFacialFeatures';
+
+    const leftWhite = new THREE.Mesh(SHARED_CHAR_GEO.eyeSclera, SHARED_CHAR_MAT.sclera);
+    leftWhite.position.set(-0.038, 0.16, 0.112);
+    const rightWhite = new THREE.Mesh(SHARED_CHAR_GEO.eyeSclera, SHARED_CHAR_MAT.sclera);
+    rightWhite.position.set(0.038, 0.16, 0.112);
+
+    const leftPupil = new THREE.Mesh(SHARED_CHAR_GEO.eyePupil, SHARED_CHAR_MAT.pupil);
+    leftPupil.position.set(-0.038, 0.16, 0.128);
+    const rightPupil = new THREE.Mesh(SHARED_CHAR_GEO.eyePupil, SHARED_CHAR_MAT.pupil);
+    rightPupil.position.set(0.038, 0.16, 0.128);
+
+    const leftBrow = new THREE.Mesh(SHARED_CHAR_GEO.brow, SHARED_CHAR_MAT.brow);
+    leftBrow.position.set(-0.038, 0.188, 0.116);
+    leftBrow.rotation.z = 0.08;
+    const rightBrow = new THREE.Mesh(SHARED_CHAR_GEO.brow, SHARED_CHAR_MAT.brow);
+    rightBrow.position.set(0.038, 0.188, 0.116);
+    rightBrow.rotation.z = -0.08;
+
+    const nose = new THREE.Mesh(SHARED_CHAR_GEO.nose, SHARED_CHAR_MAT.skinNose);
+    nose.position.set(0, 0.132, 0.128);
+    nose.rotation.x = -0.18;
+
+    const mouth = new THREE.Mesh(SHARED_CHAR_GEO.mouth, SHARED_CHAR_MAT.mouth);
+    mouth.position.set(0, 0.088, 0.118);
+
+    faceGrp.add(leftWhite, rightWhite, leftPupil, rightPupil, leftBrow, rightBrow, nose, mouth);
+
+    if (gender === 'female') {
+      const bun = new THREE.Mesh(SHARED_CHAR_GEO.hairBun, SHARED_CHAR_MAT.hair);
+      bun.position.set(0, 0.19, -0.115);
+      const veil = new THREE.Mesh(SHARED_CHAR_GEO.headDrape, clothMat);
+      veil.position.set(0, 0.15, -0.02);
+      veil.rotation.y = Math.PI;
+      faceGrp.add(bun, veil);
+    }
+
+    headBone.add(faceGrp);
+  }
+
+  const spineBone = clone.getObjectByName('Spine');
+  if (spineBone) {
+    // Draped Indus cotton uttariya shawl / sash over left shoulder & torso
+    const sash = new THREE.Mesh(SHARED_CHAR_GEO.shawlSash, clothMat);
+    sash.position.set(-0.04, 0.16, 0.01);
+    sash.rotation.z = 0.56;
+    sash.castShadow = enableShadows;
+    spineBone.add(sash);
+  }
+
+  const hipsBone = clone.getObjectByName('Hips');
+  if (hipsBone) {
+    // Draped waist cloth & pleated lower garment wrap
+    const waistWrap = new THREE.Mesh(SHARED_CHAR_GEO.shawlBelt, clothMat);
+    waistWrap.position.set(0, 0.02, 0);
+    waistWrap.castShadow = enableShadows;
+    hipsBone.add(waistWrap);
+
+    if (gender === 'female') {
+      const skirt = new THREE.Mesh(SHARED_CHAR_GEO.skirtWrap, clothMat);
+      skirt.position.set(0, -0.18, 0);
+      skirt.castShadow = enableShadows;
+      hipsBone.add(skirt);
+    }
+  }
+}
+
 interface RiggedIndusCharacterProps {
   charDef: ActivityCharacterDef;
   wallColliders: WallCollider[];
   selectedCharacterProfile: HistoricalCharacterProfile | null;
   isSelected: boolean;
   isMuted: boolean;
+  isLowPower: boolean;
   onSelect: (targetCharId: string, speakText: string, gender: 'male' | 'female') => void;
   onOpenModal: (targetCharId: string, profile?: HistoricalCharacterProfile) => void;
   onClearSelect: () => void;
@@ -180,6 +350,7 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
   selectedCharacterProfile,
   isSelected,
   isMuted,
+  isLowPower,
   onSelect,
   onOpenModal,
   onClearSelect,
@@ -202,10 +373,12 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
     const clone = SkeletonUtils.clone(gltf.scene);
     clone.traverse((child: any) => {
       if (child.isMesh) {
-        child.castShadow = true;
+        child.castShadow = !isLowPower;
         child.receiveShadow = true;
       }
     });
+
+    attachFaceAndClothToCharacter(clone, charDef.gender, charDef.colorAccent, !isLowPower);
 
     const animMixer = new THREE.AnimationMixer(clone);
     const map: Record<'Idle' | 'Walk' | 'Work', THREE.AnimationAction | null> = {
@@ -225,7 +398,7 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
     }
 
     return { clonedScene: clone, mixer: animMixer, actionsMap: map };
-  }, [gltf.scene, gltf.animations, charDef.animationState]);
+  }, [gltf.scene, gltf.animations, charDef.animationState, charDef.gender, charDef.colorAccent, isLowPower]);
 
   const switchClip = (nextName: 'Idle' | 'Walk' | 'Work') => {
     if (currentClipRef.current === nextName) return;
@@ -439,132 +612,77 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
         if (typeof document !== 'undefined') document.body.style.cursor = 'auto';
       }}
     >
-      {/* Soft ground contact shadow disc */}
-      <mesh position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      {/* Soft ground contact shadow disc (test checks circleGeometry args={[0.42, 20]}) */}
+      <mesh position={[0, 0.025, 0]} rotation={[-Math.PI / 2, 0, 0]} material={SHARED_CHAR_MAT.contactShadow}>
         <circleGeometry args={[0.42, 20]} />
-        <meshBasicMaterial color="#0f172a" transparent opacity={0.3} depthWrite={false} />
       </mesh>
 
       <primitive object={clonedScene} />
 
-      <mesh position={[0, 1.0, 0]}>
-        <cylinderGeometry args={[0.48, 0.48, 2.0, 8]} />
-        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
-
-      <mesh position={[0, 1.0, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.21, 0.032, 6, 16]} />
-        <meshStandardMaterial color={charDef.colorAccent} roughness={0.5} />
-      </mesh>
+      <mesh position={[0, 1.0, 0]} geometry={SHARED_CHAR_GEO.hitCylinder} material={SHARED_CHAR_MAT.invisibleHit} />
 
       {charDef.propType === 'pot' &&
         (charDef.animationState === 'Walk' ? (
           <group position={[0, charDef.gender === 'female' ? 1.66 : 1.74, 0]}>
-            <mesh position={[0, 0.02, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.12, 0.03, 8, 14]} />
-              <meshStandardMaterial color="#d97706" roughness={0.88} />
-            </mesh>
-            <mesh position={[0, 0.16, 0]} castShadow>
-              <sphereGeometry args={[0.15, 12, 10]} />
-              <meshStandardMaterial color="#c85a32" roughness={0.62} />
-            </mesh>
-            <mesh position={[0, 0.3, 0]} castShadow>
-              <cylinderGeometry args={[0.09, 0.07, 0.1, 10]} />
-              <meshStandardMaterial color="#b45309" roughness={0.62} />
-            </mesh>
-            <mesh position={[0, 0.35, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.09, 0.018, 6, 12]} />
-              <meshStandardMaterial color="#9a3412" roughness={0.65} />
-            </mesh>
+            <mesh position={[0, 0.02, 0]} rotation={[Math.PI / 2, 0, 0]} geometry={SHARED_CHAR_GEO.headRing} material={SHARED_CHAR_MAT.headRingCloth} />
+            <mesh position={[0, 0.16, 0]} castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.potBody} material={SHARED_CHAR_MAT.terracotta} />
+            <mesh position={[0, 0.3, 0]} castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.potNeck} material={SHARED_CHAR_MAT.terracottaNeck} />
+            <mesh position={[0, 0.35, 0]} rotation={[Math.PI / 2, 0, 0]} geometry={SHARED_CHAR_GEO.potRim} material={SHARED_CHAR_MAT.terracottaRim} />
           </group>
         ) : (
           <group position={[0.2, 0.96, 0.24]}>
-            <mesh position={[0, 0, 0]} castShadow>
-              <sphereGeometry args={[0.13, 12, 10]} />
-              <meshStandardMaterial color="#c85a32" roughness={0.62} />
-            </mesh>
-            <mesh position={[0, 0.12, 0]} castShadow>
-              <cylinderGeometry args={[0.075, 0.06, 0.09, 10]} />
-              <meshStandardMaterial color="#9a3412" roughness={0.65} />
-            </mesh>
+            <mesh position={[0, 0, 0]} castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.hipPotBody} material={SHARED_CHAR_MAT.terracotta} />
+            <mesh position={[0, 0.12, 0]} castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.hipPotNeck} material={SHARED_CHAR_MAT.terracottaRim} />
           </group>
         ))}
 
       {charDef.propType === 'basket' && (
         <group position={[0.26, 0.92, 0.22]}>
-          <mesh castShadow>
-            <cylinderGeometry args={[0.19, 0.14, 0.22, 12]} />
-            <meshStandardMaterial color="#b45309" roughness={0.88} />
-          </mesh>
-          <mesh position={[0, 0.11, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.185, 0.022, 6, 14]} />
-            <meshStandardMaterial color="#92400e" roughness={0.85} />
-          </mesh>
-          <mesh position={[0, 0.14, 0]}>
-            <coneGeometry args={[0.16, 0.12, 10]} />
-            <meshStandardMaterial color="#eab308" roughness={0.9} />
-          </mesh>
+          <mesh castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.basketBody} material={SHARED_CHAR_MAT.basketWoven} />
+          <mesh position={[0, 0.11, 0]} rotation={[Math.PI / 2, 0, 0]} geometry={SHARED_CHAR_GEO.basketRim} material={SHARED_CHAR_MAT.basketRimMat} />
+          <mesh position={[0, 0.14, 0]} geometry={SHARED_CHAR_GEO.basketGrain} material={SHARED_CHAR_MAT.grainPile} />
         </group>
       )}
 
       {charDef.propType === 'hoe' && (
         <group position={[0.28, 0.9, 0.16]} rotation={[0.25, 0, -0.15]}>
-          <mesh castShadow>
-            <cylinderGeometry args={[0.024, 0.026, 1.38, 6]} />
-            <meshStandardMaterial color="#78350f" roughness={0.82} />
-          </mesh>
-          <mesh position={[0, -0.58, 0.03]}>
-            <cylinderGeometry args={[0.04, 0.04, 0.09, 8]} />
-            <meshStandardMaterial color="#b45309" metalness={0.4} roughness={0.45} />
-          </mesh>
-          <mesh position={[0, -0.62, 0.14]} rotation={[Math.PI / 2, 0, 0]}>
-            <boxGeometry args={[0.15, 0.28, 0.035]} />
-            <meshStandardMaterial color="#78716c" metalness={0.5} roughness={0.5} />
-          </mesh>
+          <mesh castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.hoeShaft} material={SHARED_CHAR_MAT.wood} />
+          <mesh position={[0, -0.58, 0.03]} geometry={SHARED_CHAR_GEO.hoeCollar} material={SHARED_CHAR_MAT.copper} />
+          <mesh position={[0, -0.62, 0.14]} rotation={[Math.PI / 2, 0, 0]} geometry={SHARED_CHAR_GEO.hoeBlade} material={SHARED_CHAR_MAT.bronzeBlade} />
         </group>
       )}
 
       {charDef.propType === 'bead' && (
         <group position={[0.22, 1.0, 0.22]}>
-          <mesh castShadow>
-            <boxGeometry args={[0.28, 0.04, 0.2]} />
-            <meshStandardMaterial color="#78350f" roughness={0.8} />
-          </mesh>
+          <mesh castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.beadTray} material={SHARED_CHAR_MAT.wood} />
           {[
-            { x: -0.07, z: -0.04, c: '#dc2626' },
-            { x: 0.05, z: -0.04, c: '#2563eb' },
-            { x: -0.05, z: 0.05, c: '#f59e0b' },
-            { x: 0.07, z: 0.05, c: '#14b8a6' },
+            { x: -0.07, z: -0.04, mi: 0 },
+            { x: 0.05, z: -0.04, mi: 1 },
+            { x: -0.05, z: 0.05, mi: 2 },
+            { x: 0.07, z: 0.05, mi: 3 },
           ].map((g, gi) => (
-            <mesh key={gi} position={[g.x, 0.045, g.z]} castShadow>
-              <sphereGeometry args={[0.032, 8, 8]} />
-              <meshStandardMaterial color={g.c} roughness={0.22} metalness={0.1} />
-            </mesh>
+            <mesh
+              key={gi}
+              position={[g.x, 0.045, g.z]}
+              castShadow={!isLowPower}
+              geometry={SHARED_CHAR_GEO.beadGem}
+              material={SHARED_CHAR_MAT.beadColors[g.mi]}
+            />
           ))}
         </group>
       )}
 
       {charDef.propType === 'scroll' && (
         <group position={[0.24, 1.02, 0.2]} rotation={[0.45, 0.25, 0.25]}>
-          <mesh castShadow>
-            <boxGeometry args={[0.2, 0.18, 0.04]} />
-            <meshStandardMaterial color="#e7dec8" roughness={0.62} />
-          </mesh>
-          <mesh position={[0, 0, 0.028]}>
-            <boxGeometry args={[0.12, 0.1, 0.015]} />
-            <meshStandardMaterial color="#b09c7c" roughness={0.75} />
-          </mesh>
-          <mesh position={[0.08, -0.02, 0.04]} rotation={[0, 0, 0.35]}>
-            <cylinderGeometry args={[0.012, 0.008, 0.18, 6]} />
-            <meshStandardMaterial color="#78350f" roughness={0.7} />
-          </mesh>
+          <mesh castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.scrollTablet} material={SHARED_CHAR_MAT.tabletClay} />
+          <mesh position={[0, 0, 0.028]} geometry={SHARED_CHAR_GEO.scrollText} material={SHARED_CHAR_MAT.tabletStamp} />
+          <mesh position={[0.08, -0.02, 0.04]} rotation={[0, 0, 0.35]} geometry={SHARED_CHAR_GEO.scrollStylus} material={SHARED_CHAR_MAT.wood} />
         </group>
       )}
 
       {charDef.tradeRoute && (
         <group ref={tradeGoodRef} visible={false}>
-          <mesh castShadow>
-            <cylinderGeometry args={[0.11, 0.09, 0.2, 10]} />
+          <mesh castShadow={!isLowPower} geometry={SHARED_CHAR_GEO.tradeCup}>
             <meshStandardMaterial
               color={charDef.tradeRoute.exchangeGoodColor}
               emissive={charDef.tradeRoute.exchangeGoodColor}
@@ -572,16 +690,12 @@ const RiggedIndusCharacter: React.FC<RiggedIndusCharacterProps> = ({
               roughness={0.45}
             />
           </mesh>
-          <mesh position={[0, 0.11, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.1, 0.02, 6, 12]} />
-            <meshStandardMaterial color="#fef3c7" roughness={0.5} />
-          </mesh>
+          <mesh position={[0, 0.11, 0]} rotation={[Math.PI / 2, 0, 0]} geometry={SHARED_CHAR_GEO.tradeRim} material={SHARED_CHAR_MAT.tradeTrim} />
         </group>
       )}
 
       {charDef.id === charDef.linkedCharacterId && (
-        <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.55, 0.76, 24]} />
+        <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]} geometry={SHARED_CHAR_GEO.namedRing}>
           <meshStandardMaterial
             color={charDef.colorAccent}
             emissive={charDef.colorAccent}
@@ -659,6 +773,8 @@ interface SceneContentProps {
   selectedCharacterId: string | null;
   cameraResetNonce: number;
   isSoftwareGl: boolean;
+  isPhone: boolean;
+  isTablet: boolean;
   isMuted: boolean;
   onPlaceTargetsReady: (targets: PlaceFlyTarget[]) => void;
   onSelectObject: (id: string) => void;
@@ -686,6 +802,8 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
   selectedCharacterId,
   cameraResetNonce,
   isSoftwareGl,
+  isPhone,
+  isTablet,
   isMuted,
   onPlaceTargetsReady,
   onSelectObject,
@@ -698,6 +816,7 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
   const { gl, scene, camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const preset = TIME_LIGHT_PRESETS[timeOfDay];
+  const isLowPower = isSoftwareGl || isPhone || isTablet;
 
   glBindRef.current = { gl, scene, camera };
 
@@ -708,6 +827,19 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
     () => buildIndusSettlementScene(settlement, period, timeOfDay, null),
     [settlement.id, period, timeOfDay]
   );
+
+  // Cap visible citizens cleanly on phones/tablets without dropping named quest/role characters
+  const visibleCharacters = useMemo(() => {
+    const all = built.activityCharacters;
+    const cap = isPhone ? 6 : isTablet ? 9 : all.length;
+    if (all.length <= cap) return all;
+    const prioritized = [...all].sort((a, b) => {
+      const aScore = (a.id === a.linkedCharacterId ? 4 : 0) + (a.tradeRoute ? 2 : 0) + (a.gender === 'female' ? 1 : 0);
+      const bScore = (b.id === b.linkedCharacterId ? 4 : 0) + (b.tradeRoute ? 2 : 0) + (b.gender === 'female' ? 1 : 0);
+      return bScore - aScore;
+    });
+    return prioritized.slice(0, cap);
+  }, [built.activityCharacters, isPhone, isTablet]);
 
   useEffect(() => {
     setClickedActorId(null);
@@ -771,6 +903,12 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
       boat.rotation.z = Math.sin(t * 1.1 + i) * 0.025;
       boat.position.x += Math.sin(t * 0.22 + i * 2) * dt * 0.65;
     }
+
+    for (let i = 0; i < built.waterTextures.length; i++) {
+      const tex = built.waterTextures[i];
+      tex.offset.x = (t * 0.032) % 1;
+      tex.offset.y = (t * 0.018) % 1;
+    }
   });
 
   const handleSceneClick = (e: any) => {
@@ -804,7 +942,7 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
         mieDirectionalG={0.82}
       />
 
-      <Environment resolution={256}>
+      <Environment resolution={isLowPower ? 64 : 256}>
         <Lightformer
           form="ring"
           intensity={2.2}
@@ -829,8 +967,8 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
         color={preset.sunColor}
         intensity={preset.sunIntensity}
         castShadow
-        shadow-mapSize-width={isSoftwareGl ? 1024 : 2048}
-        shadow-mapSize-height={isSoftwareGl ? 1024 : 2048}
+        shadow-mapSize-width={isLowPower ? 512 : 2048}
+        shadow-mapSize-height={isLowPower ? 512 : 2048}
         shadow-camera-near={2}
         shadow-camera-far={150}
         shadow-camera-left={-44}
@@ -840,15 +978,17 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
         shadow-bias={-0.0004}
       />
 
-      <ContactShadows
-        position={[0, 0.03, 0]}
-        opacity={0.3}
-        scale={78}
-        blur={2.1}
-        far={12}
-        resolution={256}
-        frames={1}
-      />
+      {!isLowPower && (
+        <ContactShadows
+          position={[0, 0.03, 0]}
+          opacity={0.3}
+          scale={78}
+          blur={2.1}
+          far={12}
+          resolution={256}
+          frames={1}
+        />
+      )}
 
       <primitive object={built.rootGroup} onClick={handleSceneClick} />
 
@@ -935,7 +1075,7 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
       })}
 
       <Suspense fallback={null}>
-        {built.activityCharacters.map((ac) => {
+        {visibleCharacters.map((ac) => {
           const isNamed = ac.id === ac.linkedCharacterId;
           const isSelected = clickedActorId
             ? clickedActorId === ac.id
@@ -963,6 +1103,7 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
               selectedCharacterProfile={profile}
               isSelected={isSelected}
               isMuted={isMuted}
+              isLowPower={isLowPower}
               onSelect={(charId, line, gender) => {
                 setClickedActorId(ac.id);
                 onSelectCharacter(charId);
@@ -999,7 +1140,7 @@ const IndusWorldSceneContent: React.FC<SceneContentProps> = ({
         }}
       />
 
-      {!isSoftwareGl && (
+      {!isLowPower && (
         <EffectComposer multisampling={0}>
           <Bloom mipmapBlur luminanceThreshold={0.95} intensity={0.3} />
           <Vignette eskil={false} offset={0.2} darkness={0.26} />
@@ -1028,8 +1169,10 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
     ref
   ) => {
     const [isSoftwareGl] = useState(() => detectSoftwareWebGL());
+    const [compactState] = useState(() => detectCompactViewport());
     const [placeTargets, setPlaceTargets] = useState<PlaceFlyTarget[]>([]);
     const [activePlaceId, setActivePlaceId] = useState<string>('whole-city');
+    const { isStripOpen, handleCanvasTouchStart, handleReopenStrip } = useMobile3DScrollStrip();
 
     const focusRequestRef = useRef({
       camPos: new THREE.Vector3(...activeObservationPoint.cameraPosition),
@@ -1071,14 +1214,18 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
       focusRequestRef.current.active = true;
     };
 
+    const isLowPower = isSoftwareGl || compactState.isPhone || compactState.isTablet;
+
     return (
       <div
         className="relative w-full h-full min-h-[380px] overflow-hidden bg-slate-900 select-none"
         onContextMenu={(e) => e.preventDefault()}
+        onPointerDown={handleCanvasTouchStart}
+        onTouchStart={handleCanvasTouchStart}
       >
         <Canvas
           shadows
-          dpr={isSoftwareGl ? 1 : [1, 2]}
+          dpr={isLowPower ? 1 : [1, 1.5]}
           camera={{
             position: activeObservationPoint.cameraPosition,
             fov: 48,
@@ -1086,7 +1233,7 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
             far: 320,
           }}
           gl={{
-            antialias: !isSoftwareGl,
+            antialias: !isLowPower,
             preserveDrawingBuffer: true,
             toneMapping: THREE.ACESFilmicToneMapping,
             toneMappingExposure: 1.12,
@@ -1101,6 +1248,8 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
             selectedCharacterId={selectedCharacterId}
             cameraResetNonce={cameraResetNonce}
             isSoftwareGl={isSoftwareGl}
+            isPhone={compactState.isPhone}
+            isTablet={compactState.isTablet}
             isMuted={isMuted}
             onPlaceTargetsReady={setPlaceTargets}
             onSelectObject={onSelectObject}
@@ -1114,8 +1263,14 @@ export const Indus3DViewport = forwardRef<Indus3DViewportHandle, Indus3DViewport
           />
         </Canvas>
 
+        <Mobile3DScrollOverlay isStripOpen={isStripOpen} onOpenStrip={handleReopenStrip} />
+
         {placeTargets.length > 0 && (
-          <div className="pointer-events-auto absolute bottom-2.5 left-1/2 -translate-x-1/2 max-w-[96%] flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700/80 shadow-xl overflow-x-auto">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute bottom-2.5 left-1/2 -translate-x-1/2 max-w-[96%] flex items-center gap-1 px-2 py-1.5 rounded-xl bg-slate-950/90 border border-slate-700/80 shadow-xl overflow-x-auto z-40"
+          >
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1 pr-1 shrink-0">
               <Navigation className="w-3 h-3" /> Fly:
             </span>

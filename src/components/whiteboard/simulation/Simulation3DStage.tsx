@@ -19,6 +19,7 @@ import { buildBiology3DScene } from './scenes/biology3DScenes';
 import { buildChemistry3DScene } from './scenes/chemistry3DScenes';
 import { buildMath3DScene } from './scenes/math3DScenes';
 import { type BuiltSim3DScene, disposeObject3D } from './scenes/sceneTypes';
+import { Mobile3DScrollOverlay, useMobile3DScrollStrip } from './Mobile3DScrollOverlay';
 
 interface Simulation3DStageProps {
   sim: SimulationDefinition;
@@ -80,6 +81,7 @@ const Simulation3DStageInner: React.FC<Simulation3DStageProps> = ({
   const [zoomFactor, setZoomFactor] = useState(1);
   const [webglError, setWebglError] = useState<string | null>(null);
   const baseDistanceRef = useRef(11);
+  const { isStripOpen, handleCanvasTouchStart, handleReopenStrip } = useMobile3DScrollStrip();
 
   useEffect(() => {
     const container = mountRef.current;
@@ -358,10 +360,15 @@ const Simulation3DStageInner: React.FC<Simulation3DStageProps> = ({
       </div>
 
       {/* Isolated Three.js Mount Container */}
-      <div
-        ref={mountRef}
-        className="w-full h-[300px] sm:h-[340px] bg-[#070b14] relative touch-none select-none cursor-grab active:cursor-grabbing"
-      />
+      <div className="relative w-full h-[300px] sm:h-[340px] bg-[#070b14]">
+        <div
+          ref={mountRef}
+          onPointerDown={handleCanvasTouchStart}
+          onTouchStart={handleCanvasTouchStart}
+          className="w-full h-full relative touch-none select-none cursor-grab active:cursor-grabbing"
+        />
+        <Mobile3DScrollOverlay isStripOpen={isStripOpen} onOpenStrip={handleReopenStrip} />
+      </div>
     </div>
   );
 };

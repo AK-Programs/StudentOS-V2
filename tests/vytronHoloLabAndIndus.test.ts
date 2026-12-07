@@ -200,6 +200,35 @@ check('All 14 Indus settlements have zero wall spawn overlaps, clear patrol path
   }
 });
 
+check('Cell organelles support Animal/Plant variants with setInsidePart & Mobile3DScrollOverlay is wired in all 3D viewports', () => {
+  const cellMod = HOLOLAB_MODULES.find((m) => m.id === 'bio-eukaryotic-cell');
+  assert.ok(cellMod, 'Missing bio-eukaryotic-cell module');
+  assert.ok(cellMod.supportsVariantSelector?.options.some((o) => o.id === 'plant_cell'), 'Missing plant_cell variant');
+  assert.ok(cellMod.supportsVariantSelector?.options.some((o) => o.id === 'animal_cell'), 'Missing animal_cell variant');
+  for (const partId of ['nucleus', 'mitochondrion', 'ribosomes', 'lysosome', 'chloroplast', 'central_vacuole']) {
+    assert.ok(cellMod.parts.some((p) => p.id === partId), `Missing cell part ${partId}`);
+  }
+
+  const plantBuilt = buildHoloLabScene(cellMod, 'plant_cell');
+  assert.ok(typeof plantBuilt.setInsidePart === 'function', 'Cell scene must expose setInsidePart');
+  plantBuilt.setInsidePart('chloroplast');
+  plantBuilt.update(0.05, 0.5);
+  plantBuilt.setInsidePart('__zoom__');
+  plantBuilt.update(0.05, 1.0);
+  plantBuilt.setInsidePart(null);
+  plantBuilt.dispose();
+
+  for (const relPath of [
+    'src/components/whiteboard/vytron/hololab/HoloLabViewport.tsx',
+    'src/components/whiteboard/simulation/timeTravel/Indus3DViewport.tsx',
+    'src/components/whiteboard/simulation/Simulation3DStage.tsx',
+    'src/components/whiteboard/simulation/VehicleMotion3DStage.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    assert.ok(src.includes('Mobile3DScrollOverlay'), `${relPath} must mount Mobile3DScrollOverlay`);
+  }
+});
+
 console.log(`\nVYTRON HoloLab & Indus Verification Summary: ${passed} Passed, ${failed} Failed.`);
 if (failed > 0) process.exit(1);
 process.exit(0);

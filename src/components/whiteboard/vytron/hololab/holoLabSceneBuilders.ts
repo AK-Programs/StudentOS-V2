@@ -22,6 +22,7 @@ export interface BuiltHoloLabScene {
   rootGroup: THREE.Group;
   explodableParts: HoloLabExplodablePart[];
   interactiveMeshes: THREE.Object3D[];
+  setInsidePart: (partId: string | null) => void;
   update: (dt: number, elapsed: number) => void;
   dispose: () => void;
 }
@@ -58,6 +59,13 @@ export function buildHoloLabScene(
   const explodableParts: HoloLabExplodablePart[] = [];
   const interactiveMeshes: THREE.Object3D[] = [];
   const animCallbacks: Array<(dt: number, elapsed: number) => void> = [];
+  const openableHandlers: Array<{ partIds: string[]; apply: (openAmt: number) => void }> = [];
+  let activeInsidePartId: string | null = null;
+  let smoothOpenProgress = 0;
+
+  const registerOpenable = (partIds: string[], apply: (openAmt: number) => void) => {
+    openableHandlers.push({ partIds, apply });
+  };
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     disposablesGeo.push(g);
@@ -277,6 +285,19 @@ export function buildHoloLabScene(
       trackMat(new THREE.MeshStandardMaterial({ color: '#fca5a5', emissive: '#ef4444', emissiveIntensity: 1.5 }))
     );
     aortaG.add(pulseSphere);
+
+    // Register outer chamber transparency when zoomed inside any heart chamber/septum
+    const heartFadeMats = [oxyMat, oxyBrightMat, deoxyMat, deoxyLightMat];
+    registerOpenable(
+      ['right_atrium', 'right_ventricle', 'left_atrium', 'left_ventricle', 'septum', 'aorta', 'pulmonary_artery'],
+      (openAmt) => {
+        heartFadeMats.forEach((m) => {
+          m.transparent = openAmt > 0.02;
+          m.opacity = 1 - openAmt * 0.52;
+        });
+      }
+    );
+
     animCallbacks.push((_dt, elapsed) => {
       const beat = 1 + Math.pow(Math.max(0, Math.sin(elapsed * 4.2)), 6) * 0.045;
       rvG.scale.setScalar(beat);
@@ -287,18 +308,19 @@ export function buildHoloLabScene(
   }
 
   // ===========================================================================
-  // 2. BIOLOGY — EUKARYOTIC CELL
+  // 2. BIOLOGY — EUKARYOTIC CELL (ANIMAL & PLANT CELL VARIANTS + OPENABLE SHELLS)
   // ===========================================================================
   else if (sceneType === 'bio_cell') {
+    const isPlantCell = variantId === 'plant_cell';
     const memG = createPartGroup('plasma_membrane');
     const memMat = trackMat(
       new THREE.MeshPhysicalMaterial({
-        color: '#38bdf8',
+        color: isPlantCell ? '#10b981' : '#38bdf8',
         roughness: 0.25,
         metalness: 0.05,
         transmission: 0.35,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.68,
         side: THREE.DoubleSide,
       })
     );
@@ -306,17 +328,50 @@ export function buildHoloLabScene(
     addPartMesh(
       memG,
       'plasma_membrane',
-      trackGeo(new THREE.SphereGeometry(2.55, 36, 24, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55)),
+      trackGeo(new THREE.SphereGeometry(2.55, 36, 24, 0, Math.PI * 2, Math.PI * 0.46, Math.PI * 0.54)),
       memMat
     );
     const cytoMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#0f2942', roughness: 0.75, transparent: true, opacity: 0.65 })
+      new THREE.MeshStandardMaterial({
+        color: isPlantCell ? '#064e3b' : '#0f2942',
+        roughness: 0.75,
+        transparent: true,
+        opacity: 0.62,
+      })
     );
-    addPartMesh(memG, 'plasma_membrane', trackGeo(new THREE.CylinderGeometry(2.5, 2.42, 0.14, 36)), cytoMat, [0, 0.24, 0]);
+    addPartMesh(memG, 'plasma_membrane', trackGeo(new THREE.CylinderGeometry(2.48, 2.42, 0.14, 36)), cytoMat, [0, 0.24, 0]);
 
-    // Radial Microtubule Cytoskeleton Filaments (Intracellular Highway Tracks)
+    // Rigid Hexagonal Cellulose Cell Wall for Plant Cell (fades/lowers cleanly when zoomed inside)
+    let cellWallMat: THREE.MeshStandardMaterial | null = null;
+    if (isPlantCell) {
+      cellWallMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: '#15803d',
+          roughness: 0.55,
+          transparent: true,
+          opacity: 0.78,
+          side: THREE.DoubleSide,
+        })
+      );
+      addPartMesh(
+        memG,
+        'plasma_membrane',
+        trackGeo(new THREE.CylinderGeometry(2.82, 2.82, 1.05, 6, 1, true)),
+        cellWallMat,
+        [0, 0.18, 0]
+      );
+    }
+
+    // Radial Microtubule Cytoskeleton Filaments
     const microMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#7dd3fc', roughness: 0.3, emissive: '#38bdf8', emissiveIntensity: 0.3, transparent: true, opacity: 0.55 })
+      new THREE.MeshStandardMaterial({
+        color: '#7dd3fc',
+        roughness: 0.3,
+        emissive: '#38bdf8',
+        emissiveIntensity: 0.3,
+        transparent: true,
+        opacity: 0.55,
+      })
     );
     for (let m = 0; m < 8; m++) {
       const mang = (m / 8) * Math.PI * 2;
@@ -327,41 +382,68 @@ export function buildHoloLabScene(
       memG.add(mfil);
     }
 
-    // Nucleus + glowing Nucleolus + Chromatin + Nuclear Pores
+    // Nucleus + Openable Outer Envelope Dome + Glowing Nucleolus + Chromatin + 8 Nuclear Pores
     const nucG = createPartGroup('nucleus');
+    const nucCenter: [number, number, number] = isPlantCell ? [0.42, 0.55, 0.15] : [0, 0.55, 0];
+    const nucInnerGrp = new THREE.Group();
+    nucInnerGrp.position.set(...nucCenter);
+    nucG.add(nucInnerGrp);
+
     const nucMat = trackMat(
       new THREE.MeshStandardMaterial({ color: '#7e22ce', roughness: 0.4, side: THREE.DoubleSide })
     );
+    const nucLidMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: '#9333ea',
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+      })
+    );
     const nucleolusMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#f0abfc', emissive: '#d946ef', emissiveIntensity: 0.75, roughness: 0.3 })
+      new THREE.MeshStandardMaterial({ color: '#f0abfc', emissive: '#d946ef', emissiveIntensity: 0.8, roughness: 0.3 })
     );
+    // Lower/back nuclear bowl
     addPartMesh(
-      nucG,
+      nucInnerGrp,
       'nucleus',
-      trackGeo(new THREE.SphereGeometry(0.86, 28, 22, 0, Math.PI * 1.65)),
-      nucMat,
-      [0, 0.55, 0]
+      trackGeo(new THREE.SphereGeometry(0.76, 28, 22, 0, Math.PI * 2, Math.PI * 0.38, Math.PI * 0.62)),
+      nucMat
     );
-    addPartMesh(nucG, 'nucleus', trackGeo(new THREE.SphereGeometry(0.32, 20, 16)), nucleolusMat, [0, 0.55, 0]);
+    // Openable upper nuclear cap that hinges open when zooming inside Nucleus
+    const nucCapPivot = new THREE.Group();
+    nucInnerGrp.add(nucCapPivot);
+    const nucCap = addPartMesh(
+      nucCapPivot,
+      'nucleus',
+      trackGeo(new THREE.SphereGeometry(0.77, 26, 16, 0, Math.PI * 2, 0, Math.PI * 0.42)),
+      nucLidMat
+    );
+    addPartMesh(nucInnerGrp, 'nucleus', trackGeo(new THREE.SphereGeometry(0.28, 20, 16)), nucleolusMat);
 
     // Internal Chromatin Double-Helix Loop inside Nucleus
     const dnaHelixMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#c084fc', emissive: '#a855f7', emissiveIntensity: 0.5, roughness: 0.3 })
+      new THREE.MeshStandardMaterial({ color: '#c084fc', emissive: '#a855f7', emissiveIntensity: 0.55, roughness: 0.3 })
     );
-    const dnaKnot = new THREE.Mesh(trackGeo(new THREE.TorusKnotGeometry(0.24, 0.035, 48, 8, 2, 3)), dnaHelixMat);
-    dnaKnot.position.set(0, 0.55, 0.12);
-    nucG.add(dnaKnot);
+    const dnaKnot = new THREE.Mesh(trackGeo(new THREE.TorusKnotGeometry(0.22, 0.032, 48, 8, 2, 3)), dnaHelixMat);
+    dnaKnot.position.set(0, 0.05, 0.12);
+    nucInnerGrp.add(dnaKnot);
 
-    // Nuclear Pores (Hexagonal Ring Complexes)
+    // 8 Visible Octagonal Nuclear Pore Complexes around the outer envelope
     const poreMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#e879f9', emissive: '#c026d3', emissiveIntensity: 0.6 })
+      new THREE.MeshStandardMaterial({ color: '#f0abfc', emissive: '#c026d3', emissiveIntensity: 0.75 })
     );
-    for (let p = 0; p < 6; p++) {
-      const pang = (p / 6) * Math.PI * 1.6;
-      const pore = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.065, 0.02, 6, 8)), poreMat);
-      pore.position.set(Math.cos(pang) * 0.82, 0.55 + ((p % 2) - 0.5) * 0.3, Math.sin(pang) * 0.82);
-      pore.lookAt(0, 0.55, 0);
-      nucG.add(pore);
+    for (let p = 0; p < 8; p++) {
+      const pang = (p / 8) * Math.PI * 2;
+      const py = ((p % 3) - 1) * 0.22;
+      const pr = Math.sqrt(Math.max(0.1, 0.76 * 0.76 - py * py));
+      const pore = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.068, 0.022, 6, 8)), poreMat);
+      pore.position.set(Math.cos(pang) * pr, py, Math.sin(pang) * pr);
+      pore.lookAt(0, py, 0);
+      pore.userData = { partId: 'nucleus' };
+      nucInnerGrp.add(pore);
+      interactiveMeshes.push(pore);
     }
 
     // Active mRNA Messenger Transcripts emerging from Nuclear Pores to Rough ER
@@ -375,32 +457,61 @@ export function buildHoloLabScene(
       mrnaParticles.push(mrna);
     }
 
-    // Mitochondria (ATP Powerhouse with Active Streaming ATP Molecules)
+    // Mitochondria (ATP Powerhouse with Openable Outer Cap exposing Inner Cristae Folds)
     const mitoG = createPartGroup('mitochondrion');
-    const mitoMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.35, emissive: '#9a3412', emissiveIntensity: 0.25 })
+    const mitoOuterMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: '#ea580c',
+        roughness: 0.35,
+        emissive: '#9a3412',
+        emissiveIntensity: 0.25,
+        transparent: true,
+        opacity: 0.92,
+      })
     );
     const cristaeMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#fdba74', roughness: 0.45, emissive: '#f97316', emissiveIntensity: 0.35 })
+      new THREE.MeshStandardMaterial({ color: '#fde047', roughness: 0.35, emissive: '#f59e0b', emissiveIntensity: 0.55 })
     );
+    const mitoCaps: THREE.Mesh[] = [];
     [
       [1.45, 0.48, 0.85, 0.4],
-      [1.25, 0.42, -1.1, -0.75],
+      [1.15, 0.42, -1.15, -0.75],
     ].forEach(([mx, my, mz, rot]) => {
-      addPartMesh(mitoG, 'mitochondrion', trackGeo(new THREE.CapsuleGeometry(0.28, 0.68, 12, 18)), mitoMat, [mx, my, mz], [Math.PI * 0.5, rot, 0.2]);
-      for (let k = -1; k <= 1; k++) {
+      // Lower half-boat outer membrane
+      addPartMesh(
+        mitoG,
+        'mitochondrion',
+        trackGeo(new THREE.CapsuleGeometry(0.27, 0.68, 12, 18)),
+        mitoOuterMat,
+        [mx, my - 0.04, mz],
+        [Math.PI * 0.5, rot, 0.2]
+      );
+      // Openable upper outer shell hood
+      const hood = addPartMesh(
+        mitoG,
+        'mitochondrion',
+        trackGeo(new THREE.SphereGeometry(0.32, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+        mitoOuterMat,
+        [mx, my + 0.08, mz],
+        [0, rot, 0]
+      );
+      hood.scale.set(1.0, 0.72, 1.55);
+      mitoCaps.push(hood);
+
+      // Zig-zag / folded inner cristae ribs inside
+      for (let k = -2; k <= 2; k++) {
         addPartMesh(
           mitoG,
           'mitochondrion',
-          trackGeo(new THREE.TorusGeometry(0.24, 0.04, 8, 16)),
+          trackGeo(new THREE.TorusGeometry(0.21, 0.036, 8, 16)),
           cristaeMat,
-          [mx + k * 0.16, my + 0.14, mz],
-          [Math.PI * 0.4, rot, 0]
+          [mx + k * 0.12, my + 0.1, mz],
+          [Math.PI * 0.42, rot, (k % 2) * 0.28]
         );
       }
     });
 
-    // Active ATP Synthesis Streaming Particles (Golden/Yellow energy sparks)
+    // Active ATP Synthesis Streaming Particles
     const atpParticles: THREE.Mesh[] = [];
     const atpMat = trackMat(
       new THREE.MeshStandardMaterial({ color: '#facc15', emissive: '#eab308', emissiveIntensity: 1.8 })
@@ -415,27 +526,49 @@ export function buildHoloLabScene(
     const erG = createPartGroup('endoplasmic_reticulum');
     const erMat = trackMat(new THREE.MeshStandardMaterial({ color: '#14b8a6', roughness: 0.42, metalness: 0.08 }));
     for (let r = 0; r < 4; r++) {
-      const radius = 1.12 + r * 0.19;
+      const radius = 1.05 + r * 0.17;
       addPartMesh(
         erG,
         'endoplasmic_reticulum',
-        trackGeo(new THREE.TorusGeometry(radius, 0.075, 10, 26, Math.PI * 0.88)),
+        trackGeo(new THREE.TorusGeometry(radius, 0.072, 10, 26, Math.PI * 0.82)),
         erMat,
-        [-0.1, 0.42 + (r % 2) * 0.12, 0],
+        [nucCenter[0] - 0.1, 0.42 + (r % 2) * 0.12, nucCenter[2]],
         [Math.PI * 0.5, 0, Math.PI * 0.58 + r * 0.08]
       );
     }
-    // Ribosome Protein Synthesis Granules
-    const riboMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#2dd4bf', emissive: '#0d9488', emissiveIntensity: 0.5 })
+    const erRiboMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#5eead4', emissive: '#0d9488', emissiveIntensity: 0.55 })
     );
     for (let s = 0; s < 18; s++) {
-      const sang = Math.PI * 0.6 + (s / 18) * Math.PI * 0.85;
-      const srad = 1.18 + (s % 3) * 0.18;
-      const ribo = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.035, 6, 6)), riboMat);
-      ribo.position.set(-0.1 + Math.cos(sang) * srad, 0.45 + (s % 2) * 0.12, Math.sin(sang) * srad);
+      const sang = Math.PI * 0.6 + (s / 18) * Math.PI * 0.82;
+      const srad = 1.12 + (s % 3) * 0.17;
+      const ribo = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.036, 6, 6)), erRiboMat);
+      ribo.position.set(nucCenter[0] - 0.1 + Math.cos(sang) * srad, 0.48 + (s % 2) * 0.12, nucCenter[2] + Math.sin(sang) * srad);
+      ribo.userData = { partId: 'endoplasmic_reticulum' };
       erG.add(ribo);
+      interactiveMeshes.push(ribo);
     }
+
+    // Dedicated Free & Bound 80S Ribosomes Polysome Clusters
+    const riboG = createPartGroup('ribosomes');
+    const ribo60Mat = trackMat(new THREE.MeshStandardMaterial({ color: '#2dd4bf', emissive: '#14b8a6', emissiveIntensity: 0.45, roughness: 0.35 }));
+    const ribo40Mat = trackMat(new THREE.MeshStandardMaterial({ color: '#99f6e4', emissive: '#2dd4bf', emissiveIntensity: 0.5, roughness: 0.35 }));
+    const mRnaThreadCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.25, 0.46, 1.05),
+      new THREE.Vector3(-0.75, 0.54, 1.25),
+      new THREE.Vector3(-0.25, 0.48, 1.38),
+    ]);
+    addPartMesh(
+      riboG,
+      'ribosomes',
+      trackGeo(new THREE.TubeGeometry(mRnaThreadCurve, 20, 0.022, 8, false)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.9 }))
+    );
+    [0.12, 0.38, 0.64, 0.9].forEach((t) => {
+      const pt = mRnaThreadCurve.getPoint(t);
+      addPartMesh(riboG, 'ribosomes', trackGeo(new THREE.SphereGeometry(0.082, 12, 10)), ribo60Mat, [pt.x, pt.y + 0.04, pt.z]);
+      addPartMesh(riboG, 'ribosomes', trackGeo(new THREE.SphereGeometry(0.056, 10, 8)), ribo40Mat, [pt.x, pt.y - 0.045, pt.z]);
+    });
 
     // Golgi Apparatus curved cisternae stack + Active Vesicle Trafficking
     const golG = createPartGroup('golgi_apparatus');
@@ -450,7 +583,6 @@ export function buildHoloLabScene(
         [Math.PI * 0.5, 0, -Math.PI * 0.35]
       );
     }
-    // Budding & Migrating Secretory Transport Vesicles
     const golgiVesicles: THREE.Mesh[] = [];
     const vesMat = trackMat(
       new THREE.MeshStandardMaterial({ color: '#fef08a', emissive: '#eab308', emissiveIntensity: 0.9 })
@@ -461,30 +593,186 @@ export function buildHoloLabScene(
       golgiVesicles.push(ves);
     }
 
-    // Lysosome & Peroxisome (Acidic Digestive Recycler)
+    // Lysosome & Peroxisome (Openable Outer Membrane revealing digestive enzyme granules)
     const lysoG = createPartGroup('lysosome');
     const lysoMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#db2777', roughness: 0.35, emissive: '#be185d', emissiveIntensity: 0.3 })
+      new THREE.MeshPhysicalMaterial({
+        color: '#db2777',
+        roughness: 0.35,
+        emissive: '#be185d',
+        emissiveIntensity: 0.3,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+      })
     );
-    addPartMesh(lysoG, 'lysosome', trackGeo(new THREE.SphereGeometry(0.28, 16, 14)), lysoMat, [0.55, 0.35, -1.1]);
-    const churnCore = new THREE.Mesh(
-      trackGeo(new THREE.DodecahedronGeometry(0.12, 0)),
-      trackMat(new THREE.MeshStandardMaterial({ color: '#f472b6', emissive: '#f43f5e', emissiveIntensity: 0.8 }))
+    addPartMesh(
+      lysoG,
+      'lysosome',
+      trackGeo(new THREE.SphereGeometry(0.28, 16, 12, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55)),
+      lysoMat,
+      [0.55, 0.35, -1.1]
     );
-    churnCore.position.set(0.55, 0.35, -1.1);
-    lysoG.add(churnCore);
+    const lysoLid = addPartMesh(
+      lysoG,
+      'lysosome',
+      trackGeo(new THREE.SphereGeometry(0.285, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.48)),
+      lysoMat,
+      [0.55, 0.35, -1.1]
+    );
+    const churnCore = addPartMesh(
+      lysoG,
+      'lysosome',
+      trackGeo(new THREE.DodecahedronGeometry(0.13, 0)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#f472b6', emissive: '#f43f5e', emissiveIntensity: 0.9 })),
+      [0.55, 0.35, -1.1]
+    );
+
+    // Plant Cell Large Central Vacuole + Openable Chloroplasts with Thylakoid Grana Stacks
+    const chlG = createPartGroup('chloroplast');
+    const chlTopLids: THREE.Group[] = [];
+    const chlPositions: Array<[number, number, number, number]> = isPlantCell
+      ? [
+          [1.55, 0.44, -0.25, 0.35],
+          [-1.55, 0.44, 0.15, -0.5],
+        ]
+      : [[1.55, 0.44, -0.25, 0.35]];
+
+    const chlShellMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: '#16a34a',
+        roughness: 0.28,
+        emissive: '#14532d',
+        emissiveIntensity: 0.22,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      })
+    );
+    const granaMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#4ade80', emissive: '#15803d', emissiveIntensity: 0.45, roughness: 0.35 })
+    );
+    const lamellaMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#86efac', roughness: 0.4 })
+    );
+
+    chlPositions.forEach(([cx, cy, cz, crot], cIdx) => {
+      const pod = new THREE.Group();
+      pod.position.set(cx, cy, cz);
+      pod.rotation.y = crot;
+      chlG.add(pod);
+      // Reference showcase chloroplast scaled down cleanly in Animal mode unless plant mode selected
+      if (!isPlantCell && cIdx === 0) {
+        pod.scale.setScalar(0.82);
+      }
+
+      // Lower bowl outer envelope
+      const bowl = addPartMesh(
+        pod,
+        'chloroplast',
+        trackGeo(new THREE.SphereGeometry(0.46, 22, 14, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52)),
+        chlShellMat
+      );
+      bowl.scale.set(1.25, 0.72, 0.85);
+
+      // Upper openable chloroplast lid that hinges upward when zoomed inside
+      const lidPivot = new THREE.Group();
+      lidPivot.position.set(0, 0.02, -0.34);
+      pod.add(lidPivot);
+      const lidMesh = addPartMesh(
+        lidPivot,
+        'chloroplast',
+        trackGeo(new THREE.SphereGeometry(0.465, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+        chlShellMat,
+        [0, -0.02, 0.34]
+      );
+      lidMesh.scale.set(1.25, 0.72, 0.85);
+      chlTopLids.push(lidPivot);
+
+      // 3 Stacks of Thylakoid Grana Discs inside + Stroma Lamellae Bridges
+      [-0.24, 0, 0.24].forEach((gx, gi) => {
+        for (let disc = 0; disc < 5; disc++) {
+          addPartMesh(
+            pod,
+            'chloroplast',
+            trackGeo(new THREE.CylinderGeometry(0.088, 0.088, 0.036, 14)),
+            granaMat,
+            [gx, -0.06 + disc * 0.048, (gi % 2 === 0 ? 1 : -1) * 0.06]
+          );
+        }
+      });
+      addPartMesh(pod, 'chloroplast', trackGeo(new THREE.BoxGeometry(0.56, 0.02, 0.045)), lamellaMat, [0, 0.04, 0]);
+    });
+
+    const vacG = createPartGroup('central_vacuole');
+    const vacMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: '#06b6d4',
+        roughness: 0.14,
+        transmission: 0.45,
+        transparent: true,
+        opacity: isPlantCell ? 0.58 : 0.32,
+        side: THREE.DoubleSide,
+      })
+    );
+    const vacPos: [number, number, number] = isPlantCell ? [-0.65, 0.58, -0.25] : [-0.65, 0.35, -0.25];
+    const vacMesh = addPartMesh(
+      vacG,
+      'central_vacuole',
+      trackGeo(new THREE.SphereGeometry(isPlantCell ? 0.72 : 0.24, 24, 18)),
+      vacMat,
+      vacPos
+    );
+    vacMesh.scale.set(1.25, 0.78, 1.0);
+    // Mineral crystal druse inclusion inside vacuole
+    addPartMesh(
+      vacG,
+      'central_vacuole',
+      trackGeo(new THREE.OctahedronGeometry(isPlantCell ? 0.14 : 0.06, 0)),
+      trackMat(new THREE.MeshStandardMaterial({ color: '#bae6fd', emissive: '#38bdf8', emissiveIntensity: 0.4 })),
+      vacPos
+    );
+
+    // Register openable lids & membranes across bio_cell
+    registerOpenable(['plasma_membrane', 'nucleus', 'mitochondrion', 'endoplasmic_reticulum', 'ribosomes', 'golgi_apparatus', 'lysosome', 'chloroplast', 'central_vacuole'], (openAmt) => {
+      memMat.opacity = 0.68 * (1 - openAmt * 0.65);
+      if (cellWallMat) cellWallMat.opacity = 0.78 * (1 - openAmt * 0.68);
+    });
+    registerOpenable(['nucleus'], (openAmt) => {
+      nucCapPivot.rotation.x = -openAmt * 1.45;
+      nucCapPivot.position.y = openAmt * 0.42;
+      nucLidMat.opacity = 0.88 - openAmt * 0.45;
+      void nucCap;
+    });
+    registerOpenable(['mitochondrion'], (openAmt) => {
+      mitoOuterMat.opacity = 0.92 - openAmt * 0.62;
+      mitoCaps.forEach((cap) => {
+        cap.position.y = 0.56 + openAmt * 0.42;
+      });
+    });
+    registerOpenable(['lysosome'], (openAmt) => {
+      lysoLid.position.y = 0.35 + openAmt * 0.38;
+      lysoMat.opacity = 0.88 - openAmt * 0.52;
+    });
+    registerOpenable(['chloroplast'], (openAmt) => {
+      chlTopLids.forEach((lid) => {
+        lid.rotation.x = -openAmt * 1.55;
+      });
+    });
+    registerOpenable(['central_vacuole'], (openAmt) => {
+      vacMat.opacity = (isPlantCell ? 0.58 : 0.32) * (1 - openAmt * 0.48);
+    });
 
     // Continuous Real-Time Biological Functions Loop
     animCallbacks.push((_dt, elapsed) => {
-      // 1. Mitochondria ATP Pulsing & Streaming outward into Cytosol
-      const pulse = 0.25 + 0.3 * Math.sin(elapsed * 4.8);
+      const pulse = 0.35 + 0.35 * Math.sin(elapsed * 4.8);
       cristaeMat.emissiveIntensity = pulse;
       atpParticles.forEach((p, idx) => {
         const offset = idx * 0.78;
         const phase = ((elapsed * 0.85 + offset) % 3.0) / 3.0;
-        const originX = idx % 2 === 0 ? 1.45 : 1.25;
+        const originX = idx % 2 === 0 ? 1.45 : 1.15;
         const originY = 0.48;
-        const originZ = idx % 2 === 0 ? 0.85 : -1.1;
+        const originZ = idx % 2 === 0 ? 0.85 : -1.15;
         const spreadAngle = (idx / 8) * Math.PI * 2;
         p.position.set(
           originX + Math.cos(spreadAngle) * (phase * 1.1),
@@ -494,12 +782,11 @@ export function buildHoloLabScene(
         p.scale.setScalar(0.7 + (1 - phase) * 0.6);
       });
 
-      // 2. mRNA Transcription Export from Nucleus to Rough ER
       mrnaParticles.forEach((m, idx) => {
         const phase = ((elapsed * 0.55 + idx * 0.8) % 2.5) / 2.5;
-        const startX = 0;
+        const startX = nucCenter[0];
         const startY = 0.55;
-        const startZ = 0.45;
+        const startZ = nucCenter[2] + 0.45;
         const targetX = -0.85;
         const targetY = 0.45;
         const targetZ = 0.65;
@@ -510,7 +797,6 @@ export function buildHoloLabScene(
         );
       });
 
-      // 3. Golgi Secretory Vesicle Trafficking toward Plasma Membrane
       golgiVesicles.forEach((v, idx) => {
         const phase = ((elapsed * 0.65 + idx * 0.62) % 3.2) / 3.2;
         const startX = -1.1;
@@ -527,7 +813,6 @@ export function buildHoloLabScene(
         v.scale.setScalar(0.7 + Math.sin(phase * Math.PI) * 0.5);
       });
 
-      // 4. Lysosomal Enzymatic Churning & DNA knot rotation
       dnaKnot.rotation.y = elapsed * 0.45;
       churnCore.rotation.x = elapsed * 1.2;
       churnCore.rotation.y = elapsed * 0.9;
@@ -535,7 +820,7 @@ export function buildHoloLabScene(
   }
 
   // ===========================================================================
-  // 3. BIOLOGY — PLANT ROOT, STEM & LEAF VASCULAR
+  // 3. BIOLOGY — PLANT ROOT, STEM & LEAF VASCULAR (WITH OPENABLE CHLOROPLAST)
   // ===========================================================================
   else if (sceneType === 'bio_plant') {
     const rootG = createPartGroup('root_system');
@@ -553,11 +838,19 @@ export function buildHoloLabScene(
       );
     }
 
-    // Xylem upward water conduits
+    // Xylem upward water conduits + internal spiral lignin rings
     const xylG = createPartGroup('xylem_vessels');
     const xylMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.3, emissive: '#0284c7', emissiveIntensity: 0.2 })
+      new THREE.MeshPhysicalMaterial({
+        color: '#0ea5e9',
+        roughness: 0.3,
+        emissive: '#0284c7',
+        emissiveIntensity: 0.2,
+        transparent: true,
+        opacity: 0.88,
+      })
     );
+    const ligninMat = trackMat(new THREE.MeshStandardMaterial({ color: '#bae6fd', roughness: 0.4 }));
     [
       [-0.14, 0],
       [0.12, -0.14],
@@ -565,20 +858,38 @@ export function buildHoloLabScene(
     ].forEach(([xx, xz]) => {
       addPartMesh(xylG, 'xylem_vessels', trackGeo(new THREE.CylinderGeometry(0.085, 0.095, 2.8, 12)), xylMat, [xx, 0.85, xz]);
     });
+    for (let ring = 0; ring < 6; ring++) {
+      addPartMesh(xylG, 'xylem_vessels', trackGeo(new THREE.TorusGeometry(0.075, 0.014, 6, 12)), ligninMat, [-0.14, -0.2 + ring * 0.42, 0], [Math.PI * 0.5, 0, 0]);
+    }
 
-    // Phloem sugar conduits (outer ring bundles)
+    // Phloem sugar conduits + sieve plates
     const phlG = createPartGroup('phloem_tubes');
     const phlMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.35, emissive: '#b45309', emissiveIntensity: 0.18 })
+      new THREE.MeshPhysicalMaterial({
+        color: '#f59e0b',
+        roughness: 0.35,
+        emissive: '#b45309',
+        emissiveIntensity: 0.18,
+        transparent: true,
+        opacity: 0.88,
+      })
     );
     for (let k = 0; k < 5; k++) {
       const a = (k / 5) * Math.PI * 2;
       addPartMesh(phlG, 'phloem_tubes', trackGeo(new THREE.CylinderGeometry(0.065, 0.065, 2.7, 10)), phlMat, [Math.cos(a) * 0.34, 0.85, Math.sin(a) * 0.34]);
     }
 
-    // Leaf Canopy + Stomatal undersides
+    // Leaf Canopy + Openable Mesophyll Chloroplast showing stacked thylakoid grana inside!
     const leafG = createPartGroup('leaf_canopy');
-    const leafMat = trackMat(new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.42, side: THREE.DoubleSide }));
+    const leafMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: '#22c55e',
+        roughness: 0.42,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.92,
+      })
+    );
     const leafShape = new THREE.Shape();
     leafShape.moveTo(0, 0);
     leafShape.quadraticCurveTo(0.85, 0.55, 1.85, 0.1);
@@ -586,6 +897,51 @@ export function buildHoloLabScene(
     const leafGeo = trackGeo(new THREE.ExtrudeGeometry(leafShape, { depth: 0.06, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02 }));
     [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3].forEach((ang, idx) => {
       addPartMesh(leafG, 'leaf_canopy', leafGeo, leafMat, [0, 1.85 + idx * 0.18, 0], [0.22, ang, -0.15]);
+    });
+
+    // Openable Magnified Mesophyll Chloroplast Pod mounted on upper leaf
+    const plantChlPod = new THREE.Group();
+    plantChlPod.position.set(0.95, 2.02, 0);
+    leafG.add(plantChlPod);
+    const pChlShellMat = trackMat(
+      new THREE.MeshPhysicalMaterial({ color: '#16a34a', roughness: 0.25, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+    );
+    const pChlBowl = addPartMesh(
+      plantChlPod,
+      'leaf_canopy',
+      trackGeo(new THREE.SphereGeometry(0.36, 20, 12, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52)),
+      pChlShellMat
+    );
+    pChlBowl.scale.set(1.25, 0.72, 0.85);
+    const pChlLidPivot = new THREE.Group();
+    pChlLidPivot.position.set(0, 0.02, -0.26);
+    plantChlPod.add(pChlLidPivot);
+    const pChlLid = addPartMesh(
+      pChlLidPivot,
+      'leaf_canopy',
+      trackGeo(new THREE.SphereGeometry(0.365, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+      pChlShellMat,
+      [0, -0.02, 0.26]
+    );
+    pChlLid.scale.set(1.25, 0.72, 0.85);
+    const pGranaMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#86efac', emissive: '#22c55e', emissiveIntensity: 0.5, roughness: 0.3 })
+    );
+    [-0.18, 0, 0.18].forEach((gx) => {
+      for (let d = 0; d < 4; d++) {
+        addPartMesh(plantChlPod, 'leaf_canopy', trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 0.03, 12)), pGranaMat, [gx, -0.04 + d * 0.042, 0]);
+      }
+    });
+
+    registerOpenable(['xylem_vessels'], (openAmt) => {
+      xylMat.opacity = 0.88 - openAmt * 0.5;
+    });
+    registerOpenable(['phloem_tubes'], (openAmt) => {
+      phlMat.opacity = 0.88 - openAmt * 0.5;
+    });
+    registerOpenable(['leaf_canopy'], (openAmt) => {
+      leafMat.opacity = 0.92 - openAmt * 0.48;
+      pChlLidPivot.rotation.x = -openAmt * 1.55;
     });
 
     // Animated rising water droplets inside xylem
@@ -1183,19 +1539,25 @@ export function buildHoloLabScene(
     );
 
     const cOuter = createPartGroup(ids[1]);
+    const outerCoreMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#ea580c', emissiveIntensity: 0.35, roughness: 0.35, transparent: true, opacity: 1, side: THREE.DoubleSide })
+    );
     addPartMesh(
       cOuter,
       ids[1],
       trackGeo(new THREE.SphereGeometry(1.18, 28, 22, 0, Math.PI * 1.5)),
-      trackMat(new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#ea580c', emissiveIntensity: 0.35, roughness: 0.35, side: THREE.DoubleSide }))
+      outerCoreMat
     );
 
     const mantleG = createPartGroup(ids[2]);
+    const mantleMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: isEarth ? '#dc2626' : '#b91c1c', roughness: 0.58, transparent: true, opacity: 1, side: THREE.DoubleSide })
+    );
     addPartMesh(
       mantleG,
       ids[2],
       trackGeo(new THREE.SphereGeometry(1.92, 30, 24, 0, Math.PI * 1.5)),
-      trackMat(new THREE.MeshStandardMaterial({ color: isEarth ? '#dc2626' : '#b91c1c', roughness: 0.58, side: THREE.DoubleSide }))
+      mantleMat
     );
 
     const crustG = createPartGroup(ids[3]);
@@ -1208,12 +1570,21 @@ export function buildHoloLabScene(
         ctx.fillRect(145, 50, 75, 50);
       })
     );
+    const crustMat = trackMat(
+      new THREE.MeshStandardMaterial({ map: surfTex, roughness: 0.55, transparent: true, opacity: 1, side: THREE.DoubleSide })
+    );
     addPartMesh(
       crustG,
       ids[3],
       trackGeo(new THREE.SphereGeometry(2.15, 32, 24, 0, Math.PI * 1.5)),
-      trackMat(new THREE.MeshStandardMaterial({ map: surfTex, roughness: 0.55, side: THREE.DoubleSide }))
+      crustMat
     );
+
+    registerOpenable(ids, (openAmt) => {
+      crustMat.opacity = 1 - openAmt * 0.72;
+      mantleMat.opacity = 1 - openAmt * 0.52;
+      outerCoreMat.opacity = 1 - openAmt * 0.35;
+    });
   }
 
   // ===========================================================================
@@ -1903,11 +2274,17 @@ export function buildHoloLabScene(
     );
     addPartMesh(radG, 'radiative_zone', trackGeo(new THREE.SphereGeometry(1.35, 28, 20, 0, Math.PI * 1.6)), radMat);
 
-    // Convective Granulation Outer Shell
+    // Convective Granulation Outer Shell (opens/fades to reveal radiative & fusion core)
     const convMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.5, side: THREE.DoubleSide })
+      new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.5, transparent: true, opacity: 1, side: THREE.DoubleSide })
     );
-    addPartMesh(convG, 'convective_cells', trackGeo(new THREE.SphereGeometry(1.95, 32, 24, 0, Math.PI * 1.6)), convMat);
+    const convShell = addPartMesh(convG, 'convective_cells', trackGeo(new THREE.SphereGeometry(1.95, 32, 24, 0, Math.PI * 1.6)), convMat);
+
+    registerOpenable(['fusion_core', 'radiative_zone', 'convective_cells', 'photosphere_flares'], (openAmt) => {
+      convMat.opacity = 1 - openAmt * 0.65;
+      radMat.opacity = 0.65 * (1 - openAmt * 0.5);
+      convShell.position.x = -openAmt * 0.45;
+    });
 
     // Magnetic Coronal Prominence Loops
     const loopMat = trackMat(
@@ -2073,7 +2450,19 @@ export function buildHoloLabScene(
     rootGroup,
     explodableParts,
     interactiveMeshes,
+    setInsidePart: (partId: string | null) => {
+      activeInsidePartId = partId;
+    },
     update: (dt, elapsed) => {
+      const targetOpen = activeInsidePartId ? 1 : 0;
+      smoothOpenProgress = THREE.MathUtils.damp(smoothOpenProgress, targetOpen, 7.5, dt);
+      for (let i = 0; i < openableHandlers.length; i++) {
+        const h = openableHandlers[i];
+        const matches =
+          activeInsidePartId === '__zoom__' ||
+          (activeInsidePartId !== null && h.partIds.includes(activeInsidePartId));
+        h.apply(matches ? smoothOpenProgress : 0);
+      }
       animCallbacks.forEach((cb) => cb(dt, elapsed));
     },
     dispose: () => {

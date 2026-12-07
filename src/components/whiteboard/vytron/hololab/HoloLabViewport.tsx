@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  ArrowLeft,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -24,11 +25,11 @@ import {
   Sparkles,
   Tag,
   ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import type { HoloLabModule } from './holoLabTypes';
 import { buildHoloLabScene, type BuiltHoloLabScene } from './holoLabSceneBuilders';
 import { VytronHudFrame, VytronActivityPulse } from '../ui/VytronHoloReticle';
+import { Mobile3DScrollOverlay, useMobile3DScrollStrip } from '../../simulation/Mobile3DScrollOverlay';
 
 interface HoloLabViewportProps {
   moduleDef: HoloLabModule;
@@ -111,6 +112,9 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
   const [boundaryKey, setBoundaryKey] = useState(0);
   const [isInsideView, setIsInsideView] = useState(false);
   const [insidePartId, setInsidePartId] = useState<string | null>(null);
+  const [autoZoomInside, setAutoZoomInside] = useState(false);
+
+  const { isStripOpen, handleCanvasTouchStart, handleReopenStrip } = useMobile3DScrollStrip();
 
   const explodeTargetRef = useRef(explodeFactor);
   const currentExplodeRef = useRef(explodeFactor);
@@ -119,6 +123,10 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
   const selectedPartRef = useRef(selectedPartId);
   const hoveredPartRef = useRef(hoveredPartId);
   const onSelectPartRef = useRef(onSelectPart);
+  const insidePartRef = useRef<string | null>(insidePartId);
+  const autoInsideActiveRef = useRef(false);
+  const zoomInsidePartRef = useRef<(targetId?: string) => void>(() => {});
+  const handleCanvasTouchStartRef = useRef(handleCanvasTouchStart);
   const cameraFocusTargetRef = useRef<{ pos: THREE.Vector3; look: THREE.Vector3; active: boolean }>({
     pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
     look: new THREE.Vector3(...moduleDef.defaultCamera.target),
@@ -148,6 +156,14 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
   useEffect(() => {
     onSelectPartRef.current = onSelectPart;
   }, [onSelectPart]);
+
+  useEffect(() => {
+    insidePartRef.current = insidePartId;
+  }, [insidePartId]);
+
+  useEffect(() => {
+    handleCanvasTouchStartRef.current = handleCanvasTouchStart;
+  }, [handleCanvasTouchStart]);
 
   useEffect(() => {
     if (gridRef.current) {
@@ -238,10 +254,13 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
       };
     }
   };
+  zoomInsidePartRef.current = zoomInsidePart;
 
   const exitInsideView = () => {
     setIsInsideView(false);
     setInsidePartId(null);
+    setAutoZoomInside(false);
+    autoInsideActiveRef.current = false;
     cameraFocusTargetRef.current = {
       pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
       look: new THREE.Vector3(...moduleDef.defaultCamera.target),
@@ -252,6 +271,8 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
   const handleResetView = () => {
     setIsInsideView(false);
     setInsidePartId(null);
+    setAutoZoomInside(false);
+    autoInsideActiveRef.current = false;
     onChangeExplodeFactor(0);
     cameraFocusTargetRef.current = {
       pos: new THREE.Vector3(...moduleDef.defaultCamera.position),
@@ -282,17 +303,22 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
       return;
     }
 
-    // Detect headless / software WebGL and scale quality proportionally
+    // Detect headless / software WebGL and compact mobile screens to scale quality proportionally
     const gl = renderer.getContext();
     const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
     const gpuStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
     const isSoftwareGL = /swiftshader|llvmpipe|software/i.test(gpuStr);
+    const isCompactViewport =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 768 || window.matchMedia?.('(pointer: coarse)')?.matches);
 
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGL ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(
+      isSoftwareGL ? 1 : Math.min(window.devicePixelRatio || 1, isCompactViewport ? 1.25 : 2)
+    );
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.shadowMap.enabled = !isSoftwareGL;
+    renderer.shadowMap.enabled = !isSoftwareGL && !isCompactViewport;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     rendererRef.current = renderer;
 
@@ -307,7 +333,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
     const hemi = new THREE.HemisphereLight('#cbd5e1', '#0f172a', 0.65);
     const key = new THREE.DirectionalLight('#ffffff', 1.45);
     key.position.set(7, 11, 8);
-    key.castShadow = !isSoftwareGL;
+    key.castShadow = !isSoftwareGL && !isCompactViewport;
     const rim = new THREE.DirectionalLight('#38bdf8', 0.55);
     rim.position.set(-7, 4, -6);
     scene.add(hemi, key, rim);
@@ -322,12 +348,15 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
     builtSceneRef.current = built;
     scene.add(built.rootGroup);
 
+    setAutoZoomInside(false);
+    autoInsideActiveRef.current = false;
+
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(...moduleDef.defaultCamera.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 0.12;
-    controls.maxDistance = 22;
+    controls.minDistance = 0.05;
+    controls.maxDistance = 24;
     controls.update();
     controlsRef.current = controls;
 
@@ -347,11 +376,15 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // Raycast interaction (drag-safe click picking + hover)
+    // Raycast interaction (drag-safe click picking, touch double-tap zoom inside, & hover)
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let downX = 0;
     let downY = 0;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+    let lastZoomTrigger = 0;
 
     const resolvePartHit = (clientX: number, clientY: number): string | null => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -370,9 +403,13 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
       return null;
     };
 
+    const onTouchStartCanvas = () => {
+      handleCanvasTouchStartRef.current?.();
+    };
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
+      handleCanvasTouchStartRef.current?.();
     };
     const onPointerMove = (e: PointerEvent) => {
       const hit = resolvePartHit(e.clientX, e.clientY);
@@ -383,18 +420,34 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
     };
     const onPointerUp = (e: PointerEvent) => {
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
-      if (dist < 6) {
+      if (dist < 8) {
         const hit = resolvePartHit(e.clientX, e.clientY);
+        const now = performance.now();
+        const isDoubleTap =
+          now - lastTapTime < 340 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 22;
+        if (isDoubleTap && hit) {
+          lastTapTime = 0;
+          lastZoomTrigger = now;
+          zoomInsidePartRef.current(hit);
+          return;
+        }
+        lastTapTime = now;
+        lastTapX = e.clientX;
+        lastTapY = e.clientY;
         onSelectPartRef.current(hit);
       }
     };
     const onDoubleClick = (e: MouseEvent) => {
+      const now = performance.now();
+      if (now - lastZoomTrigger < 400) return;
       const hit = resolvePartHit(e.clientX, e.clientY);
       if (hit) {
-        zoomInsidePart(hit);
+        lastZoomTrigger = now;
+        zoomInsidePartRef.current(hit);
       }
     };
 
+    renderer.domElement.addEventListener('touchstart', onTouchStartCanvas, { passive: true });
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
@@ -409,6 +462,13 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
       renderer.setSize(w, h);
     });
     resizeObserver.observe(container);
+
+    const defaultCamDist = Math.hypot(
+      moduleDef.defaultCamera.position[0] - moduleDef.defaultCamera.target[0],
+      moduleDef.defaultCamera.position[1] - moduleDef.defaultCamera.target[1],
+      moduleDef.defaultCamera.position[2] - moduleDef.defaultCamera.target[2]
+    );
+    const enterInsideDistThreshold = Math.min(1.35, Math.max(0.55, defaultCamDist * 0.42));
 
     let rafId = 0;
     let prevTime = performance.now();
@@ -479,6 +539,17 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
       controls.autoRotateSpeed = 1.4;
       controls.update();
 
+      // 3b. Open outer shells smoothly when inside view or zoomed very close
+      const camDist = camera.position.distanceTo(controls.target);
+      const zoomedClose = !cameraFocusTargetRef.current.active && camDist < enterInsideDistThreshold;
+      if (zoomedClose !== autoInsideActiveRef.current) {
+        autoInsideActiveRef.current = zoomedClose;
+        setAutoZoomInside(zoomedClose);
+      }
+      const activeInsideTarget =
+        insidePartRef.current ?? (zoomedClose ? selectedPartRef.current || '__zoom__' : null);
+      built.setInsidePart?.(activeInsideTarget);
+
       built.update(dt, elapsed);
       renderer.render(scene, camera);
 
@@ -522,6 +593,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
       resizeObserver.disconnect();
       controls.removeEventListener('start', cancelFocus);
       controls.dispose();
+      renderer.domElement.removeEventListener('touchstart', onTouchStartCanvas);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
@@ -546,16 +618,20 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
   };
 
   const activeInsideMeta = moduleDef.parts.find((p) => p.id === (insidePartId || selectedPartId));
+  const showInsideHud = isInsideView || autoZoomInside;
 
   return (
     <HoloLabErrorBoundary onReset={() => setBoundaryKey((k) => k + 1)}>
-      <VytronHudFrame showScanlines={true} className="w-full h-full min-h-[360px] bg-[#020617] overflow-hidden select-none rounded-xl border border-sky-500/25 shadow-inner">
+      <VytronHudFrame showScanlines={true} className="w-full h-full min-h-[320px] bg-[#020617] overflow-hidden select-none rounded-xl border border-sky-500/25 shadow-inner">
         {/* WebGL Mount */}
         <div ref={mountRef} className="w-full h-full" />
 
+        {/* Small-screen right-edge vertical scroll strip */}
+        <Mobile3DScrollOverlay isStripOpen={isStripOpen} onOpenStrip={handleReopenStrip} />
+
         {/* 3D Projected Part Pins */}
         {showLabels &&
-          !isInsideView &&
+          !showInsideHud &&
           pins
             .filter((p) => p.visible)
             .map((pin) => {
@@ -564,6 +640,8 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                 <button
                   key={pin.id}
                   type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
                   onClick={() => onSelectPart(pin.id)}
                   style={{ left: `${pin.x}px`, top: `${pin.y}px` }}
                   className={`absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1.5 transition-all cursor-pointer backdrop-blur-md ${
@@ -589,7 +667,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
 
         {/* WebGL Context Lost Banner */}
         {contextLost && (
-          <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center gap-3 z-30">
+          <div className="absolute inset-0 bg-slate-950/90 flex flex-col items-center justify-center p-6 text-center gap-3 z-40">
             <p className="text-sm font-bold text-amber-300">WebGL Graphics Context Paused</p>
             <p className="text-xs text-slate-400 max-w-sm">
               Your browser reclaimed GPU memory. Click reload to re-initialize the interactive 3D model.
@@ -608,50 +686,63 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
         )}
 
         {/* Top-left subtle interaction hint */}
-        <div className="absolute top-3 left-3 pointer-events-none px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] text-slate-300 backdrop-blur-sm flex items-center gap-1.5">
-          <span className="text-[10px] font-mono text-sky-400">[ FOCUS ]</span>
-          <span>
-            {isInsideView
-              ? 'Internal Ultrastructure View · Drag to inspect interior · Double-click to focus'
-              : 'Drag to orbit · Scroll to zoom inside · Double-click part to explore interior'}
+        <div className="absolute top-2.5 left-2.5 right-10 sm:right-auto pointer-events-none px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] sm:text-[11px] text-slate-300 backdrop-blur-sm flex items-center gap-1.5 max-w-[calc(100%-3.5rem)]">
+          <span className="text-[10px] font-mono text-sky-400 shrink-0">[ FOCUS ]</span>
+          <span className="truncate">
+            {showInsideHud
+              ? 'Inside Structure View · Drag to inspect interior · Tap Back to step out'
+              : 'Drag to orbit · Scroll or double-tap part to zoom inside'}
           </span>
         </div>
 
         {/* Floating Internal Ultrastructure HUD Banner */}
-        {isInsideView && activeInsideMeta && (
-          <div className="absolute top-11 left-3 z-20 px-3.5 py-2.5 rounded-xl bg-slate-950/95 border border-indigo-500/60 text-xs shadow-[0_0_30px_rgba(99,102,241,0.25)] backdrop-blur-md max-w-xs space-y-2">
+        {showInsideHud && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            className="absolute top-11 left-2.5 z-20 px-3 py-2 rounded-xl bg-slate-950/95 border border-indigo-500/60 text-xs shadow-[0_0_30px_rgba(99,102,241,0.25)] backdrop-blur-md max-w-[260px] sm:max-w-xs space-y-1.5"
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Ultrastructure Interior</span>
+                <span>Inside View</span>
                 <VytronActivityPulse active={true} color="#34d399" barCount={4} />
               </span>
               <button
                 type="button"
                 onClick={exitInsideView}
-                className="text-[10px] text-slate-300 hover:text-white cursor-pointer px-2 py-0.5 rounded bg-slate-800 border border-slate-700 hover:border-slate-500 transition-colors"
+                className="text-[10px] font-semibold text-white cursor-pointer px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 border border-indigo-400 flex items-center gap-1 transition-colors"
               >
-                Exit
+                <ArrowLeft className="w-3 h-3" />
+                <span>Back</span>
               </button>
             </div>
-            <div className="font-bold text-white text-xs">{activeInsideMeta.name}</div>
-            {activeInsideMeta.internalFeatures && activeInsideMeta.internalFeatures.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {activeInsideMeta.internalFeatures.map((f) => (
-                  <span
-                    key={f}
-                    className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-950/80 border border-indigo-500/40 text-indigo-200"
-                  >
-                    {f}
-                  </span>
-                ))}
-              </div>
+            {activeInsideMeta && (
+              <>
+                <div className="font-bold text-white text-xs">{activeInsideMeta.name}</div>
+                {activeInsideMeta.internalFeatures && activeInsideMeta.internalFeatures.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {activeInsideMeta.internalFeatures.map((f) => (
+                      <span
+                        key={f}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-950/80 border border-indigo-500/40 text-indigo-200"
+                      >
+                        {f}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
 
         {/* Bottom Collapsible Control Dock with Glassmorphism */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 max-w-[95%]">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 max-w-[96%]"
+        >
           <button
             type="button"
             onClick={() => setDockCollapsed((v) => !v)}
@@ -662,8 +753,8 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
           </button>
 
           {!dockCollapsed && (
-            <div className="px-3.5 py-2 rounded-xl bg-slate-950/85 backdrop-blur-md border border-sky-500/35 shadow-[0_0_25px_rgba(56,189,248,0.2)] flex flex-wrap items-center justify-center gap-2.5 text-xs">
-              <div className="flex items-center gap-2 pr-2 border-r border-slate-800">
+            <div className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-950/85 backdrop-blur-md border border-sky-500/35 shadow-[0_0_25px_rgba(56,189,248,0.2)] flex flex-wrap items-center justify-center gap-1.5 sm:gap-2.5 text-xs">
+              <div className="flex items-center gap-1.5 sm:gap-2 pr-1.5 sm:pr-2 border-r border-slate-800">
                 <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                 <span className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Explode</span>
                 <input
@@ -674,9 +765,9 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                   value={explodeFactor}
                   onChange={(e) => onChangeExplodeFactor(parseFloat(e.target.value))}
                   aria-label="Exploded View Slider"
-                  className="w-24 sm:w-28 accent-sky-400 cursor-pointer"
+                  className="w-16 sm:w-28 accent-sky-400 cursor-pointer"
                 />
-                <span className="font-mono text-[11px] text-sky-300 w-9 text-right">
+                <span className="font-mono text-[11px] text-sky-300 w-8 sm:w-9 text-right">
                   {Math.round(explodeFactor * 100)}%
                 </span>
               </div>
@@ -684,7 +775,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
               <button
                 type="button"
                 onClick={() => setAutoOrbit((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                className={`px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
                   autoOrbit
                     ? 'bg-sky-600 border-sky-400 text-white shadow-[0_0_10px_rgba(56,189,248,0.3)]'
                     : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
@@ -697,7 +788,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
               <button
                 type="button"
                 onClick={() => setShowLabels((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                className={`px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
                   showLabels
                     ? 'bg-sky-600/30 border-sky-400 text-sky-200'
                     : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
@@ -710,7 +801,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
               <button
                 type="button"
                 onClick={() => setShowGrid((v) => !v)}
-                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
+                className={`px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
                   showGrid
                     ? 'bg-slate-800 border-slate-500 text-white'
                     : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
@@ -723,28 +814,28 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
               <button
                 type="button"
                 onClick={handleResetView}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
               </button>
 
-              {/* Zoom Inside / Exit Inside View Toggle */}
-              {isInsideView ? (
+              {/* Zoom Inside / Back Toggle */}
+              {showInsideHud ? (
                 <button
                   type="button"
                   onClick={exitInsideView}
-                  className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 border border-sky-400 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-[0_0_15px_rgba(56,189,248,0.4)] animate-pulse"
-                  title="Exit internal view and restore full 3D model perspective"
+                  className="px-2.5 py-1 sm:py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 border border-sky-400 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shadow-[0_0_15px_rgba(56,189,248,0.4)]"
+                  title="Return outside to full 3D model view"
                 >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                  <span>Exit Inside</span>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => zoomInsidePart()}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-sky-950 border border-slate-700 hover:border-sky-500 text-slate-200 hover:text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  className="px-2.5 py-1 sm:py-1.5 rounded-lg bg-slate-900 hover:bg-sky-950 border border-slate-700 hover:border-sky-500 text-slate-200 hover:text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
                   title="Zoom camera inside selected organelle / part"
                 >
                   <ZoomIn className="w-3.5 h-3.5 text-emerald-400" />
@@ -756,7 +847,7 @@ export const HoloLabViewport: React.FC<HoloLabViewportProps> = ({
                 <button
                   type="button"
                   onClick={handleCaptureSnapshot}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                  className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Camera className="w-3 h-3" />
                   <span>Board</span>

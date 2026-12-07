@@ -117,7 +117,18 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
     setFocusRequest({ partId: found.guidedSteps[0]?.focusPartId, nonce: Date.now() });
   };
 
+  const ensureCellVariantForPart = (partId?: string | null) => {
+    if (
+      activeModule.id === 'bio-eukaryotic-cell' &&
+      (partId === 'chloroplast' || partId === 'central_vacuole') &&
+      variantId !== 'plant_cell'
+    ) {
+      setVariantId('plant_cell');
+    }
+  };
+
   const handleSelectPartFromViewport = (partId: string | null) => {
+    ensureCellVariantForPart(partId);
     setSelectedPartId(partId);
     if (pedTab === 'challenge' && partId) {
       if (partId === activeModule.challenge.targetPartId) {
@@ -133,7 +144,10 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
     const step = activeModule.guidedSteps[clamped];
     setActiveStepIdx(clamped);
     if (step) {
-      if (step.focusPartId) setSelectedPartId(step.focusPartId);
+      if (step.focusPartId) {
+        ensureCellVariantForPart(step.focusPartId);
+        setSelectedPartId(step.focusPartId);
+      }
       if (typeof step.recommendedExplode === 'number') {
         setExplodeFactor(step.recommendedExplode);
       }
@@ -156,8 +170,8 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
   return (
     <div className="w-full h-full flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
       {/* Top Bar */}
-      <div className="px-3 sm:px-5 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="px-3 sm:px-5 py-2 sm:py-2.5 bg-slate-900 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 basis-48">
           <button
             type="button"
             onClick={onBackToVytron}
@@ -179,13 +193,13 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
           {/* Guided vs Free Toggle */}
           <div className="flex items-center rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-[11px] font-semibold">
             <button
               type="button"
               onClick={() => setExplorationMode('guided')}
-              className={`px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
+              className={`px-2 sm:px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
                 explorationMode === 'guided' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -195,7 +209,7 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setExplorationMode('free')}
-              className={`px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
+              className={`px-2 sm:px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition-colors ${
                 explorationMode === 'free' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -274,9 +288,9 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
       </div>
 
       {/* Main Split Laboratory Body */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 overflow-y-auto lg:overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 gap-3 p-2.5 sm:p-3 overflow-y-auto lg:overflow-hidden">
         {/* Left/Center: 3D WebGL Interactive Stage */}
-        <div className="lg:col-span-7 xl:col-span-8 min-h-[380px] lg:h-full flex flex-col gap-2">
+        <div className="lg:col-span-7 xl:col-span-8 h-[350px] sm:h-[420px] lg:h-full shrink-0 flex flex-col gap-2">
           <HoloLabViewport
             moduleDef={activeModule}
             variantId={variantId}
@@ -303,7 +317,7 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
         </div>
 
         {/* Right: Pedagogical Guide, Part Inspector, Challenge, Quiz & Summary */}
-        <div className="lg:col-span-5 xl:col-span-4 flex flex-col min-h-0 bg-slate-900 rounded-xl border border-slate-800 overflow-hidden">
+        <div className="lg:col-span-5 xl:col-span-4 flex flex-col lg:min-h-0 bg-slate-900 rounded-xl border border-slate-800 lg:overflow-hidden shrink-0 lg:shrink">
           {/* Objective & Short Introduction Header */}
           <div className="p-3.5 border-b border-slate-800 space-y-1.5 shrink-0 bg-slate-900">
             <div className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
@@ -342,7 +356,7 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
           </div>
 
           {/* Tab Body */}
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+          <div className="lg:flex-1 lg:overflow-y-auto p-3.5 space-y-3.5">
             {pedTab === 'explore' && (
               <>
                 {/* Guided Step Walkthrough (shown in Guided mode) */}
@@ -394,14 +408,20 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setFocusRequest({ partId: activePart.id, nonce: Date.now(), inside: false })}
+                          onClick={() => {
+                            ensureCellVariantForPart(activePart.id);
+                            setFocusRequest({ partId: activePart.id, nonce: Date.now(), inside: false });
+                          }}
                           className="text-[11px] font-semibold text-slate-300 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-700 cursor-pointer"
                         >
                           Focus
                         </button>
                         <button
                           type="button"
-                          onClick={() => setFocusRequest({ partId: activePart.id, nonce: Date.now(), inside: true })}
+                          onClick={() => {
+                            ensureCellVariantForPart(activePart.id);
+                            setFocusRequest({ partId: activePart.id, nonce: Date.now(), inside: true });
+                          }}
                           className="text-[11px] font-bold text-emerald-300 hover:text-white px-2 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-800 border border-emerald-500/50 flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
                           title="Fly camera right into the interior ultrastructure of this part"
                         >
@@ -479,6 +499,7 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
                           key={part.id}
                           type="button"
                           onClick={() => {
+                            ensureCellVariantForPart(part.id);
                             setSelectedPartId(part.id);
                             setFocusRequest({ partId: part.id, nonce: Date.now() });
                           }}
