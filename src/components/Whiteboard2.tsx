@@ -6022,9 +6022,9 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         )}
       </div>
 
-      {/* Bottom-Left Slide Navigation & Dedicated + Slide Overlay */}
+      {/* Bottom-Left Slide Navigation & Dedicated + Slide Overlay (Responsive on mobile) */}
       {!isPresentationMode && (
-        <div className="fixed bottom-3 left-3 z-40 flex items-center gap-1 bg-slate-900/95 border border-slate-700/80 rounded-2xl p-1 shadow-xl backdrop-blur-md">
+        <div className="fixed bottom-2 left-2 sm:bottom-3 sm:left-3 z-30 flex items-center gap-1 bg-slate-900/95 border border-slate-700/80 rounded-2xl p-1 shadow-xl backdrop-blur-md max-w-[calc(100vw-16px)] overflow-x-auto text-xs">
           <button
             type="button"
             disabled={activeSlideIdx <= 0}
@@ -6033,7 +6033,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               setSelectedObj(null);
             }}
             title="Previous Slide"
-            className="p-2 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
+            className="p-1.5 sm:p-2 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -6041,7 +6041,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             type="button"
             onClick={() => setThumbnailsOpen((prev) => !prev)}
             title="Open Slides Overview"
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold transition cursor-pointer ${
+            className={`px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap ${
               thumbnailsOpen
                 ? 'bg-indigo-600 text-white'
                 : 'text-slate-200 hover:bg-slate-800'
@@ -6057,19 +6057,19 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
               setSelectedObj(null);
             }}
             title="Next Slide"
-            className="p-2 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
+            className="p-1.5 sm:p-2 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
-          <div className="h-5 w-px bg-slate-700/80 mx-0.5" />
+          <div className="h-5 w-px bg-slate-700/85 mx-0.5" />
           <button
             type="button"
             onClick={handleAddSlide}
             title="Add New Slide"
-            className="px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+            className="px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xl bg-indigo-600/25 hover:bg-indigo-600 text-indigo-200 hover:text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Slide</span>
+            <span className="hidden xs:inline">Slide</span>
           </button>
         </div>
       )}

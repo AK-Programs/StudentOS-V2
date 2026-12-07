@@ -110,7 +110,14 @@ const FILL_SWATCHES = [
 ];
 
 const PEN_TYPES: Array<{ id: InkToolType; label: string; short: string }> = [
-  { id: 'pen', label: 'Pen', short: 'Pen' },
+  { id: 'pen', label: 'Standard Pen', short: 'Pen' },
+  { id: 'fountain_pen', label: 'Fountain Pen', short: 'Fountain' },
+  { id: 'brush_pen', label: 'Brush Pen', short: 'Brush' },
+  { id: 'calligraphy_pen', label: 'Calligraphy Nib', short: 'Calligraphy' },
+  { id: 'pencil', label: 'Graphite Pencil', short: 'Pencil' },
+  { id: 'marker', label: 'Marker', short: 'Marker' },
+  { id: 'highlighter', label: 'Highlighter', short: 'Highlighter' },
+  { id: 'formula_pen', label: 'Math Formula Pen', short: 'Formula' },
 ];
 
 const GEOMETRY_SHAPES: Array<{ id: WhiteboardShapeType; label: string; icon: React.ReactNode }> = [
