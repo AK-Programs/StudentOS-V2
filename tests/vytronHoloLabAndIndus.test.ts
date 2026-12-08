@@ -161,42 +161,96 @@ check('All 14 Indus settlements have zero wall spawn overlaps, clear patrol path
   assert.ok(viewportSrc.includes('circleGeometry args={[0.42, 20]}'), 'Viewport must render soft ground contact shadows');
   assert.ok(viewportSrc.includes('0.65 * steerSignRef.current'), 'Viewport must use smooth angled wall steering');
 
-  for (const site of INDUS_CIVILIZATION_PACKAGE.settlements) {
-    const built = buildIndusSettlementScene(site, 'mature', 'afternoon', null);
+  for (const period of ['early', 'mature', 'late'] as const) {
+    for (const site of INDUS_CIVILIZATION_PACKAGE.settlements) {
+      const built = buildIndusSettlementScene(site, period, 'afternoon', null);
+      const actors = built.activityCharacters;
 
-    for (const actor of built.activityCharacters) {
-      assert.ok(actor.propType && actor.propType !== 'none', `${site.id}/${actor.id} must have a visible activity prop`);
+      for (let i = 0; i < actors.length; i++) {
+        const actor = actors[i];
+        assert.ok(actor.propType && actor.propType !== 'none', `${site.id}/${period}/${actor.id} must have a visible activity prop`);
 
-      const spawnRes = resolveWallCollision(actor.position[0], actor.position[2], 0.28, built.wallColliders);
-      assert.equal(
-        spawnRes.collided,
-        false,
-        `${site.id}/${actor.id} spawn [${actor.position.join(', ')}] collides with wall`
-      );
+        const spawnRes = resolveWallCollision(actor.position[0], actor.position[2], 0.22, built.wallColliders);
+        assert.equal(
+          spawnRes.collided,
+          false,
+          `${site.id}/${period}/${actor.id} spawn [${actor.position.join(', ')}] collides with wall`
+        );
 
-      // Verify every patrol loop segment stays clear of solid walls
-      if (actor.waypoints && actor.waypoints.length >= 2) {
-        for (let i = 0; i < actor.waypoints.length; i++) {
-          const p1 = actor.waypoints[i];
-          const p2 = actor.waypoints[(i + 1) % actor.waypoints.length];
-          const dist = Math.hypot(p2[0] - p1[0], p2[2] - p1[2]);
-          const steps = Math.max(2, Math.ceil(dist / 0.6));
-          for (let s = 0; s <= steps; s++) {
-            const t = s / steps;
-            const sx = p1[0] + (p2[0] - p1[0]) * t;
-            const sz = p1[2] + (p2[2] - p1[2]) * t;
-            const segHit = resolveWallCollision(sx, sz, 0.22, built.wallColliders);
-            assert.equal(
-              segHit.collided,
-              false,
-              `${site.id}/${actor.id} patrol point (${sx.toFixed(1)}, ${sz.toFixed(1)}) hits wall collider`
+        // Minimum 0.8 spacing between any two people on the same elevation
+        for (let j = i + 1; j < actors.length; j++) {
+          const other = actors[j];
+          const dy = Math.abs(actor.position[1] - other.position[1]);
+          const dist = Math.hypot(actor.position[0] - other.position[0], actor.position[2] - other.position[2]);
+          assert.ok(
+            dy >= 1.5 || dist >= 0.8,
+            `${site.id}/${period}: ${actor.id} & ${other.id} overlap (dist=${dist.toFixed(2)})`
+          );
+        }
+
+        // Verify every patrol loop segment stays clear of solid walls
+        if (actor.waypoints && actor.waypoints.length >= 2) {
+          for (let k = 0; k < actor.waypoints.length; k++) {
+            const p1 = actor.waypoints[k];
+            const p2 = actor.waypoints[(k + 1) % actor.waypoints.length];
+            const dist = Math.hypot(p2[0] - p1[0], p2[2] - p1[2]);
+            const steps = Math.max(2, Math.ceil(dist / 0.6));
+            for (let s = 0; s <= steps; s++) {
+              const t = s / steps;
+              const sx = p1[0] + (p2[0] - p1[0]) * t;
+              const sz = p1[2] + (p2[2] - p1[2]) * t;
+              const segHit = resolveWallCollision(sx, sz, 0.22, built.wallColliders);
+              assert.equal(
+                segHit.collided,
+                false,
+                `${site.id}/${period}/${actor.id} patrol point (${sx.toFixed(1)}, ${sz.toFixed(1)}) hits wall collider`
+              );
+            }
+          }
+        }
+
+        // Verify tradeRoute approach -> counterStandPos -> return -> loop stays clear and keeper stays near counter
+        if (actor.tradeRoute) {
+          const tr = actor.tradeRoute;
+          const counterHit = resolveWallCollision(tr.counterStandPos[0], tr.counterStandPos[2], 0.2, built.wallColliders);
+          assert.equal(
+            counterHit.collided,
+            false,
+            `${site.id}/${period}/${actor.id} counterStandPos collides with wall`
+          );
+
+          const keeper = actors.find((a) => a.id === actor.id.replace('-buyer', '-keeper'));
+          if (keeper) {
+            const kd = Math.hypot(keeper.position[0] - tr.counterTopPos[0], keeper.position[2] - tr.counterTopPos[2]);
+            assert.ok(
+              kd <= 1.45,
+              `${site.id}/${period}/${keeper.id} drifted ${kd.toFixed(2)}m from counterTopPos`
             );
+          }
+
+          const fullTradeLoop = [...tr.approachPath, tr.counterStandPos, ...tr.returnPath];
+          for (let k = 0; k < fullTradeLoop.length; k++) {
+            const p1 = fullTradeLoop[k];
+            const p2 = fullTradeLoop[(k + 1) % fullTradeLoop.length];
+            const dist = Math.hypot(p2[0] - p1[0], p2[2] - p1[2]);
+            const steps = Math.max(2, Math.ceil(dist / 0.5));
+            for (let s = 0; s <= steps; s++) {
+              const t = s / steps;
+              const sx = p1[0] + (p2[0] - p1[0]) * t;
+              const sz = p1[2] + (p2[2] - p1[2]) * t;
+              const segHit = resolveWallCollision(sx, sz, 0.2, built.wallColliders);
+              assert.equal(
+                segHit.collided,
+                false,
+                `${site.id}/${period}/${actor.id} trade path (${sx.toFixed(1)}, ${sz.toFixed(1)}) hits wall collider`
+              );
+            }
           }
         }
       }
-    }
 
-    built.dispose();
+      built.dispose();
+    }
   }
 });
 

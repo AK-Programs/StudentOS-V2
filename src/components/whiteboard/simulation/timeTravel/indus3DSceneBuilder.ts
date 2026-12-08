@@ -493,6 +493,8 @@ export function buildIndusSettlementScene(
   };
 
   const protectedFootprints: WallCollider[] = [];
+  const openPlazaFootprints: WallCollider[] = [];
+  const shopReservationFootprints: WallCollider[] = [];
   const occupiedFootprints: WallCollider[] = [];
   const orientedWaterZones: Array<{
     cx: number;
@@ -530,8 +532,56 @@ export function buildIndusSettlementScene(
     );
   };
 
+  const pointOverlapsBox2D = (px: number, pz: number, rad: number, b: WallCollider): boolean => {
+    const cx = Math.max(b.minX, Math.min(px, b.maxX));
+    const cz = Math.max(b.minZ, Math.min(pz, b.maxZ));
+    return (px - cx) * (px - cx) + (pz - cz) * (pz - cz) < rad * rad;
+  };
+
+  const ELEVATED_DECK_LABELS = new Set([
+    'mohenjo-citadel-mound',
+    'harappa-mound-f',
+    'kalibangan-citadel',
+    'banawali-apsidal-citadel',
+  ]);
+
+  const isBlockedByProtected = (px: number, pz: number, py: number, rad: number): WallCollider | null => {
+    for (let i = 0; i < protectedFootprints.length; i++) {
+      const b = protectedFootprints[i];
+      if (py >= 1.2 && b.label && ELEVATED_DECK_LABELS.has(b.label)) continue;
+      if (pointOverlapsBox2D(px, pz, rad, b)) return b;
+    }
+    return null;
+  };
+
+  const isBlockedByOccupied = (px: number, pz: number, rad: number): WallCollider | null => {
+    for (let i = 0; i < occupiedFootprints.length; i++) {
+      const b = occupiedFootprints[i];
+      if (pointOverlapsBox2D(px, pz, rad, b)) return b;
+    }
+    return null;
+  };
+
+  const isBlockedPoint = (px: number, pz: number, py: number, rad = 0.44): boolean => {
+    if (resolveWallCollision(px, pz, rad, wallColliders).collided) return true;
+    if (isBlockedByOccupied(px, pz, rad)) return true;
+    if (isBlockedByProtected(px, pz, py, rad)) return true;
+    if (py <= 0.8 && isPointOrBoxInWater(px, pz, rad, rad, false)) return true;
+    return false;
+  };
+
   const registerProtected = (minX: number, maxX: number, minZ: number, maxZ: number, label?: string) => {
     protectedFootprints.push({
+      minX: Math.min(minX, maxX),
+      maxX: Math.max(minX, maxX),
+      minZ: Math.min(minZ, maxZ),
+      maxZ: Math.max(minZ, maxZ),
+      label,
+    });
+  };
+
+  const registerOpenPlaza = (minX: number, maxX: number, minZ: number, maxZ: number, label?: string) => {
+    openPlazaFootprints.push({
       minX: Math.min(minX, maxX),
       maxX: Math.max(minX, maxX),
       minZ: Math.min(minZ, maxZ),
@@ -555,7 +605,8 @@ export function buildIndusSettlementScene(
     cz: number,
     halfW: number,
     halfD: number,
-    checkOccupied = true
+    checkOccupied = true,
+    extraClearCheck?: (x: number, z: number) => boolean
   ): [number, number] => {
     const isClear = (x: number, z: number): boolean => {
       const box: WallCollider = { minX: x - halfW, maxX: x + halfW, minZ: z - halfD, maxZ: z + halfD };
@@ -563,11 +614,18 @@ export function buildIndusSettlementScene(
       for (let i = 0; i < protectedFootprints.length; i++) {
         if (boxesOverlap2D(box, protectedFootprints[i], 0.55)) return false;
       }
+      for (let i = 0; i < openPlazaFootprints.length; i++) {
+        if (boxesOverlap2D(box, openPlazaFootprints[i], 0.55)) return false;
+      }
+      for (let i = 0; i < shopReservationFootprints.length; i++) {
+        if (boxesOverlap2D(box, shopReservationFootprints[i], 0.45)) return false;
+      }
       if (checkOccupied) {
         for (let i = 0; i < occupiedFootprints.length; i++) {
           if (boxesOverlap2D(box, occupiedFootprints[i], 0.4)) return false;
         }
       }
+      if (extraClearCheck && !extraClearCheck(x, z)) return false;
       return true;
     };
 
@@ -1018,8 +1076,16 @@ export function buildIndusSettlementScene(
     const sinR = Math.abs(Math.sin(rotY));
     const halfX = 2.35 * cosR + 1.65 * sinR;
     const halfZ = 1.65 * cosR + 2.35 * sinR;
-    const [sx, sz] = resolveFreePlacement(rawSx, rawSz, halfX, halfZ, true);
-    occupiedFootprints.push({ minX: sx - halfX, maxX: sx + halfX, minZ: sz - halfZ, maxZ: sz + halfZ, label: namePrefix });
+    const toWorldAt = (baseX: number, baseZ: number, lx: number, ly: number, lz: number): [number, number, number] => {
+      const wx = baseX + lx * Math.cos(rotY) + lz * Math.sin(rotY);
+      const wz = baseZ - lx * Math.sin(rotY) + lz * Math.cos(rotY);
+      return [Number(wx.toFixed(2)), ly, Number(wz.toFixed(2))];
+    };
+    const [sx, sz] = resolveFreePlacement(rawSx, rawSz, halfX, halfZ, true, (candX, candZ) => {
+      const [custX, , custZ] = toWorldAt(candX, candZ, 0, 0, 2.15);
+      return !isBlockedPoint(custX, custZ, 0, 0.55);
+    });
+    shopReservationFootprints.push({ minX: sx - halfX, maxX: sx + halfX, minZ: sz - halfZ, maxZ: sz + halfZ, label: namePrefix });
 
     shopCount++;
     const shop = new THREE.Group();
@@ -1176,23 +1242,65 @@ export function buildIndusSettlementScene(
 
     rootGroup.add(shop);
 
-    // Oriented collider around counter + shop footprint
-    const colHalfX = 2.2 * cosR + 1.5 * sinR;
-    const colHalfZ = 1.5 * cosR + 2.2 * sinR;
-    addCollider(sx - colHalfX, sx + colHalfX, sz - colHalfZ, sz + colHalfZ, namePrefix);
+    const toWorld = (lx: number, ly: number, lz: number): [number, number, number] =>
+      toWorldAt(sx, sz, lx, ly, lz);
 
-    // Compute exact world positions for Keeper (behind counter, local z = -0.15),
-    // Customer (in front of counter, local z = +2.05), and Counter Top (local z = +0.78)
-    const toWorld = (lx: number, ly: number, lz: number): [number, number, number] => {
-      const wx = sx + lx * Math.cos(rotY) + lz * Math.sin(rotY);
-      const wz = sz - lx * Math.sin(rotY) + lz * Math.cos(rotY);
-      return [Number(wx.toFixed(2)), ly, Number(wz.toFixed(2))];
+    // Solid counter, side posts, and back crates in both wallColliders & occupiedFootprints,
+    // keeping the behind-counter keeper pocket (local z around -0.35) unobstructed while sealing the perimeter.
+    const addShopSolidBox = (lxMin: number, lxMax: number, lzMin: number, lzMax: number, label: string) => {
+      const lcx = (lxMin + lxMax) * 0.5;
+      const lcz = (lzMin + lzMax) * 0.5;
+      const lhw = (lxMax - lxMin) * 0.5;
+      const lhd = (lzMax - lzMin) * 0.5;
+      const [wcx, , wcz] = toWorld(lcx, 0, lcz);
+      const whx = lhw * cosR + lhd * sinR;
+      const whz = lhw * sinR + lhd * cosR;
+      const box: WallCollider = {
+        minX: Number((wcx - whx).toFixed(2)),
+        maxX: Number((wcx + whx).toFixed(2)),
+        minZ: Number((wcz - whz).toFixed(2)),
+        maxZ: Number((wcz + whz).toFixed(2)),
+        label,
+      };
+      addCollider(box.minX, box.maxX, box.minZ, box.maxZ, label);
+      occupiedFootprints.push(box);
     };
 
+    // Counter divided into 4 compact segments so angled stalls (e.g. Banawali) keep tight bounds
+    addShopSolidBox(-1.92, -0.96, 0.46, 1.22, `${namePrefix}-counter-1`);
+    addShopSolidBox(-0.96, 0.0, 0.46, 1.22, `${namePrefix}-counter-2`);
+    addShopSolidBox(0.0, 0.96, 0.46, 1.22, `${namePrefix}-counter-3`);
+    addShopSolidBox(0.96, 1.92, 0.46, 1.22, `${namePrefix}-counter-4`);
+    // Corner crates / sacks (leaving central keeper aisle around local x=0, z=-0.45 completely clear!)
+    addShopSolidBox(-1.92, -1.12, -1.46, -0.82, `${namePrefix}-crate-l`);
+    addShopSolidBox(1.12, 1.92, -1.46, -0.82, `${namePrefix}-sack-r`);
+    // Left & right side posts
+    addShopSolidBox(-2.12, -1.68, -1.38, 1.38, `${namePrefix}-side-l`);
+    addShopSolidBox(1.68, 2.12, -1.38, 1.38, `${namePrefix}-side-r`);
+
+    let customerStandPos = toWorld(0, 0, 2.15);
+    if (isBlockedPoint(customerStandPos[0], customerStandPos[2], 0, 0.46)) {
+      const localCandidates: Array<[number, number]> = [
+        [0, 2.35],
+        [-0.75, 2.2],
+        [0.75, 2.2],
+        [0, 2.65],
+        [-1.1, 2.45],
+        [1.1, 2.45],
+      ];
+      for (const [lx, lz] of localCandidates) {
+        const cand = toWorld(lx, 0, lz);
+        if (!isBlockedPoint(cand[0], cand[2], 0, 0.46)) {
+          customerStandPos = cand;
+          break;
+        }
+      }
+    }
+
     return {
-      keeperPos: toWorld(0, 0, -0.2),
+      keeperPos: toWorld(0, 0, -0.42),
       keeperRotY: rotY,
-      customerStandPos: toWorld(0, 0, 2.05),
+      customerStandPos,
       customerLookRotY: rotY + Math.PI,
       counterTopPos: toWorld(0, 1.14, 0.78),
     };
@@ -2285,7 +2393,7 @@ export function buildIndusSettlementScene(
     stadiumFloor.rotateX(-Math.PI / 2);
     stadiumFloor.position.set(1, 0.025, 11);
     rootGroup.add(stadiumFloor);
-    registerProtected(-8.2, 10.2, 4.8, 17.2, 'dholavira-stadium');
+    registerOpenPlaza(-8.2, 10.2, 4.8, 17.2, 'dholavira-stadium');
 
     // 4 Massive Cascading Stepped Sandstone Water Reservoirs with real 4-sided stone courses & recessed clear basins!
     [
@@ -3936,7 +4044,7 @@ export function buildIndusSettlementScene(
     const radialPlaza = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(7.8, 7.8, 0.06, 24)), streetMat);
     radialPlaza.position.set(0, 0.03, 0);
     rootGroup.add(radialPlaza);
-    registerProtected(-8.0, 8.0, -8.0, 8.0, 'banawali-radial-plaza');
+    registerOpenPlaza(-8.0, 8.0, -8.0, 8.0, 'banawali-radial-plaza');
 
     // Semi-elliptical D-shaped outer fortification wall segments + Apsidal Inner Citadel!
     for (let seg = 0; seg < 14; seg++) {
@@ -5945,24 +6053,68 @@ export function buildIndusSettlementScene(
   });
 
   /* =========================================================================
-   * UNIVERSAL SPAWN & WALK PATH COLLISION VALIDATION
-   * Guarantee: zero actors spawn inside solid wallColliders or river water,
-   * and multi-segment paths route cleanly around intervening obstacles.
+   * UNIVERSAL SPAWN, SPACING & WALK PATH COLLISION VALIDATION
+   * Guarantee:
+   * - Zero actors spawn inside wallColliders, occupiedFootprints, protectedFootprints, or water.
+   * - Minimum >= 0.85m (strictly >= 0.8m) spacing between any two placed people.
+   * - Trade paths stay on open ground and terminate cleanly in front of the shop counter.
    * ========================================================================= */
-  const isBlockedPoint = (px: number, pz: number, py: number, rad = 0.42): boolean => {
-    if (resolveWallCollision(px, pz, rad, wallColliders).collided) return true;
-    if (py <= 0.8 && isPointOrBoxInWater(px, pz, rad, rad, false)) return true;
+  const MIN_PERSON_SPACING = 0.9;
+
+  const isTooCloseToSpots = (
+    px: number,
+    pz: number,
+    spots: Array<[number, number, number]>,
+    minDist = MIN_PERSON_SPACING
+  ): boolean => {
+    const minSq = minDist * minDist;
+    for (let i = 0; i < spots.length; i++) {
+      const dx = px - spots[i][0];
+      const dz = pz - spots[i][2];
+      if (dx * dx + dz * dz < minSq) return true;
+    }
     return false;
   };
 
-  const findClearSpawn = (px: number, py: number, pz: number): [number, number, number] => {
-    if (!isBlockedPoint(px, pz, py, 0.44)) return [px, py, pz];
-    for (let r = 0.55; r <= 7.5; r += 0.55) {
-      for (let a = 0; a < 16; a++) {
-        const ang = (a / 16) * Math.PI * 2;
+  const isInsideShopReservation = (px: number, pz: number, rad = 0.38): WallCollider | null => {
+    for (let i = 0; i < shopReservationFootprints.length; i++) {
+      const b = shopReservationFootprints[i];
+      if (pointOverlapsBox2D(px, pz, rad, b)) return b;
+    }
+    return null;
+  };
+
+  const findClearSpawn = (
+    px: number,
+    py: number,
+    pz: number,
+    occupiedPeopleSpots: Array<[number, number, number]> = [],
+    minSpacing = MIN_PERSON_SPACING,
+    avoidShopInterior = false
+  ): [number, number, number] => {
+    const isSpotValid = (cx: number, cz: number): boolean => {
+      if (isBlockedPoint(cx, cz, py, 0.46)) return false;
+      if (avoidShopInterior && isInsideShopReservation(cx, cz, 0.35)) return false;
+      if (occupiedPeopleSpots.length > 0 && isTooCloseToSpots(cx, cz, occupiedPeopleSpots, minSpacing)) {
+        return false;
+      }
+      return true;
+    };
+
+    if (isSpotValid(px, pz)) return [px, py, pz];
+
+    // If elevated citadel deck worker, try small adjustments on deck first before widening radius
+    const maxR = py >= 1.2 ? 6.0 : 24.0;
+    const stepR = py >= 1.2 ? 0.45 : 0.6;
+    for (let r = stepR; r <= maxR; r += stepR) {
+      const angleSteps = r > 8 ? 24 : 16;
+      for (let a = 0; a < angleSteps; a++) {
+        const ang = (a / angleSteps) * Math.PI * 2;
         const cx = Number((px + Math.cos(ang) * r).toFixed(2));
         const cz = Number((pz + Math.sin(ang) * r).toFixed(2));
-        if (!isBlockedPoint(cx, cz, py, 0.46)) return [cx, py, cz];
+        if (Math.abs(cx) <= 46 && Math.abs(cz) <= 46 && isSpotValid(cx, cz)) {
+          return [cx, py, cz];
+        }
       }
     }
     return [px, py, pz];
@@ -5970,24 +6122,166 @@ export function buildIndusSettlementScene(
 
   const segmentFirstHit = (
     p1: [number, number, number],
-    p2: [number, number, number]
+    p2: [number, number, number],
+    avoidShopInterior = true
   ): WallCollider | null => {
     const dist = Math.hypot(p2[0] - p1[0], p2[2] - p1[2]);
-    const steps = Math.max(2, Math.ceil(dist / 0.35));
+    const steps = Math.max(2, Math.ceil(dist / 0.32));
+    const py = Math.min(p1[1], p2[1]);
     for (let s = 1; s < steps; s++) {
       const t = s / steps;
       const sx = p1[0] + (p2[0] - p1[0]) * t;
       const sz = p1[2] + (p2[2] - p1[2]) * t;
       for (let ci = 0; ci < wallColliders.length; ci++) {
         const b = wallColliders[ci];
-        const cx = Math.max(b.minX, Math.min(sx, b.maxX));
-        const cz = Math.max(b.minZ, Math.min(sz, b.maxZ));
-        if ((sx - cx) ** 2 + (sz - cz) ** 2 < 0.38 * 0.38) {
-          return b;
-        }
+        if (pointOverlapsBox2D(sx, sz, 0.38, b)) return b;
+      }
+      const occHit = isBlockedByOccupied(sx, sz, 0.38);
+      if (occHit) return occHit;
+      const protHit = isBlockedByProtected(sx, sz, py, 0.38);
+      if (protHit) return protHit;
+      if (avoidShopInterior) {
+        const shopHit = isInsideShopReservation(sx, sz, 0.32);
+        if (shopHit) return shopHit;
+      }
+      if (py <= 0.8 && isPointOrBoxInWater(sx, sz, 0.38, 0.38, false)) {
+        return { minX: sx - 1.5, maxX: sx + 1.5, minZ: sz - 1.5, maxZ: sz + 1.5, label: 'water' };
       }
     }
     return null;
+  };
+
+  const findGridDetour = (
+    p1: [number, number, number],
+    p2: [number, number, number]
+  ): Array<[number, number, number]> => {
+    const py = p1[1];
+    const step = 0.75;
+    const minGX = Math.floor(Math.min(p1[0], p2[0]) / step) - 18;
+    const maxGX = Math.ceil(Math.max(p1[0], p2[0]) / step) + 18;
+    const minGZ = Math.floor(Math.min(p1[2], p2[2]) / step) - 18;
+    const maxGZ = Math.ceil(Math.max(p1[2], p2[2]) / step) + 18;
+
+    const toCell = (v: number) => Math.round(v / step);
+    const sgx = toCell(p1[0]);
+    const sgz = toCell(p1[2]);
+    const egx = toCell(p2[0]);
+    const egz = toCell(p2[2]);
+
+    const key = (gx: number, gz: number) => `${gx},${gz}`;
+
+    const gScore = new Map<string, number>();
+    const cameFrom = new Map<string, string>();
+    const coords = new Map<string, [number, number]>();
+    const open: Array<{ k: string; gx: number; gz: number; f: number }> = [];
+    const closed = new Set<string>();
+
+    // Seed all immediately reachable clear cells within ~2 cells of p1 so non-grid-aligned starts never fail
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        const ngx = sgx + dx;
+        const ngz = sgz + dz;
+        const nx = Number((ngx * step).toFixed(2));
+        const nz = Number((ngz * step).toFixed(2));
+        if (isBlockedPoint(nx, nz, py, 0.42)) continue;
+        if (isInsideShopReservation(nx, nz, 0.34)) continue;
+        if (segmentFirstHit(p1, [nx, py, nz])) continue;
+        const k = key(ngx, ngz);
+        const g = Math.hypot(nx - p1[0], nz - p1[2]);
+        gScore.set(k, g);
+        coords.set(k, [ngx, ngz]);
+        open.push({ k, gx: ngx, gz: ngz, f: g + Math.hypot(p2[0] - nx, p2[2] - nz) });
+      }
+    }
+
+    const dirs: Array<[number, number, number]> = [
+      [1, 0, step],
+      [-1, 0, step],
+      [0, 1, step],
+      [0, -1, step],
+      [1, 1, step * 1.414],
+      [1, -1, step * 1.414],
+      [-1, 1, step * 1.414],
+      [-1, -1, step * 1.414],
+    ];
+
+    let expanded = 0;
+    let foundKey: string | null = null;
+
+    while (open.length > 0 && expanded < 3200) {
+      let bestIdx = 0;
+      for (let i = 1; i < open.length; i++) {
+        if (open[i].f < open[bestIdx].f) bestIdx = i;
+      }
+      const cur = open.splice(bestIdx, 1)[0];
+      if (closed.has(cur.k)) continue;
+      const cx = Number((cur.gx * step).toFixed(2));
+      const cz = Number((cur.gz * step).toFixed(2));
+      if (
+        (cur.gx === egx && cur.gz === egz) ||
+        (Math.hypot(cx - p2[0], cz - p2[2]) <= 1.6 && !segmentFirstHit([cx, py, cz], p2))
+      ) {
+        if (!segmentFirstHit([cx, py, cz], p2)) {
+          foundKey = cur.k;
+          break;
+        }
+      }
+      closed.add(cur.k);
+      expanded++;
+
+      const curG = gScore.get(cur.k) ?? Infinity;
+
+      for (const [dx, dz, cost] of dirs) {
+        const ngx = cur.gx + dx;
+        const ngz = cur.gz + dz;
+        if (ngx < minGX || ngx > maxGX || ngz < minGZ || ngz > maxGZ) continue;
+        const nk = key(ngx, ngz);
+        if (closed.has(nk)) continue;
+        const nx = Number((ngx * step).toFixed(2));
+        const nz = Number((ngz * step).toFixed(2));
+        if (isBlockedPoint(nx, nz, py, 0.42)) continue;
+        if (isInsideShopReservation(nx, nz, 0.34)) continue;
+        if (segmentFirstHit([cx, py, cz], [nx, py, nz])) continue;
+
+        const tentG = curG + cost;
+        if (tentG < (gScore.get(nk) ?? Infinity)) {
+          cameFrom.set(nk, cur.k);
+          coords.set(nk, [ngx, ngz]);
+          gScore.set(nk, tentG);
+          const f = tentG + Math.hypot(p2[0] - nx, p2[2] - nz);
+          open.push({ k: nk, gx: ngx, gz: ngz, f });
+        }
+      }
+    }
+
+    if (!foundKey) return [];
+    const rawPts: Array<[number, number, number]> = [];
+    let walkK: string | undefined = foundKey;
+    while (walkK) {
+      const c = coords.get(walkK);
+      if (c) rawPts.push([Number((c[0] * step).toFixed(2)), py, Number((c[1] * step).toFixed(2))]);
+      walkK = cameFrom.get(walkK);
+    }
+    rawPts.reverse();
+
+    // String-pull / smooth unnecessary intermediate grid steps
+    const full = [p1, ...rawPts, p2];
+    const smoothed: Array<[number, number, number]> = [];
+    let anchor = 0;
+    while (anchor < full.length - 1) {
+      let farthest = anchor + 1;
+      for (let j = full.length - 1; j > anchor + 1; j--) {
+        if (!segmentFirstHit(full[anchor], full[j])) {
+          farthest = j;
+          break;
+        }
+      }
+      if (farthest < full.length - 1) {
+        smoothed.push(full[farthest]);
+      }
+      anchor = farthest;
+    }
+    return smoothed;
   };
 
   const sanitizeSegment = (
@@ -5995,18 +6289,20 @@ export function buildIndusSettlementScene(
     p2: [number, number, number],
     depth = 0
   ): Array<[number, number, number]> => {
-    if (depth > 3) return [];
     const hitCollider = segmentFirstHit(p1, p2);
     if (!hitCollider) return [];
+    if (depth >= 2) return findGridDetour(p1, p2);
 
-    const pad = 0.85;
+    const pad = 0.95;
     const rawCorners: Array<[number, number, number]> = [
       [Number((hitCollider.minX - pad).toFixed(2)), p1[1], Number((hitCollider.minZ - pad).toFixed(2))],
       [Number((hitCollider.maxX + pad).toFixed(2)), p1[1], Number((hitCollider.minZ - pad).toFixed(2))],
       [Number((hitCollider.minX - pad).toFixed(2)), p1[1], Number((hitCollider.maxZ + pad).toFixed(2))],
       [Number((hitCollider.maxX + pad).toFixed(2)), p1[1], Number((hitCollider.maxZ + pad).toFixed(2))],
     ];
-    const corners = rawCorners.filter((c) => !isBlockedPoint(c[0], c[2], p1[1], 0.38));
+    const corners = rawCorners.filter(
+      (c) => !isBlockedPoint(c[0], c[2], p1[1], 0.42) && !isInsideShopReservation(c[0], c[2], 0.34)
+    );
 
     // Try 1-corner detour where BOTH sub-segments are immediately clear first
     let bestPath: Array<[number, number, number]> | null = null;
@@ -6042,23 +6338,16 @@ export function buildIndusSettlementScene(
     }
     if (bestPath) return bestPath;
 
-    // Fallback: pick closest clear corner and recursively sanitize sub-segments
-    for (const c of corners) {
-      const len = Math.hypot(c[0] - p1[0], c[2] - p1[2]) + Math.hypot(p2[0] - c[0], p2[2] - c[2]);
-      if (len < bestLen) {
-        bestLen = len;
-        bestPath = [...sanitizeSegment(p1, c, depth + 1), c, ...sanitizeSegment(c, p2, depth + 1)];
-      }
-    }
-    return bestPath || [];
+    return findGridDetour(p1, p2);
   };
 
   const sanitizeWaypointLoop = (
     pts: Array<[number, number, number]>,
-    closedLoop = true
+    closedLoop = true,
+    avoidShopInterior = true
   ): Array<[number, number, number]> => {
     if (pts.length < 2) return pts;
-    const cleanPts = pts.map(([x, y, z]) => findClearSpawn(x, y, z));
+    const cleanPts = pts.map(([x, y, z]) => findClearSpawn(x, y, z, [], MIN_PERSON_SPACING, avoidShopInterior));
     const out: Array<[number, number, number]> = [cleanPts[0]];
     for (let i = 0; i < cleanPts.length - 1; i++) {
       const mid = sanitizeSegment(cleanPts[i], cleanPts[i + 1]);
@@ -6071,14 +6360,61 @@ export function buildIndusSettlementScene(
     return out;
   };
 
+  // 1) Reserve validated shop counter standing spots first so static citizens don't stand where buyers stop
+  const reservedTradeCounterSpots: Array<[number, number, number]> = [];
   activityCharacters.forEach((ac) => {
-    ac.position = findClearSpawn(ac.position[0], ac.position[1], ac.position[2]);
+    if (ac.tradeRoute) {
+      const [cx, cy, cz] = ac.tradeRoute.counterStandPos;
+      const cleanCounterPos = findClearSpawn(cx, cy, cz, reservedTradeCounterSpots, MIN_PERSON_SPACING, true);
+      ac.tradeRoute.counterStandPos = cleanCounterPos;
+      reservedTradeCounterSpots.push(cleanCounterPos);
+    }
+  });
+
+  // 2) Place every person clear of occupiedFootprints, protectedFootprints, wallColliders, water, and >= 0.9m apart
+  const placedPersonSpots: Array<[number, number, number]> = [...reservedTradeCounterSpots];
+  activityCharacters.forEach((ac) => {
+    const isShopKeeper = Boolean(ac.id.endsWith('-keeper') && !ac.tradeRoute && !ac.waypoints);
+    ac.position = findClearSpawn(
+      ac.position[0],
+      ac.position[1],
+      ac.position[2],
+      placedPersonSpots,
+      MIN_PERSON_SPACING,
+      !isShopKeeper
+    );
+    placedPersonSpots.push(ac.position);
+
+    const startSpot: [number, number, number] = [ac.position[0], ac.position[1], ac.position[2]];
+
     if (ac.waypoints && ac.waypoints.length >= 2) {
-      ac.waypoints = sanitizeWaypointLoop(ac.waypoints, true);
+      ac.waypoints = sanitizeWaypointLoop([startSpot, ...ac.waypoints.slice(1)], true, true);
     }
     if (ac.tradeRoute) {
-      ac.tradeRoute.approachPath = sanitizeWaypointLoop(ac.tradeRoute.approachPath, false);
-      ac.tradeRoute.returnPath = sanitizeWaypointLoop(ac.tradeRoute.returnPath, false);
+      const filteredApproach = ac.tradeRoute.approachPath
+        .slice(1)
+        .filter((wp) => !isInsideShopReservation(wp[0], wp[2], 0.35));
+      const approachSeed: Array<[number, number, number]> = [
+        startSpot,
+        ...filteredApproach,
+        ac.tradeRoute.counterStandPos,
+      ];
+      const cleanApproach = sanitizeWaypointLoop(approachSeed, false, true);
+      ac.tradeRoute.approachPath =
+        cleanApproach.length > 1 ? cleanApproach.slice(0, -1) : [startSpot];
+
+      const filteredReturn = ac.tradeRoute.returnPath.filter(
+        (wp) => !isInsideShopReservation(wp[0], wp[2], 0.35)
+      );
+      const returnSeed: Array<[number, number, number]> = [
+        ac.tradeRoute.counterStandPos,
+        ...filteredReturn,
+      ];
+      const cleanReturn = sanitizeWaypointLoop(returnSeed, false, true);
+      const retPts: Array<[number, number, number]> =
+        cleanReturn.length > 1 ? cleanReturn.slice(1) : [startSpot];
+      const closeDetour = sanitizeSegment(retPts[retPts.length - 1], ac.tradeRoute.approachPath[0]);
+      ac.tradeRoute.returnPath = [...retPts, ...closeDetour];
     }
   });
 
