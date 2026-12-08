@@ -4567,6 +4567,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
             setMoreMenuOpen(false);
           }}
           onOpenSimulationLab={() => {
+            setSelectedIds([]);
             setSimulationLabOpen(true);
             setMoreMenuOpen(false);
           }}
