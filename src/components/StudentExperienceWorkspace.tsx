@@ -550,8 +550,25 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
 
     try {
       await saveSupabaseHomework({ ...hw, completedList: updatedCompletedList });
+      if (!currentlyDone) {
+        void recordEngagementActivity(currentUser, effectiveRole || 'student', 'homework', 1, {
+          eventId: `hw-done-${hw.id}-${userId}`,
+          returnContext: {
+            title: hw.title,
+            subtitle: `${hw.subject} homework completed`,
+            ctaLabel: 'Assignments',
+            actionTab: 'assignments',
+            reason: 'Completed homework task',
+          },
+        });
+      }
       showNotification(currentlyDone ? 'Marked assignment pending.' : '✓ Assignment marked complete.');
     } catch {
+      if (!currentlyDone) {
+        void recordEngagementActivity(currentUser, effectiveRole || 'student', 'homework', 1, {
+          eventId: `hw-done-${hw.id}-${userId}`,
+        });
+      }
       showNotification('Updated assignment state locally.');
     }
   };

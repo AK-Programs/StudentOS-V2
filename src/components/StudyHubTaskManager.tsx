@@ -258,12 +258,26 @@ export const StudyHubTaskManager: React.FC<StudyHubTaskManagerProps> = ({
 
   // Detail Drawer Updates
   const handleUpdateSelectedTask = async (updated: Task) => {
+    const prevTask = tasks.find(t => t.id === updated.id) || selectedTask;
+    const justCompleted = Boolean(updated.completed && !prevTask?.completed);
     setSelectedTask(updated);
     onTasksChange(tasks.map(t => t.id === updated.id ? updated : t));
     try {
       const saved = await savePersonalTask(updated, userId);
       onTasksChange(tasks.map(t => t.id === updated.id ? saved : t));
+      if (justCompleted) {
+        awardStudentXP(currentUser, 'complete_homework', {
+          customXpAmount: 20,
+          customLabel: `Task Done: ${updated.title}`
+        });
+        void recordEngagementActivity(currentUser, currentUser?.role || 'student', 'study_session', 1, {
+          eventId: `studyhub-task-${updated.id}-${Date.now()}`,
+        });
+      }
     } catch (err) {
+      if (justCompleted) {
+        void recordEngagementActivity(currentUser, currentUser?.role || 'student', 'study_session', 1);
+      }
       console.error('Save task details error:', err);
     }
   };

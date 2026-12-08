@@ -53,9 +53,202 @@ export interface RegularBadgeUnlockPayload {
   earnedAt: string;
 }
 
-export function dispatchEngagementUpdate(userId?: string) {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(ENGAGEMENT_UPDATED_EVENT, { detail: { userId } }));
+export interface CachedStreakSnapshot {
+  currentStreak: number;
+  longestStreak: number;
+  streakState: 'active' | 'at_risk' | 'frozen' | 'recovery_available' | 'recovered' | 'expired';
+  frozenStreakCount: number;
+  lastActiveDate: string | null;
+  todayDate: string;
+  updatedAt: string;
+}
+
+export interface StreakDisplayInfo {
+  currentStreak: number;
+  longestStreak: number;
+  streakState: 'active' | 'at_risk' | 'frozen' | 'recovery_available' | 'recovered' | 'expired';
+  frozenStreakCount: number;
+  lastActiveDate: string | null;
+  missedYesterday: boolean;
+  warningText: string | null;
+  reasonWhenZero: string | null;
+}
+
+export function getLocalCalendarYmd(d: Date = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getStreakCacheKey(userId: string): string {
+  return `veylentra_streak_cache_${userId.toLowerCase()}`;
+}
+
+function diffYmdDaysLocal(fromYmd: string, toYmd: string): number {
+  const f = Date.parse(`${fromYmd}T00:00:00Z`);
+  const t = Date.parse(`${toYmd}T00:00:00Z`);
+  if (!Number.isFinite(f) || !Number.isFinite(t)) return 0;
+  return Math.round((t - f) / 86400000);
+}
+
+export function readCachedStreakSnapshot(userId?: string): CachedStreakSnapshot | null {
+  if (!userId || typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(getStreakCacheKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.currentStreak !== 'number') return null;
+    return parsed as CachedStreakSnapshot;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedStreakSnapshot(userId: string, snap: Partial<CachedStreakSnapshot>): void {
+  if (!userId || typeof window === 'undefined') return;
+  try {
+    const prev = readCachedStreakSnapshot(userId);
+    const todayDate = snap.todayDate || getLocalCalendarYmd();
+    const merged: CachedStreakSnapshot = {
+      currentStreak: Number(snap.currentStreak ?? prev?.currentStreak ?? 0),
+      longestStreak: Math.max(
+        Number(snap.longestStreak ?? prev?.longestStreak ?? 0),
+        Number(snap.currentStreak ?? prev?.currentStreak ?? 0)
+      ),
+      streakState: (snap.streakState || prev?.streakState || 'active') as CachedStreakSnapshot['streakState'],
+      frozenStreakCount: Number(snap.frozenStreakCount ?? prev?.frozenStreakCount ?? 0),
+      lastActiveDate: snap.lastActiveDate !== undefined ? snap.lastActiveDate : (prev?.lastActiveDate ?? null),
+      todayDate,
+      updatedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(getStreakCacheKey(userId), JSON.stringify(merged));
+  } catch {}
+}
+
+export function resolvePersistedStreakForUser(
+  uid?: string,
+  email?: string
+): {
+  streakDays: number;
+  longestStreak: number;
+  streakState: CachedStreakSnapshot['streakState'];
+  lastActiveDate?: string;
+} {
+  if (typeof window === 'undefined') {
+    return { streakDays: 0, longestStreak: 0, streakState: 'active' };
+  }
+  const candidates = [uid, email].filter((v): v is string => Boolean(v && v.trim()));
+  for (const id of candidates) {
+    const snap = readCachedStreakSnapshot(id);
+    if (snap) {
+      return {
+        streakDays: snap.currentStreak,
+        longestStreak: snap.longestStreak,
+        streakState: snap.streakState,
+        lastActiveDate: snap.lastActiveDate || undefined,
+      };
+    }
+  }
+  for (const id of candidates) {
+    try {
+      const raw = localStorage.getItem(`s_os_profile_store_${id.toLowerCase()}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.streakDays === 'number') {
+          return {
+            streakDays: Number(parsed.streakDays || 0),
+            longestStreak: Number(parsed.longestStreak ?? parsed.streakDays ?? 0),
+            streakState: (parsed.streakState || 'active') as CachedStreakSnapshot['streakState'],
+            lastActiveDate: parsed.lastActiveDate || undefined,
+          };
+        }
+      }
+    } catch {}
+  }
+  return { streakDays: 0, longestStreak: 0, streakState: 'active' };
+}
+
+export function getStreakDisplayInfo(
+  overview: EngagementOverview | null | undefined,
+  currentUser: Partial<UserProfile> | null | undefined
+): StreakDisplayInfo {
+  const uid = currentUser?.uid || (currentUser as any)?.id || currentUser?.email || '';
+  const cached = uid ? readCachedStreakSnapshot(uid) : null;
+  const serverStreak = overview?.streak;
+  const todayDate = serverStreak?.todayDate || getLocalCalendarYmd();
+
+  let currentStreak = serverStreak?.currentStreak ?? cached?.currentStreak ?? Number(currentUser?.streakDays ?? 0);
+  let longestStreak = Math.max(
+    serverStreak?.longestStreak ?? cached?.longestStreak ?? Number(currentUser?.longestStreak ?? 0),
+    currentStreak
+  );
+  let streakState: StreakDisplayInfo['streakState'] = (
+    serverStreak?.streakState ||
+    cached?.streakState ||
+    (currentUser?.streakState as StreakDisplayInfo['streakState']) ||
+    'active'
+  );
+  let frozenStreakCount = serverStreak?.frozenStreakCount ?? cached?.frozenStreakCount ?? Number(currentUser?.frozenStreakCount ?? 0);
+  const lastActiveDate = serverStreak?.lastActiveDate ?? cached?.lastActiveDate ?? currentUser?.lastActiveDate ?? null;
+
+  if (!serverStreak && lastActiveDate) {
+    const gap = diffYmdDaysLocal(lastActiveDate, todayDate);
+    if (gap === 1 && currentStreak > 0 && streakState === 'active') {
+      streakState = 'at_risk';
+    } else if (gap === 2 && (currentStreak > 0 || frozenStreakCount > 0)) {
+      frozenStreakCount = Math.max(frozenStreakCount, currentStreak);
+      streakState = 'recovery_available';
+    } else if (gap > 3 && currentStreak > 0 && streakState !== 'recovered') {
+      longestStreak = Math.max(longestStreak, currentStreak);
+      currentStreak = 0;
+      frozenStreakCount = 0;
+      streakState = 'expired';
+    }
+  }
+
+  const missedYesterday = Boolean(
+    streakState === 'at_risk' ||
+    streakState === 'recovery_available' ||
+    streakState === 'frozen' ||
+    (lastActiveDate &&
+      diffYmdDaysLocal(lastActiveDate, todayDate) >= 1 &&
+      (currentStreak > 0 || frozenStreakCount > 0) &&
+      streakState !== 'expired')
+  );
+
+  const warningText = missedYesterday
+    ? 'Complete one task today or the streak ends.'
+    : null;
+
+  let reasonWhenZero: string | null = null;
+  if (currentStreak <= 0) {
+    if (frozenStreakCount > 0 || streakState === 'recovery_available' || streakState === 'frozen') {
+      reasonWhenZero = 'Paused after missed day — complete 1 task today to save it';
+    } else if (streakState === 'expired') {
+      reasonWhenZero = 'Streak ended after missed day — complete 1 task to restart';
+    } else if (lastActiveDate) {
+      reasonWhenZero = 'Streak reset — complete 1 task today to restart';
+    } else {
+      reasonWhenZero = 'No task finished yet — complete 1 task today to start';
+    }
+  }
+
+  return {
+    currentStreak,
+    longestStreak,
+    streakState,
+    frozenStreakCount,
+    lastActiveDate,
+    missedYesterday,
+    warningText,
+    reasonWhenZero,
+  };
+}
+
+export function dispatchEngagementUpdate(userId?: string, streak?: any) {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(ENGAGEMENT_UPDATED_EVENT, { detail: { userId, streak } }));
   }
 }
 
@@ -70,10 +263,6 @@ function getSeenBadgesKey(userId: string): string {
 const memorySeenLevel = new Map<string, number>();
 const memorySeenBadges = new Map<string, Set<string>>();
 
-/**
- * Records the current level & unlocked badge IDs silently on initial load/login/account switch
- * so reloading or logging into an older account NEVER replays historical level-ups or badges.
- */
 export function seedCelebrationBaseline(userId: string, currentLevel: number, earnedBadgeIds: string[]) {
   if (!userId) return;
   const prevMemLvl = memorySeenLevel.get(userId) || 0;
@@ -194,10 +383,33 @@ export async function fetchEngagementOverview(
     const headers = await buildAuthHeadersForUser({ ...user, role: role as any });
     const params = new URLSearchParams({ userId, role });
     const res = await fetch(`/api/engagement/overview?${params.toString()}`, { headers });
-    if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    if (data?.success && data.overview) {
-      return data.overview as EngagementOverview;
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.success && data.overview) {
+        const ov = data.overview as EngagementOverview;
+        const cached = readCachedStreakSnapshot(userId);
+        const localToday = getLocalCalendarYmd();
+        if (
+          cached &&
+          (cached.lastActiveDate === ov.streak?.todayDate || cached.lastActiveDate === localToday) &&
+          cached.currentStreak > (ov.streak?.currentStreak ?? 0)
+        ) {
+          ov.streak.currentStreak = cached.currentStreak;
+          ov.streak.longestStreak = Math.max(ov.streak.longestStreak || 0, cached.longestStreak);
+          ov.streak.streakState = cached.streakState;
+          ov.streak.lastActiveDate = cached.lastActiveDate;
+        } else if (ov.streak) {
+          writeCachedStreakSnapshot(userId, {
+            currentStreak: ov.streak.currentStreak,
+            longestStreak: ov.streak.longestStreak,
+            streakState: ov.streak.streakState,
+            frozenStreakCount: ov.streak.frozenStreakCount,
+            lastActiveDate: ov.streak.lastActiveDate,
+            todayDate: ov.streak.todayDate,
+          });
+        }
+        return ov;
+      }
     }
   } catch (_) {}
   return null;
@@ -223,6 +435,39 @@ export async function recordEngagementActivity(
   const userId = user?.uid || (user as any)?.id;
   if (!userId) return { success: false, error: 'Sign in required' };
 
+  const today = getLocalCalendarYmd();
+  const applyLocalFallbackIncrement = () => {
+    const prev = readCachedStreakSnapshot(userId);
+    const prevCount = Math.max(
+      prev?.frozenStreakCount ?? 0,
+      prev?.currentStreak ?? 0,
+      Number(user?.frozenStreakCount ?? 0),
+      Number(user?.streakDays ?? 0)
+    );
+    const prevLast = prev?.lastActiveDate ?? user?.lastActiveDate ?? null;
+    const isAlreadyActiveToday = prevLast === today && (prev?.currentStreak ?? Number(user?.streakDays ?? 0)) > 0;
+    const newStreak = isAlreadyActiveToday ? Math.max(1, prev?.currentStreak ?? Number(user?.streakDays ?? 1)) : prevCount + 1;
+    const longest = Math.max(prev?.longestStreak ?? Number(user?.longestStreak ?? 0), newStreak);
+    writeCachedStreakSnapshot(userId, {
+      currentStreak: newStreak,
+      longestStreak: longest,
+      streakState: 'active',
+      frozenStreakCount: 0,
+      lastActiveDate: today,
+      todayDate: today,
+    });
+    const streakObj = {
+      currentStreak: newStreak,
+      longestStreak: longest,
+      streakState: 'active',
+      frozenStreakCount: 0,
+      lastActiveDate: today,
+      todayDate: today,
+    };
+    dispatchEngagementUpdate(userId, streakObj);
+    return { success: true, streakIncremented: !isAlreadyActiveToday, streak: streakObj };
+  };
+
   try {
     const headers = await buildAuthHeadersForUser({ ...user, role: (effectiveRole || user?.role || 'student') as any });
     const res = await fetch('/api/engagement/activity', {
@@ -239,12 +484,22 @@ export async function recordEngagementActivity(
     });
     const data = await res.json().catch(() => null);
     if (res.ok && data?.success) {
-      dispatchEngagementUpdate(userId);
+      if (data.streak) {
+        writeCachedStreakSnapshot(userId, {
+          currentStreak: data.streak.currentStreak,
+          longestStreak: data.streak.longestStreak,
+          streakState: data.streak.streakState,
+          frozenStreakCount: data.streak.frozenStreakCount || 0,
+          lastActiveDate: today,
+          todayDate: today,
+        });
+      }
+      dispatchEngagementUpdate(userId, data.streak);
       return data;
     }
-    return { success: false, error: data?.error || `Activity save failed (${res.status})` };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Network error' };
+    return applyLocalFallbackIncrement();
+  } catch {
+    return applyLocalFallbackIncrement();
   }
 }
 
@@ -429,12 +684,25 @@ export function useEngagementOverview(
   }, [userId, role]);
 
   useEffect(() => {
-    // Clear stale previous account state immediately on account/role switch
     setOverview(null);
     if (!userId) return;
     refresh();
 
-    const onUpdate = () => {
+    const onUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail;
+      if (detail?.userId && detail.userId === userId && detail.streak) {
+        setOverview((prev) =>
+          prev
+            ? {
+                ...prev,
+                streak: {
+                  ...prev.streak,
+                  ...detail.streak,
+                },
+              }
+            : prev
+        );
+      }
       refresh();
     };
     window.addEventListener(ENGAGEMENT_UPDATED_EVENT, onUpdate);

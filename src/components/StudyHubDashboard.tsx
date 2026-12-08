@@ -23,7 +23,7 @@ import { SyllabusTimetableService } from '../lib/syllabusTimetableService';
 import { StudySessionItem } from '../types/syllabusTimetable';
 import { VeylentraIcon } from './ui/VeylentraIcon';
 import { soundService } from '../lib/soundService';
-import { useEngagementOverview } from '../lib/engagementService';
+import { useEngagementOverview, getStreakDisplayInfo } from '../lib/engagementService';
 
 interface StudyHubDashboardProps {
   currentUser: UserProfile;
@@ -42,7 +42,11 @@ export const StudyHubDashboard: React.FC<StudyHubDashboardProps> = ({
 }) => {
   const userId = getCanonicalUserId(currentUser?.uid || currentUser?.email);
   const { overview: engagementOverview } = useEngagementOverview(currentUser);
-  const authoritativeStreak = engagementOverview?.streak?.currentStreak ?? serverStreak ?? 0;
+  const streakInfo = useMemo(
+    () => getStreakDisplayInfo(engagementOverview, currentUser),
+    [engagementOverview, currentUser]
+  );
+  const authoritativeStreak = Math.max(streakInfo.currentStreak, serverStreak ?? 0);
 
   const [decks, setDecks] = useState<FlashcardDeck[]>([]);
   const [sessions, setSessions] = useState<StudySessionItem[]>([]);
@@ -163,11 +167,20 @@ export const StudyHubDashboard: React.FC<StudyHubDashboardProps> = ({
             <span className="text-[11px] font-medium text-slate-400 block">Open Tasks</span>
             <span className="text-2xl font-bold text-white tabular-nums mt-0.5 block">{pendingTasks.length}</span>
           </div>
-          <div className="p-3.5 rounded-xl bg-slate-950/80 border border-white/10 text-left min-w-[96px]">
+          <div className="p-3.5 rounded-xl bg-slate-950/80 border border-white/10 text-left min-w-[116px]">
             <span className="text-[11px] font-medium text-slate-400 block">Streak</span>
             <span className="text-2xl font-bold text-emerald-400 tabular-nums mt-0.5 block">
               {authoritativeStreak}d
             </span>
+            {streakInfo.missedYesterday ? (
+              <span className="text-[10px] text-amber-300 block mt-0.5 leading-tight">
+                {streakInfo.warningText}
+              </span>
+            ) : authoritativeStreak === 0 && streakInfo.reasonWhenZero ? (
+              <span className="text-[10px] text-slate-400 block mt-0.5 leading-tight">
+                {streakInfo.reasonWhenZero}
+              </span>
+            ) : null}
           </div>
         </div>
       </div>

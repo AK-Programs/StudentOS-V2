@@ -4,7 +4,7 @@ import { Whiteboard2 } from './components/Whiteboard2';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { 
   Search, ChevronRight, ChevronDown, Plus, Check, Trash, Trash2, BookOpen, Award, Sparkles, 
@@ -131,7 +131,13 @@ import { LevelUpCelebrationModal } from './components/gamification/LevelUpCelebr
 import { RegularBadgeUnlockModal } from './components/gamification/RegularBadgeUnlockModal';
 import { StreakRecoveryCelebrationModal } from './components/gamification/StreakRecoveryCelebrationModal';
 import { UnifiedEngagementPanel } from './components/engagement/UnifiedEngagementPanel';
-import { useEngagementOverview, recordEngagementActivity } from './lib/engagementService';
+import {
+  useEngagementOverview,
+  recordEngagementActivity,
+  resolvePersistedStreakForUser,
+  getStreakDisplayInfo,
+  writeCachedStreakSnapshot,
+} from './lib/engagementService';
 import { ParentalPortal } from './components/ParentalPortal';
 import { BrainBattleArena } from './components/BrainBattleArena';
 import { SyllabusStudyPlanner } from './components/SyllabusStudyPlanner';
@@ -178,6 +184,7 @@ import {
 } from './lib/notificationNavigation';
 import { MOCK_QUIZZES, AI_PERSONAS, INITIAL_ANNOUNCEMENTS, INITIAL_FEEDBACK, INITIAL_MATERIALS, MOCK_SCHEDULES } from './mockData';
 import { FloatingByteWidget } from './components/byte/FloatingByteWidget';
+import { DailyWelcomeAndBytePrompt } from './components/byte/DailyWelcomeAndBytePrompt';
 import { StudentOSOnboardingModal } from './components/onboarding/StudentOSOnboardingModal';
 import { GuidedProductTour } from './components/onboarding/GuidedProductTour';
 import { shouldShowOnboarding } from './lib/onboardingService';
@@ -498,6 +505,41 @@ export default function App() {
     loading: engagementLoading,
     refresh: refreshEngagementOverview,
   } = useEngagementOverview(currentUser, effectiveRole);
+  const dashboardStreakInfo = useMemo(
+    () => getStreakDisplayInfo(engagementOverview, currentUser),
+    [engagementOverview, currentUser]
+  );
+
+  useEffect(() => {
+    const uid = currentUser?.uid;
+    const serverStreak = engagementOverview?.streak;
+    if (!uid || !serverStreak) return;
+    writeCachedStreakSnapshot(uid, {
+      currentStreak: serverStreak.currentStreak,
+      longestStreak: serverStreak.longestStreak,
+      streakState: serverStreak.streakState,
+      frozenStreakCount: serverStreak.frozenStreakCount,
+      lastActiveDate: serverStreak.lastActiveDate,
+      todayDate: serverStreak.todayDate,
+    });
+    if (
+      currentUser.streakDays !== serverStreak.currentStreak ||
+      currentUser.longestStreak !== serverStreak.longestStreak ||
+      currentUser.streakState !== serverStreak.streakState
+    ) {
+      const syncedUser: UserProfile = {
+        ...currentUser,
+        streakDays: serverStreak.currentStreak,
+        longestStreak: serverStreak.longestStreak,
+        streakState: serverStreak.streakState,
+        frozenStreakCount: serverStreak.frozenStreakCount,
+        lastActiveDate: serverStreak.lastActiveDate || currentUser.lastActiveDate,
+      };
+      setCurrentUser(syncedUser);
+      saveLocalProfileBackup(syncedUser);
+    }
+  }, [engagementOverview?.streak, currentUser?.uid]);
+
   const lastNoteEngagementAtRef = useRef<number>(0);
   const winterSpinAccess = useFeatureAccess('winter_spin_wheel', currentUser);
 
@@ -2410,6 +2452,15 @@ export default function App() {
         }
         return updated;
       });
+      if (currentUser) {
+        void recordEngagementActivity(currentUser, currentUser.role || 'student', 'homework', 1, {
+          title: 'Task Completed',
+          subtitle: title ? `Completed "${title}".` : 'Completed a study task.',
+          ctaLabel: 'View Dashboard',
+          actionTab: 'dashboard',
+          reason: 'Completed real task',
+        });
+      }
       showNotification(`🎉 Task marked completed!`);
     };
 
@@ -2468,7 +2519,15 @@ export default function App() {
         house: 'Ruby' as any,
         studyHours: 14,
         quizzesTaken: 5,
-        streakDays: 0,
+        ...(() => {
+          const persisted = resolvePersistedStreakForUser('demo-student-uid', 'student@demo.com');
+          return {
+            streakDays: persisted.streakDays,
+            longestStreak: persisted.longestStreak,
+            streakState: persisted.streakState,
+            lastActiveDate: persisted.lastActiveDate,
+          };
+        })(),
         accountStatus: 'approved' as const
       };
       setCurrentUser(demoStudent);
@@ -2711,7 +2770,15 @@ export default function App() {
               accountStatus: 'approved',
               studyHours: 0,
               quizzesTaken: 0,
-              streakDays: 0,
+              ...(() => {
+                const persisted = resolvePersistedStreakForUser(supabaseUser.id, supabaseUser.email);
+                return {
+                  streakDays: persisted.streakDays,
+                  longestStreak: persisted.longestStreak,
+                  streakState: persisted.streakState,
+                  lastActiveDate: persisted.lastActiveDate,
+                };
+              })(),
               lastLogin: Date.now()
             };
 
@@ -3873,7 +3940,15 @@ ${resultText}
             accountStatus: 'approved',
             studyHours: 0,
             quizzesTaken: 0,
-            streakDays: 0,
+            ...(() => {
+              const persisted = resolvePersistedStreakForUser(authUser.id, authUser.email || loginEmail.trim());
+              return {
+                streakDays: persisted.streakDays,
+                longestStreak: persisted.longestStreak,
+                streakState: persisted.streakState,
+                lastActiveDate: persisted.lastActiveDate,
+              };
+            })(),
             lastLogin: Date.now()
           };
           await saveSupabaseUserProfile(profile);
@@ -4293,7 +4368,15 @@ ${resultText}
       birthdate: regRole === 'parent' ? '' : regBirthdate,
       studyHours: 8,
       quizzesTaken: 2,
-      streakDays: 0,
+      ...(() => {
+        const persisted = resolvePersistedStreakForUser(uid, finalEmail);
+        return {
+          streakDays: persisted.streakDays,
+          longestStreak: persisted.longestStreak,
+          streakState: persisted.streakState,
+          lastActiveDate: persisted.lastActiveDate,
+        };
+      })(),
       lastLogin: Date.now(),
       raw_data: {
         password_hash: passwordHash,
@@ -5413,7 +5496,15 @@ Write your thoughts using **Markdown** formatting. Click on the reader view tab 
       accountStatus: 'approved',
       studyHours: 12,
       quizzesTaken: 4,
-      streakDays: 0,
+      ...(() => {
+        const persisted = resolvePersistedStreakForUser(matched.uid, matched.email);
+        return {
+          streakDays: persisted.streakDays,
+          longestStreak: persisted.longestStreak,
+          streakState: persisted.streakState,
+          lastActiveDate: persisted.lastActiveDate,
+        };
+      })(),
       raw_data: {
         tasks: [],
         schedules: [],
@@ -9673,32 +9764,44 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                         </h1>
                       </div>
 
-                      {/* Authoritative Streak Card — Zero hardcoded fallbacks */}
+                      {/* Authoritative Streak Card — Live persisted + server streak with reason & warning */}
                       <button
                         type="button"
                         onClick={() =>
                           handleTabSelect((effectiveRole as string) === 'student' ? 'study_hub' : 'leaderboard')
                         }
-                        className="flex items-center gap-3 bg-slate-800/80 hover:bg-slate-800 px-4 py-2.5 rounded-xl border border-slate-700/80 shrink-0 cursor-pointer transition-colors shadow-sm text-left group"
-                        title="View streak & consistency details"
+                        className={`flex items-center gap-3 px-4 py-2.5 rounded-xl border shrink-0 cursor-pointer transition-colors shadow-sm text-left group ${
+                          dashboardStreakInfo.missedYesterday
+                            ? 'bg-amber-950/50 hover:bg-amber-950/70 border-amber-500/40'
+                            : 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/80'
+                        }`}
+                        title={
+                          dashboardStreakInfo.missedYesterday
+                            ? dashboardStreakInfo.warningText || 'Complete one task today or the streak ends.'
+                            : dashboardStreakInfo.reasonWhenZero || 'View streak & consistency details'
+                        }
                       >
                         <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 shrink-0">
                           <Flame className="w-5 h-5 text-amber-400" />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="text-base font-bold font-mono tabular-nums text-white">
                               <NumberTicker
-                                value={engagementOverview?.streak?.currentStreak ?? 0}
+                                value={dashboardStreakInfo.currentStreak}
                                 suffix=" Days"
                               />
                             </span>
                             <span className="text-[10px] text-amber-400 font-medium capitalize">
-                              {(engagementOverview?.streak?.streakState || 'active').replace('_', ' ')}
+                              {dashboardStreakInfo.streakState.replace('_', ' ')}
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-400 font-normal">
-                            Best {engagementOverview?.streak?.longestStreak ?? 0}d
+                          <p className="text-[11px] text-slate-300 font-normal truncate max-w-[230px]">
+                            {dashboardStreakInfo.missedYesterday
+                              ? dashboardStreakInfo.warningText
+                              : dashboardStreakInfo.currentStreak === 0 && dashboardStreakInfo.reasonWhenZero
+                                ? dashboardStreakInfo.reasonWhenZero
+                                : `Best ${dashboardStreakInfo.longestStreak}d`}
                           </p>
                         </div>
                       </button>
@@ -14298,7 +14401,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
                           house: 'Emerald',
                           section: 'Solara',
                           grade: 'Grade 10',
-                          streakDays: 0,
+                          streakDays: resolvePersistedStreakForUser('guest').streakDays,
                           quizzesTaken: 0,
                           studyHours: 0
                         }
@@ -14318,7 +14421,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
                   house: 'Ruby',
                   section: 'Astra',
                   grade: 'Grade 12',
-                  streakDays: 0,
+                  streakDays: resolvePersistedStreakForUser('guest').streakDays,
                   quizzesTaken: 0,
                   studyHours: 0
                 }} />
@@ -14980,6 +15083,20 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
             setByteOrionModalMode(mode || 'select');
             setIsByteOrionModalOpen(true);
           }}
+        />
+      )}
+
+      {currentUser && (
+        <DailyWelcomeAndBytePrompt
+          currentUser={currentUser}
+          effectiveRole={effectiveRole}
+          overview={engagementOverview}
+          tasks={tasks}
+          homeworkList={homeworkList}
+          dueCardsCount={dueCardsCount}
+          assessments={connectedAssessments}
+          onNavigateTab={handleTabSelect}
+          disabled={isOnboardingModalOpen || isProductTourOpen}
         />
       )}
 

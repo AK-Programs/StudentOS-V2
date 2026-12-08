@@ -61,7 +61,7 @@ import {
   ProfileCosmeticAvatar,
 } from './winter/ProfileCosmeticRenderer';
 import { winterAudio } from '../lib/winterAudio';
-import { useEngagementOverview } from '../lib/engagementService';
+import { useEngagementOverview, getStreakDisplayInfo } from '../lib/engagementService';
 
 interface ToastEventDetail {
   xpAdded: number;
@@ -166,8 +166,12 @@ export const DashboardGamificationCard: React.FC<{
     getLocalGamificationProfile(currentUser)
   );
   const { overview: engagementOverview } = useEngagementOverview(currentUser);
-  const serverCurrentStreak = engagementOverview?.streak?.currentStreak ?? 0;
-  const serverLongestStreak = engagementOverview?.streak?.longestStreak ?? 0;
+  const streakInfo = useMemo(
+    () => getStreakDisplayInfo(engagementOverview, currentUser),
+    [engagementOverview, currentUser]
+  );
+  const serverCurrentStreak = streakInfo.currentStreak;
+  const serverLongestStreak = streakInfo.longestStreak;
   const [rankInfo, setRankInfo] = useState<{ classRank: number; schoolRank: number; totalSchool: number }>({
     classRank: 1,
     schoolRank: 1,
@@ -287,8 +291,12 @@ export const DashboardGamificationCard: React.FC<{
                   {serverCurrentStreak === 1 ? 'Day' : 'Days'}
                 </span>
               </div>
-              <span className="text-[10px] text-slate-500 mt-0.5">
-                Best: {serverLongestStreak}d
+              <span className="text-[10px] text-slate-400 mt-0.5 leading-tight">
+                {streakInfo.missedYesterday
+                  ? streakInfo.warningText
+                  : serverCurrentStreak === 0 && streakInfo.reasonWhenZero
+                    ? streakInfo.reasonWhenZero
+                    : `Best: ${serverLongestStreak}d`}
               </span>
             </div>
 
@@ -395,8 +403,12 @@ export const StudentGamificationHub: React.FC<{
     getLocalGamificationProfile(currentUser)
   );
   const { overview: engagementOverview } = useEngagementOverview(currentUser);
-  const serverCurrentStreak = engagementOverview?.streak?.currentStreak ?? 0;
-  const serverLongestStreak = engagementOverview?.streak?.longestStreak ?? 0;
+  const streakInfo = useMemo(
+    () => getStreakDisplayInfo(engagementOverview, currentUser),
+    [engagementOverview, currentUser]
+  );
+  const serverCurrentStreak = streakInfo.currentStreak;
+  const serverLongestStreak = streakInfo.longestStreak;
   const [leaderboard, setLeaderboard] = useState<StudentGamificationStats[]>([]);
   const [winterBadges, setWinterBadges] = useState<WinterBadgeItem[]>([]);
   const [winterBanners, setWinterBanners] = useState<WinterProfileBanner[]>([]);
@@ -615,7 +627,13 @@ export const StudentGamificationHub: React.FC<{
             <div className="p-3.5 rounded-2xl bg-slate-950/75 border border-white/10 text-center">
               <p className="text-[10px] font-bold uppercase text-slate-400">Study Streak</p>
               <p className="text-xl font-black font-mono text-orange-400 mt-1">{serverCurrentStreak}d</p>
-              <p className="text-[10px] text-slate-500">Best: {serverLongestStreak}d</p>
+              <p className="text-[10px] text-slate-400 leading-tight mt-0.5">
+                {streakInfo.missedYesterday
+                  ? streakInfo.warningText
+                  : serverCurrentStreak === 0 && streakInfo.reasonWhenZero
+                    ? streakInfo.reasonWhenZero
+                    : `Best: ${serverLongestStreak}d`}
+              </p>
             </div>
             <div className="p-3.5 rounded-2xl bg-slate-950/75 border border-white/10 text-center">
               <p className="text-[10px] font-bold uppercase text-slate-400">Badges Earned</p>

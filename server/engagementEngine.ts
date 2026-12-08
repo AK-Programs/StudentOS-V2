@@ -743,7 +743,7 @@ export function recordVerifiedActivity(
   }
 
   let streakIncremented = false;
-  // Do NOT wipe frozen streak silently; if active or at_risk or brand new 0 streak, increment cleanly once per day
+  const isFullTaskAction = input.activityType !== 'flashcards';
   if (rec.streakState !== 'frozen' && rec.streakState !== 'recovery_available') {
     if (rec.lastActiveDate !== todayDate) {
       const before = rec.currentStreak;
@@ -767,6 +767,29 @@ export function recordVerifiedActivity(
       rec.streakState = 'active';
       streakIncremented = true;
     }
+  } else if (isFullTaskAction && rec.lastActiveDate !== todayDate) {
+    const restoredFrom = Math.max(
+      rec.frozenSnapshot?.streakCount || 0,
+      rec.frozenStreakCount || 0,
+      rec.currentStreak || 0
+    );
+    rec.currentStreak = restoredFrom + 1;
+    rec.longestStreak = Math.max(rec.longestStreak, rec.currentStreak);
+    rec.frozenStreakCount = 0;
+    rec.frozenSnapshot = null;
+    rec.recoveryDeadline = null;
+    rec.streakState = 'active';
+    rec.lastActiveDate = todayDate;
+    streakIncremented = true;
+    rec.history.unshift({
+      id: `sh_${crypto.randomBytes(4).toString('hex')}`,
+      activityDate: todayDate,
+      eventType: 'recovered',
+      streakBefore: restoredFrom,
+      streakAfter: rec.currentStreak,
+      source: input.activityType,
+      createdAt: new Date(nowMs).toISOString(),
+    });
   }
 
   rec.history = rec.history.slice(0, 60);

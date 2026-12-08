@@ -165,6 +165,12 @@ check('All 14 Indus settlements have zero wall spawn overlaps, clear patrol path
     for (const site of INDUS_CIVILIZATION_PACKAGE.settlements) {
       const built = buildIndusSettlementScene(site, period, 'afternoon', null);
       const actors = built.activityCharacters;
+      const elevatedLabels = new Set([
+        'mohenjo-citadel-mound',
+        'harappa-mound-f',
+        'kalibangan-citadel',
+        'banawali-apsidal-citadel',
+      ]);
 
       for (let i = 0; i < actors.length; i++) {
         const actor = actors[i];
@@ -175,6 +181,23 @@ check('All 14 Indus settlements have zero wall spawn overlaps, clear patrol path
           spawnRes.collided,
           false,
           `${site.id}/${period}/${actor.id} spawn [${actor.position.join(', ')}] collides with wall`
+        );
+
+        const occSpawnRes = resolveWallCollision(actor.position[0], actor.position[2], 0.22, built.occupiedFootprints);
+        assert.equal(
+          occSpawnRes.collided,
+          false,
+          `${site.id}/${period}/${actor.id} spawn [${actor.position.join(', ')}] overlaps occupiedFootprints`
+        );
+
+        const activeProtected = built.protectedFootprints.filter(
+          (b) => !(actor.position[1] >= 1.2 && b.label && elevatedLabels.has(b.label))
+        );
+        const protSpawnRes = resolveWallCollision(actor.position[0], actor.position[2], 0.22, activeProtected);
+        assert.equal(
+          protSpawnRes.collided,
+          false,
+          `${site.id}/${period}/${actor.id} spawn [${actor.position.join(', ')}] overlaps protectedFootprints`
         );
 
         // Minimum 0.8 spacing between any two people on the same elevation
@@ -188,7 +211,7 @@ check('All 14 Indus settlements have zero wall spawn overlaps, clear patrol path
           );
         }
 
-        // Verify every patrol loop segment stays clear of solid walls
+        // Verify every patrol loop segment stays clear of solid walls & footprints
         if (actor.waypoints && actor.waypoints.length >= 2) {
           for (let k = 0; k < actor.waypoints.length; k++) {
             const p1 = actor.waypoints[k];
@@ -205,11 +228,17 @@ check('All 14 Indus settlements have zero wall spawn overlaps, clear patrol path
                 false,
                 `${site.id}/${period}/${actor.id} patrol point (${sx.toFixed(1)}, ${sz.toFixed(1)}) hits wall collider`
               );
+              const occSegHit = resolveWallCollision(sx, sz, 0.22, built.occupiedFootprints);
+              assert.equal(
+                occSegHit.collided,
+                false,
+                `${site.id}/${period}/${actor.id} patrol point (${sx.toFixed(1)}, ${sz.toFixed(1)}) overlaps occupiedFootprints`
+              );
             }
           }
         }
 
-        // Verify tradeRoute approach -> counterStandPos -> return -> loop stays clear and keeper stays near counter
+        // Verify tradeRoute approach -> counterStandPos -> return -> loop stays clear and ends in front of counter
         if (actor.tradeRoute) {
           const tr = actor.tradeRoute;
           const counterHit = resolveWallCollision(tr.counterStandPos[0], tr.counterStandPos[2], 0.2, built.wallColliders);
@@ -217,6 +246,20 @@ check('All 14 Indus settlements have zero wall spawn overlaps, clear patrol path
             counterHit.collided,
             false,
             `${site.id}/${period}/${actor.id} counterStandPos collides with wall`
+          );
+          const counterOccHit = resolveWallCollision(tr.counterStandPos[0], tr.counterStandPos[2], 0.2, built.occupiedFootprints);
+          assert.equal(
+            counterOccHit.collided,
+            false,
+            `${site.id}/${period}/${actor.id} counterStandPos overlaps occupiedFootprints`
+          );
+          const standToCounter = Math.hypot(
+            tr.counterStandPos[0] - tr.counterTopPos[0],
+            tr.counterStandPos[2] - tr.counterTopPos[2]
+          );
+          assert.ok(
+            standToCounter <= 1.85,
+            `${site.id}/${period}/${actor.id} counterStandPos too far (${standToCounter.toFixed(2)}m) from counter`
           );
 
           const keeper = actors.find((a) => a.id === actor.id.replace('-buyer', '-keeper'));
@@ -243,6 +286,12 @@ check('All 14 Indus settlements have zero wall spawn overlaps, clear patrol path
                 segHit.collided,
                 false,
                 `${site.id}/${period}/${actor.id} trade path (${sx.toFixed(1)}, ${sz.toFixed(1)}) hits wall collider`
+              );
+              const occSegHit = resolveWallCollision(sx, sz, 0.2, built.occupiedFootprints);
+              assert.equal(
+                occSegHit.collided,
+                false,
+                `${site.id}/${period}/${actor.id} trade path (${sx.toFixed(1)}, ${sz.toFixed(1)}) overlaps occupiedFootprints`
               );
             }
           }

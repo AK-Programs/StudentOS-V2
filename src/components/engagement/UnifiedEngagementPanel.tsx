@@ -26,6 +26,7 @@ import {
 import { EngagementOverview, UserProfile } from '../../types';
 import {
   claimEngagementMission,
+  getStreakDisplayInfo,
   recoverUserStreak,
 } from '../../lib/engagementService';
 import {
@@ -106,9 +107,10 @@ export const UnifiedEngagementPanel: React.FC<UnifiedEngagementPanelProps> = ({
   const [recovering, setRecovering] = useState<boolean>(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
-  const streakCount = overview?.streak?.currentStreak ?? 0;
-  const longestStreak = overview?.streak?.longestStreak ?? streakCount;
-  const streakState = overview?.streak?.streakState ?? 'active';
+  const streakInfo = getStreakDisplayInfo(overview, currentUser);
+  const streakCount = streakInfo.currentStreak;
+  const longestStreak = streakInfo.longestStreak;
+  const streakState = streakInfo.streakState;
   const stateMeta = STREAK_STATE_META[streakState] || STREAK_STATE_META.active;
 
   const authorizedGrades = getAuthorizedGrades(currentUser);
@@ -222,16 +224,21 @@ export const UnifiedEngagementPanel: React.FC<UnifiedEngagementPanelProps> = ({
 
         {/* Metrics Strip: Streak / Best / XP */}
         <div className="grid grid-cols-3 gap-2.5 shrink-0">
-          <div className={`px-3 py-2 rounded-xl border ${stateMeta.border} ${stateMeta.bg} min-w-[96px]`}>
+          <div className={`px-3 py-2 rounded-xl border ${stateMeta.border} ${stateMeta.bg} min-w-[104px]`}>
             <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
               Current Streak
             </span>
             <div className="flex items-center gap-1.5 mt-0.5">
               <Flame className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="text-base font-bold font-mono tabular-nums text-white">
-                {loading && !overview ? '—' : `${streakCount}d`}
+                {streakCount}d
               </span>
             </div>
+            {streakCount === 0 && streakInfo.reasonWhenZero && (
+              <span className="text-[10px] text-slate-400 block leading-tight mt-0.5">
+                {streakInfo.reasonWhenZero}
+              </span>
+            )}
           </div>
 
           <div className="px-3 py-2 rounded-xl border border-slate-800 bg-slate-950/60 min-w-[88px]">
@@ -256,6 +263,13 @@ export const UnifiedEngagementPanel: React.FC<UnifiedEngagementPanelProps> = ({
           </div>
         </div>
       </div>
+
+      {streakInfo.missedYesterday && (
+        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 flex items-center gap-2 text-xs text-amber-200 font-semibold">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>{streakInfo.warningText}</span>
+        </div>
+      )}
 
       {/* Calm Smart Return Banner (Students only, no guilt copy) */}
       {isStudent && overview?.smartReturn && !compactMode && (

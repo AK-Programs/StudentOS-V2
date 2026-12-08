@@ -32,7 +32,7 @@ import {
   markByteReminderHandled,
   snoozeByteReminder
 } from '../../lib/byteReminderEngine';
-import { useEngagementOverview } from '../../lib/engagementService';
+import { useEngagementOverview, getStreakDisplayInfo } from '../../lib/engagementService';
 
 interface FloatingByteWidgetProps {
   activeTab: string;
@@ -93,10 +93,14 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
   });
 
   const { overview: engagementOverview } = useEngagementOverview(currentUser, activeRole);
-  const serverStreakCount = engagementOverview?.streak?.currentStreak ?? 0;
+  const streakInfo = useMemo(
+    () => getStreakDisplayInfo(engagementOverview, currentUser),
+    [engagementOverview, currentUser]
+  );
+  const serverStreakCount = streakInfo.currentStreak;
   const serverStreakProtected =
-    engagementOverview?.streak?.streakState === 'frozen' ||
-    engagementOverview?.streak?.streakState === 'recovery_available';
+    streakInfo.streakState === 'frozen' ||
+    streakInfo.streakState === 'recovery_available';
 
   const [reminderVersion, setReminderVersion] = useState<number>(0);
   const [currentMood, setCurrentMood] = useState<Byte3DMood>('idle');
@@ -355,6 +359,16 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                 </div>
               </div>
 
+              {streakInfo.missedYesterday ? (
+                <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[11px] font-semibold text-amber-200">
+                  {streakInfo.warningText}
+                </div>
+              ) : serverStreakCount === 0 && streakInfo.reasonWhenZero ? (
+                <div className="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] text-slate-400">
+                  {streakInfo.reasonWhenZero}
+                </div>
+              ) : null}
+
               {/* Character + Active Deterministic Reminder */}
               <div className="flex items-start gap-3">
                 <div className="shrink-0 w-16 h-16 flex items-center justify-center relative">
@@ -459,57 +473,86 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
           )}
 
           {isMinimized && (
-            <div className="relative">
-              {isPressing && (
-                <div className="absolute -inset-1.5 rounded-full pointer-events-none z-10 flex items-center justify-center">
-                  <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-                    <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(14, 165, 233, 0.25)" strokeWidth="6" />
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="46"
-                      fill="none"
-                      stroke="#0ea5e9"
-                      strokeWidth="6"
-                      strokeDasharray="289"
-                      strokeDashoffset={289 - (289 * pressProgress) / 100}
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                  <span className="absolute -top-7 text-[10px] font-bold text-cyan-200 bg-slate-950/95 px-2.5 py-0.5 rounded-md border border-sky-500/40 whitespace-nowrap">
-                    Hold 3s for Byte / Orion
-                  </span>
-                </div>
-              )}
-
-              <motion.button
-                key="minimized"
-                type="button"
-                initial={{ scale: 0.85, opacity: 0 }}
-                animate={{ scale: isPressing ? 1.08 : 1, opacity: 1 }}
-                exit={{ scale: 0.85, opacity: 0 }}
-                whileHover={{ scale: 1.05 }}
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
-                onPointerCancel={clearLongPressTimers}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    handleToggleMinimize(false);
-                  }
-                }}
-                className="pointer-events-auto relative w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-slate-950/95 backdrop-blur-xl border border-sky-500/35 p-0 flex items-center justify-center shadow-[0_8px_30px_rgba(14,165,233,0.25)] hover:border-sky-400 transition-colors cursor-pointer touch-none"
-                title="Tap to open Byte · Hold 3s for Byte / Orion Selector"
+            <div className="relative flex items-center gap-2">
+              <div
+                className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-bold tabular-nums shadow-md backdrop-blur-md ${
+                  streakInfo.missedYesterday
+                    ? 'bg-amber-950/95 border-amber-400/50 text-amber-200'
+                    : 'bg-slate-950/95 border-amber-500/35 text-amber-300'
+                }`}
+                title={
+                  streakInfo.missedYesterday
+                    ? streakInfo.warningText || undefined
+                    : serverStreakCount === 0
+                      ? streakInfo.reasonWhenZero || '0d streak'
+                      : `${serverStreakCount}-day streak`
+                }
               >
-                <div className="relative w-full h-full flex items-center justify-center">
-                  <Byte3DCanvas size={58} mood={currentMood} interactiveGaze={true} />
-                </div>
+                <Flame className="w-3 h-3 text-amber-400 shrink-0" />
+                <span>{serverStreakCount}d</span>
+                {streakInfo.missedYesterday ? (
+                  <span className="hidden sm:inline text-[10px] font-medium text-amber-200/90 max-w-[175px] truncate">
+                    · Complete 1 task today
+                  </span>
+                ) : serverStreakCount === 0 && streakInfo.reasonWhenZero ? (
+                  <span className="hidden sm:inline text-[10px] font-normal text-slate-300 max-w-[175px] truncate">
+                    · {streakInfo.reasonWhenZero}
+                  </span>
+                ) : null}
+              </div>
 
-                {activeReminders.some(r => r.priority === 'urgent' || r.priority === 'high') && (
-                  <span className="absolute top-0 right-0 w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-slate-950" />
+              <div className="relative">
+                {isPressing && (
+                  <div className="absolute -inset-1.5 rounded-full pointer-events-none z-10 flex items-center justify-center">
+                    <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
+                      <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(14, 165, 233, 0.25)" strokeWidth="6" />
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="46"
+                        fill="none"
+                        stroke="#0ea5e9"
+                        strokeWidth="6"
+                        strokeDasharray="289"
+                        strokeDashoffset={289 - (289 * pressProgress) / 100}
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    <span className="absolute -top-7 text-[10px] font-bold text-cyan-200 bg-slate-950/95 px-2.5 py-0.5 rounded-md border border-sky-500/40 whitespace-nowrap">
+                      Hold 3s for Byte / Orion
+                    </span>
+                  </div>
                 )}
-              </motion.button>
+
+                <motion.button
+                  key="minimized"
+                  type="button"
+                  initial={{ scale: 0.85, opacity: 0 }}
+                  animate={{ scale: isPressing ? 1.08 : 1, opacity: 1 }}
+                  exit={{ scale: 0.85, opacity: 0 }}
+                  whileHover={{ scale: 1.05 }}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={clearLongPressTimers}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleToggleMinimize(false);
+                    }
+                  }}
+                  className="pointer-events-auto relative w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-slate-950/95 backdrop-blur-xl border border-sky-500/35 p-0 flex items-center justify-center shadow-[0_8px_30px_rgba(14,165,233,0.25)] hover:border-sky-400 transition-colors cursor-pointer touch-none"
+                  title="Tap to open Byte · Hold 3s for Byte / Orion Selector"
+                >
+                  <div className="relative w-full h-full flex items-center justify-center">
+                    <Byte3DCanvas size={58} mood={currentMood} interactiveGaze={true} />
+                  </div>
+
+                  {activeReminders.some(r => r.priority === 'urgent' || r.priority === 'high') && (
+                    <span className="absolute top-0 right-0 w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-slate-950" />
+                  )}
+                </motion.button>
+              </div>
             </div>
           )}
         </AnimatePresence>

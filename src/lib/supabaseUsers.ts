@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { UserProfile, UserRole } from '../types';
+import { resolvePersistedStreakForUser } from './engagementService';
 
 export interface SupabaseUser {
   id?: string;
@@ -48,11 +49,17 @@ export function mapSupabaseUserToProfile(u: any): UserProfile {
     fcmDeviceId: raw.fcmDeviceId || '',
     studyHours: Number(u.study_hours ?? u.studyHours ?? raw.studyHours ?? 0),
     quizzesTaken: Number(u.quizzes_taken ?? u.quizzesTaken ?? raw.quizzesTaken ?? 0),
-    streakDays: Number(u.streak_days ?? u.streakDays ?? raw.streakDays ?? 0),
-    longestStreak: Number(u.longest_streak ?? u.longestStreak ?? raw.longestStreak ?? u.streak_days ?? u.streakDays ?? 0),
-    streakState: (u.streak_state || u.streakState || raw.streakState || 'active') as any,
+    streakDays: Math.max(
+      Number(u.streak_days ?? u.streakDays ?? raw.streakDays ?? 0),
+      resolvePersistedStreakForUser(u.id || u.uid || u.firebase_uid, u.email).streakDays
+    ),
+    longestStreak: Math.max(
+      Number(u.longest_streak ?? u.longestStreak ?? raw.longestStreak ?? u.streak_days ?? u.streakDays ?? 0),
+      resolvePersistedStreakForUser(u.id || u.uid || u.firebase_uid, u.email).longestStreak
+    ),
+    streakState: (u.streak_state || u.streakState || raw.streakState || resolvePersistedStreakForUser(u.id || u.uid || u.firebase_uid, u.email).streakState || 'active') as any,
     frozenStreakCount: Number(u.frozen_streak_count ?? u.frozenStreakCount ?? raw.frozenStreakCount ?? 0),
-    lastActiveDate: u.last_active_date || u.lastActiveDate || raw.lastActiveDate || undefined,
+    lastActiveDate: u.last_active_date || u.lastActiveDate || raw.lastActiveDate || resolvePersistedStreakForUser(u.id || u.uid || u.firebase_uid, u.email).lastActiveDate || undefined,
     streakTimezone: u.streak_timezone || u.streakTimezone || raw.streakTimezone || undefined,
     streakRecoveryDeadline: u.streak_recovery_deadline || u.streakRecoveryDeadline || null,
     xp: Number(u.points ?? u.xp ?? raw.xp ?? 0),
@@ -120,7 +127,15 @@ export function getDefaultProfileForAccount(uid?: string, email?: string): UserP
       customStatus: 'Studying Rotational Mechanics ⚛️',
       studyHours: 18,
       quizzesTaken: 7,
-      streakDays: 0,
+      ...(() => {
+        const persisted = resolvePersistedStreakForUser('demo-student-uid', 'student@demo.com');
+        return {
+          streakDays: persisted.streakDays,
+          longestStreak: persisted.longestStreak,
+          streakState: persisted.streakState,
+          lastActiveDate: persisted.lastActiveDate,
+        };
+      })(),
       accountStatus: 'approved',
       raw_data: {
         savedMaterialIds: ['mat-teacher-1', 'mat-student-1'],
@@ -152,7 +167,15 @@ export function getDefaultProfileForAccount(uid?: string, email?: string): UserP
       customStatus: 'Grading Lab Reports & Office Hours 🔬',
       studyHours: 42,
       quizzesTaken: 15,
-      streakDays: 0,
+      ...(() => {
+        const persisted = resolvePersistedStreakForUser('demo-teacher-uid', 'teacher@demo.com');
+        return {
+          streakDays: persisted.streakDays,
+          longestStreak: persisted.longestStreak,
+          streakState: persisted.streakState,
+          lastActiveDate: persisted.lastActiveDate,
+        };
+      })(),
       accountStatus: 'approved',
       raw_data: {
         savedMaterialIds: ['mat-teacher-1', 'mat-teacher-2'],
@@ -180,7 +203,15 @@ export function getDefaultProfileForAccount(uid?: string, email?: string): UserP
       customStatus: 'Reviewing Weekly Progress Report 🛡️',
       studyHours: 6,
       quizzesTaken: 2,
-      streakDays: 0,
+      ...(() => {
+        const persisted = resolvePersistedStreakForUser('demo-parent-uid', 'parent@demo.com');
+        return {
+          streakDays: persisted.streakDays,
+          longestStreak: persisted.longestStreak,
+          streakState: persisted.streakState,
+          lastActiveDate: persisted.lastActiveDate,
+        };
+      })(),
       accountStatus: 'approved',
       raw_data: {
         savedMaterialIds: ['mat-teacher-1'],
@@ -206,7 +237,15 @@ export function getDefaultProfileForAccount(uid?: string, email?: string): UserP
       customStatus: 'Campus Operations & Academic Audit ⚡',
       studyHours: 30,
       quizzesTaken: 10,
-      streakDays: 0,
+      ...(() => {
+        const persisted = resolvePersistedStreakForUser('demo-admin-uid', 'admin@demo.com');
+        return {
+          streakDays: persisted.streakDays,
+          longestStreak: persisted.longestStreak,
+          streakState: persisted.streakState,
+          lastActiveDate: persisted.lastActiveDate,
+        };
+      })(),
       accountStatus: 'approved',
       raw_data: {
         savedMaterialIds: ['mat-admin-1', 'mat-teacher-1'],
@@ -236,7 +275,15 @@ export function getDefaultProfileForAccount(uid?: string, email?: string): UserP
       customStatus: 'Building & Orchestrating StudentOS 👑',
       studyHours: 64,
       quizzesTaken: 24,
-      streakDays: 0,
+      ...(() => {
+        const persisted = resolvePersistedStreakForUser('demo-super', 'naitik.kashyap0015@gmail.com');
+        return {
+          streakDays: persisted.streakDays,
+          longestStreak: persisted.longestStreak,
+          streakState: persisted.streakState,
+          lastActiveDate: persisted.lastActiveDate,
+        };
+      })(),
       accountStatus: 'approved',
       raw_data: {
         savedMaterialIds: ['mat-super-1', 'mat-teacher-1', 'mat-student-1'],

@@ -97,6 +97,8 @@ export interface BuiltSettlementScene {
   hearthLights: THREE.PointLight[];
   streetLamps: THREE.PointLight[];
   wallColliders: WallCollider[];
+  occupiedFootprints: WallCollider[];
+  protectedFootprints: WallCollider[];
   activityCharacters: ActivityCharacterDef[];
   placeTargets: PlaceFlyTarget[];
   layoutSignature: string;
@@ -495,6 +497,15 @@ export function buildIndusSettlementScene(
   const protectedFootprints: WallCollider[] = [];
   const openPlazaFootprints: WallCollider[] = [];
   const shopReservationFootprints: WallCollider[] = [];
+  const shopReservationZones: Array<{
+    cx: number;
+    cz: number;
+    cosR: number;
+    sinR: number;
+    hw: number;
+    hd: number;
+    box: WallCollider;
+  }> = [];
   const occupiedFootprints: WallCollider[] = [];
   const orientedWaterZones: Array<{
     cx: number;
@@ -1085,7 +1096,17 @@ export function buildIndusSettlementScene(
       const [custX, , custZ] = toWorldAt(candX, candZ, 0, 0, 2.15);
       return !isBlockedPoint(custX, custZ, 0, 0.55);
     });
-    shopReservationFootprints.push({ minX: sx - halfX, maxX: sx + halfX, minZ: sz - halfZ, maxZ: sz + halfZ, label: namePrefix });
+    const shopBox: WallCollider = { minX: sx - halfX, maxX: sx + halfX, minZ: sz - halfZ, maxZ: sz + halfZ, label: namePrefix };
+    shopReservationFootprints.push(shopBox);
+    shopReservationZones.push({
+      cx: sx,
+      cz: sz,
+      cosR: Math.cos(rotY),
+      sinR: Math.sin(rotY),
+      hw: 2.22,
+      hd: 1.5,
+      box: shopBox,
+    });
 
     shopCount++;
     const shop = new THREE.Group();
@@ -1271,22 +1292,24 @@ export function buildIndusSettlementScene(
     addShopSolidBox(-0.96, 0.0, 0.46, 1.22, `${namePrefix}-counter-2`);
     addShopSolidBox(0.0, 0.96, 0.46, 1.22, `${namePrefix}-counter-3`);
     addShopSolidBox(0.96, 1.92, 0.46, 1.22, `${namePrefix}-counter-4`);
-    // Corner crates / sacks (leaving central keeper aisle around local x=0, z=-0.45 completely clear!)
+    // Corner crates / sacks (leaving central keeper aisle around local x=0, z=-0.42 completely clear!)
     addShopSolidBox(-1.92, -1.12, -1.46, -0.82, `${namePrefix}-crate-l`);
     addShopSolidBox(1.12, 1.92, -1.46, -0.82, `${namePrefix}-sack-r`);
-    // Left & right side posts
-    addShopSolidBox(-2.12, -1.68, -1.38, 1.38, `${namePrefix}-side-l`);
-    addShopSolidBox(1.68, 2.12, -1.38, 1.38, `${namePrefix}-side-r`);
+    // Four physical corner timber posts (open market stall sides)
+    addShopSolidBox(-2.1, -1.7, -1.5, -1.1, `${namePrefix}-post-bl`);
+    addShopSolidBox(1.7, 2.1, -1.5, -1.1, `${namePrefix}-post-br`);
+    addShopSolidBox(-2.1, -1.7, 1.1, 1.5, `${namePrefix}-post-fl`);
+    addShopSolidBox(1.7, 2.1, 1.1, 1.5, `${namePrefix}-post-fr`);
 
     let customerStandPos = toWorld(0, 0, 2.15);
     if (isBlockedPoint(customerStandPos[0], customerStandPos[2], 0, 0.46)) {
       const localCandidates: Array<[number, number]> = [
-        [0, 2.35],
-        [-0.75, 2.2],
-        [0.75, 2.2],
-        [0, 2.65],
-        [-1.1, 2.45],
-        [1.1, 2.45],
+        [0, 2.38],
+        [-0.75, 2.25],
+        [0.75, 2.25],
+        [0, 2.68],
+        [-1.1, 2.48],
+        [1.1, 2.48],
       ];
       for (const [lx, lz] of localCandidates) {
         const cand = toWorld(lx, 0, lz);
@@ -1334,7 +1357,9 @@ export function buildIndusSettlementScene(
 
     for (let w = 0; w < extraWheels; w++) {
       const wheelTable = new THREE.Group();
-      wheelTable.position.set(2.7 + w * 2.1, 0, 0.6 + (w % 2) * 1.1);
+      const relX = 2.7 + w * 2.1;
+      const relZ = 0.6 + (w % 2) * 1.1;
+      wheelTable.position.set(relX, 0, relZ);
       const wheelPedestal = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.25, 0.32, 0.55, 10)), darkWoodMat);
       wheelPedestal.position.y = 0.27;
       const wheelSpinner = new THREE.Group();
@@ -1346,10 +1371,15 @@ export function buildIndusSettlementScene(
       potteryWheels.push(wheelSpinner);
       wheelTable.add(wheelPedestal, wheelSpinner);
       workshop.add(wheelTable);
+      const wx = kx + relX;
+      const wz = kz + relZ;
+      addCollider(wx - 0.72, wx + 0.72, wz - 0.72, wz + 0.72, 'pottery-wheel');
+      occupiedFootprints.push({ minX: wx - 0.72, maxX: wx + 0.72, minZ: wz - 0.72, maxZ: wz + 0.72, label: 'pottery-wheel' });
     }
 
     rootGroup.add(workshop);
     addCollider(kx - 1.6, kx + 1.6, kz - 1.6, kz + 1.6, 'pottery-kiln');
+    occupiedFootprints.push({ minX: kx - 1.6, maxX: kx + 1.6, minZ: kz - 1.6, maxZ: kz + 1.6, label: 'pottery-kiln' });
   };
 
   const createTree = (tx: number, tz: number, sc: number, style: 'broad' | 'pine' = 'broad') => {
@@ -1386,6 +1416,7 @@ export function buildIndusSettlementScene(
     }
     rootGroup.add(treeGroup);
     addCollider(tx - 0.55, tx + 0.55, tz - 0.55, tz + 0.55, 'tree-trunk');
+    occupiedFootprints.push({ minX: tx - 0.55, maxX: tx + 0.55, minZ: tz - 0.55, maxZ: tz + 0.55, label: 'tree-trunk' });
   };
 
   const createRiverOrSea = (
@@ -1685,7 +1716,8 @@ export function buildIndusSettlementScene(
 
     // Perimeter citadel & Great Bath colliders leaving the eastern promenade deck (-5.5..-3.9) clear!
     addCollider(-28, -18.2, -18, 6, 'mohenjo-citadel-west');
-    addCollider(-16.2, -5.8, -9.2, -2.8, 'mohenjo-great-bath-basin');
+    addCollider(-18.1, -3.9, -11.0, -1.0, 'mohenjo-great-bath-basin');
+    registerProtected(-18.1, -3.9, -11.0, -1.0, 'mohenjo-great-bath-basin');
     addCollider(-17.4, -4.6, -2.1, -0.3, 'mohenjo-bath-colonnade');
     addCollider(-3.6, -1.4, -11.4, -0.6, 'mohenjo-bath-cubicles');
     addCollider(-18.2, 0, -18, -15.5, 'mohenjo-citadel-north-wall');
@@ -2045,6 +2077,7 @@ export function buildIndusSettlementScene(
       );
       wheatPile.position.set(cx + 0.85, terraceY + 0.35, cz + 0.4);
       rootGroup.add(ring, mortarHole, wheatPile);
+      addCollider(cx - 1.85, cx + 1.85, cz - 1.85, cz + 1.85, 'harappa-pounding-ring');
       addCollider(cx - 0.55, cx + 0.55, cz - 0.55, cz + 0.55, 'harappa-mortar-hole');
     }
 
@@ -2128,7 +2161,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Pounding harvested wheat and six-row barley on Mound F brick circles',
         animationState: 'Work',
         colorAccent: '#eab308',
-        position: [p.x, terraceY, -1.7],
+        position: [p.x, terraceY, -1.0],
         rotationY: Math.PI,
         propType: 'hoe',
         greeting: 'We husk winter wheat and six-row barley inside these sunken wooden mortars while the Ravi wind blows off the chaff.',
@@ -3877,7 +3910,7 @@ export function buildIndusSettlementScene(
         craftOrActivity: 'Spinning an Ernestite bow-drill on red carnelian cylinders',
         animationState: 'Work',
         colorAccent: '#e11d48',
-        position: [1.5, 0, -0.8],
+        position: [2.0, 0, -0.5],
         rotationY: 3.1,
         propType: 'bead',
         greeting: 'Bow-drilling takes hours for one long barrel bead—one slip cracks weeks of shaping!',
@@ -6077,9 +6110,15 @@ export function buildIndusSettlementScene(
   };
 
   const isInsideShopReservation = (px: number, pz: number, rad = 0.38): WallCollider | null => {
-    for (let i = 0; i < shopReservationFootprints.length; i++) {
-      const b = shopReservationFootprints[i];
-      if (pointOverlapsBox2D(px, pz, rad, b)) return b;
+    for (let i = 0; i < shopReservationZones.length; i++) {
+      const z = shopReservationZones[i];
+      const dx = px - z.cx;
+      const dz = pz - z.cz;
+      const lx = dx * z.cosR - dz * z.sinR;
+      const lz = dx * z.sinR + dz * z.cosR;
+      if (Math.abs(lx) < z.hw + rad && Math.abs(lz) < z.hd + rad) {
+        return z.box;
+      }
     }
     return null;
   };
@@ -6092,8 +6131,8 @@ export function buildIndusSettlementScene(
     minSpacing = MIN_PERSON_SPACING,
     avoidShopInterior = false
   ): [number, number, number] => {
-    const isSpotValid = (cx: number, cz: number): boolean => {
-      if (isBlockedPoint(cx, cz, py, 0.46)) return false;
+    const isSpotValid = (cx: number, cz: number, testY = py): boolean => {
+      if (isBlockedPoint(cx, cz, testY, 0.46)) return false;
       if (avoidShopInterior && isInsideShopReservation(cx, cz, 0.35)) return false;
       if (occupiedPeopleSpots.length > 0 && isTooCloseToSpots(cx, cz, occupiedPeopleSpots, minSpacing)) {
         return false;
@@ -6101,22 +6140,53 @@ export function buildIndusSettlementScene(
       return true;
     };
 
-    if (isSpotValid(px, pz)) return [px, py, pz];
+    if (isSpotValid(px, pz, py)) return [px, py, pz];
 
-    // If elevated citadel deck worker, try small adjustments on deck first before widening radius
-    const maxR = py >= 1.2 ? 6.0 : 24.0;
+    // If elevated citadel deck worker, try small adjustments on deck first, then street fallback if full
+    const maxR = py >= 1.2 ? 12.0 : 46.0;
     const stepR = py >= 1.2 ? 0.45 : 0.6;
     for (let r = stepR; r <= maxR; r += stepR) {
-      const angleSteps = r > 8 ? 24 : 16;
+      const angleSteps = r > 8 ? 28 : 18;
       for (let a = 0; a < angleSteps; a++) {
         const ang = (a / angleSteps) * Math.PI * 2;
         const cx = Number((px + Math.cos(ang) * r).toFixed(2));
         const cz = Number((pz + Math.sin(ang) * r).toFixed(2));
-        if (Math.abs(cx) <= 46 && Math.abs(cz) <= 46 && isSpotValid(cx, cz)) {
+        if (Math.abs(cx) <= 50 && Math.abs(cz) <= 50 && isSpotValid(cx, cz, py)) {
           return [cx, py, cz];
         }
       }
     }
+    if (py >= 1.2) {
+      for (let r = 1.0; r <= 48.0; r += 0.75) {
+        const angleSteps = r > 10 ? 28 : 18;
+        for (let a = 0; a < angleSteps; a++) {
+          const ang = (a / angleSteps) * Math.PI * 2;
+          const cx = Number((px + Math.cos(ang) * r).toFixed(2));
+          const cz = Number((pz + Math.sin(ang) * r).toFixed(2));
+          if (Math.abs(cx) <= 50 && Math.abs(cz) <= 50 && isSpotValid(cx, cz, 0)) {
+            return [cx, 0, cz];
+          }
+        }
+      }
+    }
+    // Global open-street grid scan fallback sorted by distance from (px, pz), keeping >= 0.82m spacing and zero building overlap
+    let bestSpot: [number, number, number] | null = null;
+    let bestDistSq = Infinity;
+    const targetY = py >= 1.2 ? 0 : py;
+    for (let gx = -44; gx <= 44; gx += 1.4) {
+      for (let gz = -44; gz <= 44; gz += 1.4) {
+        if (!isBlockedPoint(gx, gz, targetY, 0.46) &&
+            (!avoidShopInterior || !isInsideShopReservation(gx, gz, 0.35)) &&
+            !isTooCloseToSpots(gx, gz, occupiedPeopleSpots, Math.max(0.82, minSpacing))) {
+          const dSq = (gx - px) * (gx - px) + (gz - pz) * (gz - pz);
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestSpot = [Number(gx.toFixed(2)), targetY, Number(gz.toFixed(2))];
+          }
+        }
+      }
+    }
+    if (bestSpot) return bestSpot;
     return [px, py, pz];
   };
 
@@ -6456,6 +6526,8 @@ export function buildIndusSettlementScene(
     hearthLights,
     streetLamps,
     wallColliders,
+    occupiedFootprints,
+    protectedFootprints,
     activityCharacters,
     placeTargets,
     layoutSignature,
