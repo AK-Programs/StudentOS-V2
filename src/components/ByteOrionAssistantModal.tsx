@@ -20,8 +20,6 @@ import {
   Volume2,
   VolumeX,
   ArrowRight,
-  Brain,
-  Bot,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -29,12 +27,10 @@ import {
   Clock,
   ShieldCheck
 } from 'lucide-react';
-import { Byte3DCanvas } from './byte/Byte3DCanvas';
 import { EmotionAvatarCanvas } from './byte/EmotionAvatarCanvas';
-import { Orion3DOrb } from './ui/Orion3DOrb';
 import { soundService } from '../lib/soundService';
 import { byteVoiceService } from '../lib/byteVoiceService';
-import type { EmotionMood } from '../lib/emotionEngine';
+import { resolveEmotionForLine, type EmotionMood } from '../lib/emotionEngine';
 import {
   ByteReminderItem,
   answerByteQueryLocally,
@@ -144,6 +140,44 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
     }
     return answerByteQueryLocally(byteQueryInput, visibleReminders);
   }, [byteQueryInput, byteLocalSummary, visibleReminders]);
+
+  const isVoicePlaying = Boolean(voiceStatusBanner);
+  const byteEmotionProfile = useMemo(() => {
+    const sampleLine =
+      byteMatchedResult.summary ||
+      visibleReminders[0]?.title ||
+      'Do I tell you something?';
+    return resolveEmotionForLine(sampleLine, {
+      context: 'reminder',
+      toneHint:
+        visibleReminders[0]?.priority === 'urgent'
+          ? 'urgent'
+          : visibleReminders[0]?.priority === 'high'
+            ? 'warning'
+            : undefined,
+      isSpeaking: mode === 'byte' && isVoicePlaying,
+    });
+  }, [byteMatchedResult.summary, isVoicePlaying, mode, visibleReminders]);
+
+  const orionEmotionProfile = useMemo(() => {
+    if (orionError) {
+      return resolveEmotionForLine(orionError, { explicitMood: 'warning' });
+    }
+    if (orionLoading) {
+      return resolveEmotionForLine('thinking', { explicitMood: 'stuck' });
+    }
+    if (orionResponse) {
+      return resolveEmotionForLine(orionResponse, {
+        explicitMood: isVoicePlaying ? activeMood : undefined,
+        context: 'tutor',
+        isSpeaking: mode === 'orion' && isVoicePlaying,
+      });
+    }
+    return resolveEmotionForLine(orionInput || 'greeting', {
+      explicitMood: activeMood,
+      isSpeaking: mode === 'orion' && isVoicePlaying,
+    });
+  }, [activeMood, isVoicePlaying, mode, orionError, orionInput, orionLoading, orionResponse]);
 
   const stopVoiceInput = (clearBuffer = false) => {
     if (recognitionRef.current) {
@@ -363,13 +397,23 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
               </div>
             )}
             {mode === 'byte' && (
-              <div className="w-8 h-8 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center">
-                <Bot className="w-4 h-4 text-cyan-400" />
+              <div className={`w-9 h-9 rounded-xl bg-slate-900 border ${byteEmotionProfile.palette.ringClass} flex items-center justify-center`}>
+                <EmotionAvatarCanvas
+                  character="byte"
+                  size={34}
+                  mood={byteEmotionProfile.mood}
+                  isSpeaking={isVoicePlaying}
+                />
               </div>
             )}
             {mode === 'orion' && (
-              <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-                <Brain className="w-4 h-4 text-emerald-400" />
+              <div className={`w-9 h-9 rounded-xl bg-slate-900 border ${orionEmotionProfile.palette.ringClass} flex items-center justify-center`}>
+                <EmotionAvatarCanvas
+                  character="orion"
+                  size={34}
+                  mood={orionEmotionProfile.mood}
+                  isSpeaking={isVoicePlaying || orionLoading}
+                />
               </div>
             )}
             <div>
@@ -430,8 +474,8 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
                   className="p-4 rounded-2xl bg-slate-950/70 border border-cyan-500/25 hover:border-cyan-400/60 text-left transition-colors cursor-pointer flex flex-col justify-between gap-3"
                 >
                   <div className="flex items-start justify-between">
-                    <div className="w-12 h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center">
-                      <Byte3DCanvas size={42} mood="wave" interactiveGaze={false} />
+                    <div className={`w-12 h-12 rounded-xl bg-slate-900 border ${byteEmotionProfile.palette.ringClass} flex items-center justify-center`}>
+                      <EmotionAvatarCanvas character="byte" size={44} mood={byteEmotionProfile.mood} />
                     </div>
                     <span className="text-[10px] font-bold uppercase text-cyan-300 bg-cyan-500/10 px-2 py-0.5 rounded-md border border-cyan-500/20">
                       Non-AI · Reminders
@@ -458,8 +502,8 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
                   className="p-4 rounded-2xl bg-slate-950/70 border border-sky-500/25 hover:border-sky-400/60 text-left transition-colors cursor-pointer flex flex-col justify-between gap-3"
                 >
                   <div className="flex items-start justify-between">
-                    <div className="w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center">
-                      <Orion3DOrb size={36} mood={activeMood} isProcessing={orionLoading} />
+                    <div className={`w-12 h-12 rounded-xl bg-slate-900 border ${orionEmotionProfile.palette.ringClass} flex items-center justify-center`}>
+                      <EmotionAvatarCanvas character="orion" size={44} mood={orionEmotionProfile.mood} isSpeaking={orionLoading} />
                     </div>
                     <span className="text-[10px] font-bold uppercase text-sky-300 bg-sky-500/10 px-2 py-0.5 rounded-md border border-sky-500/20">
                       AI Copilot
@@ -810,7 +854,12 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
                 <div className="p-4 rounded-xl bg-slate-950 border border-sky-500/30 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-sky-400 flex items-center gap-1.5">
-                      <EmotionAvatarCanvas character="orion" size={20} mood={activeMood} />
+                      <EmotionAvatarCanvas
+                        character="orion"
+                        size={24}
+                        mood={orionEmotionProfile.mood}
+                        isSpeaking={isVoicePlaying}
+                      />
                       <span>Orion Response {orionProviderMeta ? `(${orionProviderMeta})` : ''}</span>
                     </span>
                     <div className="flex items-center gap-2">

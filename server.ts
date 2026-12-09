@@ -7825,6 +7825,27 @@ registerEngagementSystemRoutes(app, {
 });
 
 async function startServer() {
+  const publicDir = path.join(process.cwd(), 'public');
+  const serveWasmAssetDir = (prefix: string, subDir: string) => {
+    app.use(
+      prefix,
+      express.static(path.join(publicDir, subDir), {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.wasm')) {
+            res.setHeader('Content-Type', 'application/wasm');
+          } else if (filePath.endsWith('.mjs') || filePath.endsWith('.js')) {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          }
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      })
+    );
+  };
+
+  serveWasmAssetDir('/ort-wasm', 'ort-wasm');
+  serveWasmAssetDir('/rive', 'rive');
+  serveWasmAssetDir('/dotlottie', 'dotlottie');
+
   if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
     const vitePkg = 'vite';
     const { createServer: createViteServer } = await import(/* @vite-ignore */ vitePkg);
@@ -7835,8 +7856,26 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.wasm')) {
+            res.setHeader('Content-Type', 'application/wasm');
+          } else if (filePath.endsWith('.mjs')) {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          }
+        },
+      })
+    );
     app.get('*', (req, res) => {
+      if (
+        req.path.startsWith('/ort-wasm/') ||
+        req.path.startsWith('/rive/') ||
+        req.path.startsWith('/dotlottie/') ||
+        req.path.startsWith('/api/')
+      ) {
+        return res.status(404).end();
+      }
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

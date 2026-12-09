@@ -15,7 +15,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Flame, ArrowRight, Check, X, AlertTriangle, ChevronRight, Volume2 } from 'lucide-react';
+import { Flame, ArrowRight, Check, X, AlertTriangle, ChevronRight, Volume2, Sparkles } from 'lucide-react';
 import { EngagementOverview, GradebookAssessment, Homework, Task, UserProfile } from '../../types';
 import { EmotionAvatarCanvas } from './EmotionAvatarCanvas';
 import { byteVoiceService } from '../../lib/byteVoiceService';
@@ -242,6 +242,13 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
     isSpeaking: isSpeakingVoice,
   });
 
+  const xpTotal = Number(overview?.xp ?? currentUser?.xp ?? currentUser?.points ?? 0);
+  const dailyRewardLine = streakInfo.missedYesterday
+    ? 'Streak recovery reward: complete 1 real task today to protect your streak and earn +15 XP.'
+    : streakInfo.currentStreak > 0
+      ? `Daily reward active: ${streakInfo.currentStreak}-day streak momentum${xpTotal > 0 ? ` · ${xpTotal.toLocaleString()} XP` : ''} — finish 1 task for Day ${streakInfo.currentStreak + 1}.`
+      : 'First-step reward: finish any 1 real task today to earn +15 XP and start Day 1.';
+
   return (
     <AnimatePresence mode="wait">
       {phase === 'welcome' && (
@@ -288,36 +295,47 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
               <SplitTextReveal text={currentUser.name} delay={0.18} stagger={0.05} />
             </h1>
 
-            {/* Live Streak Reward Card with Magic UI NumberTicker */}
+            {/* Live Streak Reward Display with Magic UI NumberTicker */}
             <motion.div
-              initial={{ opacity: 0, scale: 0.92, y: 8 }}
+              initial={{ opacity: 0, scale: 0.9, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ delay: 0.35, type: 'spring', stiffness: 280, damping: 22 }}
-              className={`mx-auto inline-flex items-center gap-3 px-4 py-2 rounded-2xl border backdrop-blur-md shadow-lg ${
-                streakInfo.missedYesterday
-                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
-                  : 'bg-slate-900/80 border-sky-400/35 text-sky-100'
-              }`}
+              transition={{ delay: 0.34, type: 'spring', stiffness: 280, damping: 22 }}
+              className="flex flex-col items-center gap-3 pt-1"
             >
-              <Flame
-                className={`w-4 h-4 shrink-0 ${
-                  streakInfo.missedYesterday ? 'text-amber-400' : 'text-amber-400'
+              <div
+                className={`inline-flex items-center gap-3 px-5 py-2.5 rounded-2xl border backdrop-blur-md shadow-[0_0_40px_rgba(56,189,248,0.22)] ${
+                  streakInfo.missedYesterday
+                    ? 'bg-amber-500/15 border-amber-400/45 text-amber-200'
+                    : 'bg-slate-900/75 border-sky-400/40 text-sky-100'
                 }`}
-              />
-              <span className="text-sm font-bold flex items-baseline gap-1">
-                <NumberTicker value={streakInfo.currentStreak} delay={0.35} className="text-base text-white" />
-                <span className="text-xs font-semibold text-slate-300">day streak</span>
-              </span>
-              {streakInfo.currentStreak === 0 && streakInfo.reasonWhenZero && (
-                <span className="text-[11px] text-slate-400 border-l border-white/10 pl-2.5">
-                  {streakInfo.reasonWhenZero}
+              >
+                <Flame className="w-5 h-5 text-amber-400 shrink-0" />
+                <span className="text-base font-extrabold flex items-baseline gap-1.5">
+                  <NumberTicker value={streakInfo.currentStreak} delay={0.34} className="text-2xl text-white" />
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">day streak</span>
                 </span>
-              )}
-              {streakInfo.missedYesterday && (
-                <span className="text-[11px] text-amber-200 border-l border-amber-400/30 pl-2.5">
-                  Complete 1 task today
-                </span>
-              )}
+                {streakInfo.currentStreak === 0 && streakInfo.reasonWhenZero && (
+                  <span className="text-xs text-slate-300 border-l border-white/15 pl-3">
+                    {streakInfo.reasonWhenZero}
+                  </span>
+                )}
+                {streakInfo.missedYesterday && (
+                  <span className="text-xs text-amber-200 border-l border-amber-400/35 pl-3">
+                    Complete 1 task today
+                  </span>
+                )}
+              </div>
+
+              {/* Single Real-Data Daily Reward Line */}
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.48, duration: 0.35 }}
+                className="flex items-center justify-center gap-2 text-sm sm:text-base font-medium text-emerald-300 max-w-md mx-auto"
+              >
+                <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                <MotionPrimitivesTextEffect text={dailyRewardLine} delay={0.5} />
+              </motion.div>
             </motion.div>
 
             {/* 3-second Shimmer Progress Track */}

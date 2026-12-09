@@ -60,6 +60,8 @@ import {
 import { useReducedMotionPreference } from '../lib/motionSystem';
 import { StudentReport, HouseAnalytics, SectionAnalytics } from '../types';
 import { byteVoiceService } from '../lib/byteVoiceService';
+import { EmotionAvatarCanvas } from './byte/EmotionAvatarCanvas';
+import { resolveEmotionForLine, type EmotionMood } from '../lib/emotionEngine';
 
 interface StudentOSJarvisProps {
   onClose: () => void;
@@ -166,6 +168,8 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   const [orionProgress, setOrionProgress] = useState<OrionAgentProgressSnapshot | null>(null);
   const [turns, setTurns] = useState<OrionExecutionTurn[]>([]);
   const [lastFailedCommand, setLastFailedCommand] = useState<string | null>(null);
+  const [orionMood, setOrionMood] = useState<EmotionMood>('greeting');
+  const [isOrionSpeaking, setIsOrionSpeaking] = useState<boolean>(false);
 
   // Clarification & Confirmation gates
   const [pendingClarification, setPendingClarification] = useState<{
@@ -237,7 +241,20 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   };
 
   useEffect(() => {
+    const unsubState = byteVoiceService.subscribe((st) => {
+      setIsOrionSpeaking(st === 'speaking');
+      if (st === 'idle' || st === 'error') {
+        setIsOrionSpeaking(false);
+      }
+    });
+    const unsubEmotion = byteVoiceService.subscribeEmotion((profile) => {
+      if (profile?.mood) {
+        setOrionMood(profile.mood);
+      }
+    });
     return () => {
+      unsubState();
+      unsubEmotion();
       ephemeralTurnsRef.current = [];
       lastEntityRef.current = null;
       byteVoiceService.stop();
@@ -422,21 +439,63 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   const speakFeedback = (text: string) => {
     const clean = (text || '').replace(/[*_`#]/g, '').trim();
     if (!clean) return;
+    const emotion = resolveEmotionForLine(clean, {
+      context: 'tutor',
+      isSpeaking: true,
+    });
+    setOrionMood(emotion.mood);
     try {
+      setIsOrionSpeaking(true);
       void byteVoiceService.speak(clean, {
+        mood: emotion.mood,
         emotionContext: 'tutor',
+        onEmotionChange: (profile) => setOrionMood(profile.mood),
+        onStart: () => setIsOrionSpeaking(true),
+        onEnd: () => setIsOrionSpeaking(false),
         onStatusMessage: (statusMsg) => {
           if (statusMsg) showNotification(statusMsg);
         },
         onError: (err) => {
+          setIsOrionSpeaking(false);
+          setOrionMood('warning');
           showNotification(err?.message || 'Voice is still loading, please try again shortly.');
         },
       });
     } catch (err) {
+      setIsOrionSpeaking(false);
+      setOrionMood('warning');
       console.warn('[Orion] Voice playback error:', err);
       showNotification('Could not play Orion voice right now.');
     }
   };
+
+  const latestTurn = turns[turns.length - 1];
+  const activeOrionEmotion = React.useMemo(() => {
+    if (latestTurn?.status === 'failed' || lastFailedCommand) {
+      return resolveEmotionForLine(latestTurn?.errorMessage || 'error', {
+        explicitMood: 'warning',
+        isSpeaking: isOrionSpeaking,
+      });
+    }
+    if (isProcessing) {
+      return resolveEmotionForLine('thinking', {
+        explicitMood: 'stuck',
+        isSpeaking: isOrionSpeaking,
+      });
+    }
+    if (latestTurn?.finalResponse) {
+      return resolveEmotionForLine(latestTurn.finalResponse, {
+        explicitMood: isOrionSpeaking ? orionMood : undefined,
+        context: 'tutor',
+        isSpeaking: isOrionSpeaking,
+      });
+    }
+    return resolveEmotionForLine(jarvisFeedback, {
+      explicitMood: orionMood,
+      context: 'welcome',
+      isSpeaking: isOrionSpeaking,
+    });
+  }, [isOrionSpeaking, isProcessing, jarvisFeedback, lastFailedCommand, latestTurn?.errorMessage, latestTurn?.finalResponse, latestTurn?.status, orionMood]);
 
   // Fixed JSON + SSE response handling for AI fallback/research
   const queryJarvisAIStream = async (
@@ -1264,7 +1323,12 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
       {/* Module Navigation Transition Overlay */}
       {navigatingTransition && (
         <div className="fixed inset-0 z-[9999] bg-slate-950/95 backdrop-blur-xl flex flex-col items-center justify-center gap-4">
-          <VeylentraIcon name="orion" size={48} />
+          <EmotionAvatarCanvas
+            character="orion"
+            size={64}
+            mood={activeOrionEmotion.mood}
+            isSpeaking={isOrionSpeaking}
+          />
           <div className="text-center space-y-1">
             <h3 className="text-lg font-semibold text-white">Opening {navigatingTransition.title}</h3>
             <p className="text-xs text-slate-400">Switching workspace module...</p>
@@ -1275,14 +1339,22 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
       {/* 1. WORKSPACE HEADER */}
       <header className="shrink-0 h-14 px-4 border-b border-white/10 bg-slate-950 flex items-center justify-between gap-2 flex-nowrap overflow-hidden">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center shrink-0">
-            <VeylentraIcon name="orion" size={24} />
+          <div className={`h-10 w-10 rounded-xl bg-slate-900/90 border ${activeOrionEmotion.palette.ringClass} flex items-center justify-center shrink-0 transition-colors duration-300`}>
+            <EmotionAvatarCanvas
+              character="orion"
+              size={36}
+              mood={activeOrionEmotion.mood}
+              isSpeaking={isOrionSpeaking}
+            />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="text-sm sm:text-base font-semibold text-white tracking-tight">Orion</h2>
               <span className="text-[11px] font-mono uppercase tracking-wider text-indigo-300">
                 {normalizedRole.replace('_', ' ')}
+              </span>
+              <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">
+                · {activeOrionEmotion.label}
               </span>
             </div>
             <p className="text-[11px] text-slate-400 inline-flex items-center gap-1 truncate">
@@ -1414,12 +1486,23 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
             <div className="lg:col-span-7 flex flex-col gap-4">
               {/* Idle Role-Aware Quick Launcher */}
               {turns.length === 0 && (
-                <div className="rounded-2xl border border-white/10 bg-slate-900/50 p-5 space-y-4">
-                  <div className="space-y-1">
-                    <p className="text-xs font-medium uppercase tracking-wider text-indigo-300">
-                      Role-Verified Agent Workspace
-                    </p>
-                    <p className="text-sm text-slate-200 leading-relaxed">{jarvisFeedback}</p>
+                <div className={`rounded-2xl border ${activeOrionEmotion.palette.ringClass} bg-slate-900/50 p-5 space-y-4 transition-colors duration-300`}>
+                  <div className="flex items-center gap-3.5">
+                    <div className="shrink-0">
+                      <EmotionAvatarCanvas
+                        character="orion"
+                        size={64}
+                        mood={activeOrionEmotion.mood}
+                        isSpeaking={isOrionSpeaking}
+                        onClick={() => speakFeedback(jarvisFeedback)}
+                      />
+                    </div>
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-xs font-medium uppercase tracking-wider text-indigo-300">
+                        Role-Verified Agent Workspace · {activeOrionEmotion.label}
+                      </p>
+                      <p className="text-sm text-slate-200 leading-relaxed">{jarvisFeedback}</p>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1572,7 +1655,12 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
                       <div className="rounded-2xl border border-white/10 bg-slate-900/75 p-4 sm:p-5 space-y-3">
                         <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
                           <div className="flex items-center gap-2 text-xs font-medium text-indigo-300">
-                            <Sparkles className="w-3.5 h-3.5" />
+                            <EmotionAvatarCanvas
+                              character="orion"
+                              size={24}
+                              text={turn.finalResponse}
+                              isSpeaking={isOrionSpeaking}
+                            />
                             <span>Orion Final Response</span>
                             {turn.modelUsed && (
                               <span className="text-[11px] font-mono text-slate-400">· {turn.modelUsed}</span>

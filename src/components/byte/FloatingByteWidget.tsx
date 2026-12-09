@@ -11,8 +11,9 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Byte3DCanvas, Byte3DMood } from './Byte3DCanvas';
+import { Byte3DMood } from './Byte3DCanvas';
 import { EmotionAvatarCanvas } from './EmotionAvatarCanvas';
+import { resolveEmotionForLine, type EmotionMood } from '../../lib/emotionEngine';
 import { UserProfile, Task, Homework } from '../../types';
 import {
   Flame,
@@ -227,6 +228,49 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
 
   const topReminder = activeReminders[0] || null;
 
+  const contextualEmotion = useMemo(() => {
+    const isSpeakingNow = currentMood === 'speaking';
+    if (
+      currentMood === 'warning' ||
+      currentMood === 'celebration' ||
+      currentMood === 'praise' ||
+      currentMood === 'stuck' ||
+      currentMood === 'greeting' ||
+      currentMood === 'reminder'
+    ) {
+      return resolveEmotionForLine(topReminder?.title || '', {
+        explicitMood: currentMood as EmotionMood,
+        isSpeaking: isSpeakingNow,
+      });
+    }
+    if (currentMood === 'wave') {
+      return resolveEmotionForLine('', { explicitMood: 'greeting', isSpeaking: false });
+    }
+    if (streakInfo.missedYesterday) {
+      return resolveEmotionForLine(streakInfo.warningText || 'streak ends', {
+        explicitMood: 'warning',
+        isSpeaking: isSpeakingNow,
+      });
+    }
+    if (topReminder) {
+      const toneHint =
+        topReminder.priority === 'urgent'
+          ? 'urgent'
+          : topReminder.priority === 'high'
+            ? 'warning'
+            : 'info';
+      return resolveEmotionForLine(`${topReminder.title} ${topReminder.reason}`, {
+        toneHint,
+        context: 'reminder',
+        isSpeaking: isSpeakingNow,
+      });
+    }
+    return resolveEmotionForLine('All caught up', {
+      explicitMood: 'greeting',
+      isSpeaking: isSpeakingNow,
+    });
+  }, [currentMood, streakInfo.missedYesterday, streakInfo.warningText, topReminder]);
+
   const showVoiceToast = (message: string) => {
     setRewardToast(message);
     setTimeout(() => {
@@ -421,18 +465,7 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                   <EmotionAvatarCanvas
                     character="byte"
                     size={64}
-                    mood={
-                      currentMood === 'warning' ||
-                      currentMood === 'celebration' ||
-                      currentMood === 'praise' ||
-                      currentMood === 'stuck' ||
-                      currentMood === 'greeting' ||
-                      currentMood === 'reminder'
-                        ? currentMood
-                        : currentMood === 'speaking'
-                          ? 'reminder'
-                          : 'greeting'
-                    }
+                    mood={contextualEmotion.mood}
                     isSpeaking={currentMood === 'speaking'}
                     onClick={() => {
                       try {
@@ -606,11 +639,16 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                       handleToggleMinimize(false);
                     }
                   }}
-                  className="pointer-events-auto relative w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-slate-950/95 backdrop-blur-xl border border-sky-500/35 p-0 flex items-center justify-center shadow-[0_8px_30px_rgba(14,165,233,0.25)] hover:border-sky-400 transition-colors cursor-pointer touch-none"
-                  title="Tap to open Byte · Hold 3s for Byte / Orion Selector"
+                  className={`pointer-events-auto relative w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-slate-950/95 backdrop-blur-xl border ${contextualEmotion.palette.ringClass} p-0 flex items-center justify-center shadow-[0_8px_30px_rgba(14,165,233,0.25)] hover:border-sky-400 transition-colors cursor-pointer touch-none`}
+                  title={`Byte · ${contextualEmotion.label} · Hold 3s for Byte / Orion Selector`}
                 >
                   <div className="relative w-full h-full flex items-center justify-center">
-                    <Byte3DCanvas size={58} mood={currentMood} interactiveGaze={true} />
+                    <EmotionAvatarCanvas
+                      character="byte"
+                      size={56}
+                      mood={contextualEmotion.mood}
+                      isSpeaking={currentMood === 'speaking'}
+                    />
                   </div>
 
                   {activeReminders.some(r => r.priority === 'urgent' || r.priority === 'high') && (

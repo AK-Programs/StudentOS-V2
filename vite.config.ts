@@ -10,7 +10,13 @@ import { defineConfig, type Plugin } from 'vite';
  * in both local Vite dev and Vercel production builds.
  */
 function localWasmAssetsPlugin(): Plugin {
-  const ortDist = path.resolve(__dirname, 'node_modules/onnxruntime-web/dist');
+  const publicDir = path.resolve(__dirname, 'public');
+  const transformersOrtDist = path.resolve(
+    __dirname,
+    'node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist'
+  );
+  const rootOrtDist = path.resolve(__dirname, 'node_modules/onnxruntime-web/dist');
+  const ortDist = fs.existsSync(transformersOrtDist) ? transformersOrtDist : rootOrtDist;
   const riveDist = path.resolve(__dirname, 'node_modules/@rive-app/canvas');
   const lottieDist = path.resolve(__dirname, 'node_modules/@lottiefiles/dotlottie-web/dist');
 
@@ -29,17 +35,30 @@ function localWasmAssetsPlugin(): Plugin {
 
         if (cleanUrl.startsWith('/ort-wasm/')) {
           const name = path.basename(cleanUrl);
-          if (name.startsWith('ort-wasm')) {
+          const inPublic = path.join(publicDir, 'ort-wasm', name);
+          if (fs.existsSync(inPublic) && fs.statSync(inPublic).isFile()) {
+            sourceFile = inPublic;
+          } else if (name === 'ort-wasm.wasm' || name === 'ort-wasm-simd.wasm') {
+            sourceFile = path.join(ortDist, 'ort-wasm-simd-threaded.wasm');
+          } else if (name === 'ort-wasm.mjs') {
+            sourceFile = path.join(ortDist, 'ort-wasm-simd-threaded.mjs');
+          } else if (name.startsWith('ort-wasm')) {
             sourceFile = path.join(ortDist, name);
           }
         } else if (cleanUrl.startsWith('/rive/')) {
           const name = path.basename(cleanUrl);
-          if (name === 'rive.wasm' || name === 'rive_fallback.wasm') {
+          const inPublic = path.join(publicDir, 'rive', name);
+          if (fs.existsSync(inPublic) && fs.statSync(inPublic).isFile()) {
+            sourceFile = inPublic;
+          } else if (name === 'rive.wasm' || name === 'rive_fallback.wasm') {
             sourceFile = path.join(riveDist, name);
           }
         } else if (cleanUrl.startsWith('/dotlottie/')) {
           const name = path.basename(cleanUrl);
-          if (name === 'dotlottie-player.wasm') {
+          const inPublic = path.join(publicDir, 'dotlottie', name);
+          if (fs.existsSync(inPublic) && fs.statSync(inPublic).isFile()) {
+            sourceFile = inPublic;
+          } else if (name === 'dotlottie-player.wasm') {
             sourceFile = path.join(lottieDist, name);
           }
         }
@@ -63,6 +82,15 @@ function localWasmAssetsPlugin(): Plugin {
           if (entry.startsWith('ort-wasm') && (entry.endsWith('.wasm') || entry.endsWith('.mjs'))) {
             fs.copyFileSync(path.join(ortDist, entry), path.join(targetOrt, entry));
           }
+        }
+        const threadedWasm = path.join(ortDist, 'ort-wasm-simd-threaded.wasm');
+        if (fs.existsSync(threadedWasm)) {
+          fs.copyFileSync(threadedWasm, path.join(targetOrt, 'ort-wasm.wasm'));
+          fs.copyFileSync(threadedWasm, path.join(targetOrt, 'ort-wasm-simd.wasm'));
+        }
+        const threadedMjs = path.join(ortDist, 'ort-wasm-simd-threaded.mjs');
+        if (fs.existsSync(threadedMjs)) {
+          fs.copyFileSync(threadedMjs, path.join(targetOrt, 'ort-wasm.mjs'));
         }
       }
 
