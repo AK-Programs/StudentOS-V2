@@ -160,6 +160,9 @@ export async function synthesizeOnDeviceTts(
 ): Promise<Blob | null> {
   if (!text || !text.trim() || kokoroFailedThisSession) return null;
 
+  // Yield immediately so UI paint / interaction doesn't freeze synchronously
+  await new Promise((r) => setTimeout(r, 20));
+
   const instance = await ensureKokoroLoaded();
   if (!instance) {
     console.error('[OnDeviceTTS] Cannot synthesize because Kokoro instance is not ready.', lastLoadError || '');
