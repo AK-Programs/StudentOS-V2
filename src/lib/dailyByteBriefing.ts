@@ -631,36 +631,36 @@ export async function buildDailyByteBriefing(params: {
     let calendarEvents = realOverrides?.calendarEvents;
 
     if (!realOverrides) {
-      const [approvalsRes, eventsRes] = await Promise.all([
-        supabase
+      let approvalsList: any[] = [];
+      let eventsList: any[] = [];
+      try {
+        const r1 = await supabase
           .from('user_profiles')
           .select('id, name, full_name, role, account_status, created_at')
           .like('account_status', 'pending%')
-          .limit(20)
-          .then(async (r) => {
-            if (!r.error && Array.isArray(r.data) && r.data.length > 0) return r.data;
-            const fallback = await supabase
-              .from('users')
-              .select('id, name, full_name, role, account_status, created_at')
-              .like('account_status', 'pending%')
-              .limit(20);
-            return fallback.data || [];
-          })
-          .catch(() => []),
-        supabase
+          .limit(20);
+        if (!r1.error && Array.isArray(r1.data) && r1.data.length > 0) {
+          approvalsList = r1.data;
+        } else {
+          const r2 = await supabase
+            .from('users')
+            .select('id, name, full_name, role, account_status, created_at')
+            .like('account_status', 'pending%')
+            .limit(20);
+          if (r2.data) approvalsList = r2.data;
+        }
+      } catch (_) {}
+
+      try {
+        const evRes = await supabase
           .from('calendar_events')
           .select('id, title, date, event_date, start_date, type')
-          .limit(30)
-          .then((r) => r.data || [])
-          .catch(() => []),
-      ]);
-      pendingApprovals = (approvalsRes as any[]).map((u) => ({
-        id: u.id,
-        name: u.name || u.full_name || 'Applicant',
-        role: u.role,
-        created_at: u.created_at,
-      }));
-      let resolvedEvents = (eventsRes as any[]) || [];
+          .limit(30);
+        if (evRes.data) eventsList = evRes.data;
+      } catch (_) {}
+
+      pendingApprovals = approvalsList;
+      let resolvedEvents = eventsList;
       if (resolvedEvents.length === 0 && typeof window !== 'undefined') {
         try {
           const localRaw = localStorage.getItem('s_os_calendar_events');

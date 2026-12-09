@@ -12,6 +12,8 @@
  * - Persistent voice preferences per user
  */
 
+import { synthesizeOnDeviceTts } from './onDeviceTts';
+
 export interface EdgeVoiceMeta {
   id: string;
   name: string;
@@ -286,25 +288,36 @@ class ByteVoiceService {
     this.currentAbortController = controller;
 
     try {
-      const response = await fetch('/api/tts/synthesize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: clean,
-          voiceId: selectedVoiceId,
-          hindiVoiceId: this.prefs.hindiVoiceId,
-          englishVoiceId: this.prefs.englishVoiceId,
-          speed,
-          detectMixedLanguage: true
-        }),
-        signal: controller.signal
-      });
+      // 1. Try on-device neural TTS (kokoro-js / phonon-tts) first for ultra-fast zero-latency offline playback
+      let audioBlob: Blob | null = null;
+      try {
+        audioBlob = await synthesizeOnDeviceTts(clean, { engine: 'kokoro', speed });
+      } catch (_) {}
 
-      if (!response.ok) {
-        throw new Error(`Edge TTS returned status ${response.status}`);
+      if (!audioBlob) {
+        const response = await fetch('/api/tts/synthesize', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: clean,
+            voiceId: selectedVoiceId,
+            hindiVoiceId: this.prefs.hindiVoiceId,
+            englishVoiceId: this.prefs.englishVoiceId,
+            speed,
+            detectMixedLanguage: true
+          }),
+          signal: controller.signal
+        });
+
+        if (response.ok) {
+          audioBlob = await response.blob();
+        }
       }
 
-      const audioBlob = await response.blob();
+      if (!audioBlob) {
+        throw new Error('All TTS synthesis providers failed.');
+      }
+
       let dataUrl = '';
       if (typeof (window as any).blobToBase64 === 'function') {
         dataUrl = await (window as any).blobToBase64(audioBlob);

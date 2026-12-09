@@ -270,13 +270,25 @@ export const StudyHubTaskManager: React.FC<StudyHubTaskManagerProps> = ({
           customXpAmount: 20,
           customLabel: `Task Done: ${updated.title}`
         });
-        void recordEngagementActivity(currentUser, currentUser?.role || 'student', 'study_session', 1, {
-          eventId: `studyhub-task-${updated.id}-${Date.now()}`,
-        });
+        void recordEngagementActivity(
+          currentUser,
+          currentUser?.role || 'student',
+          'study_session',
+          1,
+          null,
+          `studyhub-task-${updated.id}-${Date.now()}`
+        );
       }
     } catch (err) {
       if (justCompleted) {
-        void recordEngagementActivity(currentUser, currentUser?.role || 'student', 'study_session', 1);
+        void recordEngagementActivity(
+          currentUser,
+          currentUser?.role || 'student',
+          'study_session',
+          1,
+          null,
+          `studyhub-task-${updated.id}-${Date.now()}`
+        );
       }
       console.error('Save task details error:', err);
     }
