@@ -288,34 +288,16 @@ class ByteVoiceService {
     this.currentAbortController = controller;
 
     try {
-      // 1. Try on-device neural TTS (kokoro-js / phonon-tts) first for ultra-fast zero-latency offline playback
+      // 1. Try on-device neural TTS (kokoro-js) with fast timeout
       let audioBlob: Blob | null = null;
       try {
         audioBlob = await synthesizeOnDeviceTts(clean, { engine: 'kokoro', speed });
       } catch (_) {}
 
       if (!audioBlob) {
-        const response = await fetch('/api/tts/synthesize', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: clean,
-            voiceId: selectedVoiceId,
-            hindiVoiceId: this.prefs.hindiVoiceId,
-            englishVoiceId: this.prefs.englishVoiceId,
-            speed,
-            detectMixedLanguage: true
-          }),
-          signal: controller.signal
-        });
-
-        if (response.ok) {
-          audioBlob = await response.blob();
-        }
-      }
-
-      if (!audioBlob) {
-        throw new Error('All TTS synthesis providers failed.');
+        // Fall back immediately to browser speech synthesis for instant playback (<1s)
+        this.fallbackSpeech(clean, speed, options?.onEnd);
+        return true;
       }
 
       let dataUrl = '';
@@ -333,7 +315,7 @@ class ByteVoiceService {
 
       const audio = new Audio(dataUrl);
       this.currentAudio = audio;
-      audio.playbackRate = 1.0; // Speed already tuned by Edge TTS server
+      audio.playbackRate = 1.0;
 
       return new Promise<boolean>((resolve) => {
         audio.onplay = () => {
@@ -354,8 +336,7 @@ class ByteVoiceService {
         };
 
         audio.play().catch(playErr => {
-          console.warn('[ByteVoice] Autoplay blocked or interaction required:', playErr);
-          // If browser blocked unprompted autoplay, fallback to speech synthesis or wait for user touch
+          console.warn('[ByteVoice] Autoplay blocked, falling back:', playErr);
           this.fallbackSpeech(clean, speed, options?.onEnd);
           resolve(true);
         });
@@ -364,7 +345,6 @@ class ByteVoiceService {
       if (err.name === 'AbortError') {
         return false;
       }
-      console.warn('[ByteVoice] Remote Edge TTS failed, utilizing transparent local fallback:', err?.message || err);
       this.fallbackSpeech(clean, speed, options?.onEnd);
       if (options?.onError) options.onError(err);
       return true;

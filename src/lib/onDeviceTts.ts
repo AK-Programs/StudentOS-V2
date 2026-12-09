@@ -9,7 +9,8 @@
 import { KokoroTTS } from 'kokoro-js';
 
 let kokoroInstance: any = null;
-let activeEngine: 'kokoro' | 'edge' = 'kokoro';
+let kokoroFailedThisSession = false;
+let kokoroLoadingPromise: Promise<any> | null = null;
 
 export interface OnDeviceTtsOptions {
   engine?: 'kokoro';
@@ -21,32 +22,37 @@ export async function synthesizeOnDeviceTts(
   text: string,
   options?: OnDeviceTtsOptions
 ): Promise<Blob | null> {
+  if (kokoroFailedThisSession || !text || !text.trim()) return null;
+
   try {
-    if (!kokoroInstance) {
-      // Initialize KokoroTTS with ONNX WASM model
-      kokoroInstance = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
-        dtype: 'q8', // quantized for fast browser loading
-      });
-    }
-    const voice = options?.voice || 'af_bella';
-    const audioStream = await kokoroInstance.generate(text, { voice });
-    if (audioStream && typeof audioStream.toBlob === 'function') {
-      return audioStream.toBlob();
-    } else if (audioStream?.audio) {
-      const wavBlob = new Blob([audioStream.audio], { type: 'audio/wav' });
-      return wavBlob;
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Kokoro TTS timeout (4s)')), 4000)
+    );
+
+    const loadOrGenerate = async () => {
+      if (!kokoroInstance) {
+        if (!kokoroLoadingPromise) {
+          kokoroLoadingPromise = KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', {
+            dtype: 'q8',
+          });
+        }
+        kokoroInstance = await kokoroLoadingPromise;
+      }
+      const voice = options?.voice || 'af_bella';
+      return await kokoroInstance.generate(text, { voice });
+    };
+
+    const audioStream = await Promise.race([loadOrGenerate(), timeoutPromise]);
+
+    if (audioStream && typeof (audioStream as any).toBlob === 'function') {
+      return (audioStream as any).toBlob();
+    } else if ((audioStream as any)?.audio) {
+      return new Blob([(audioStream as any).audio], { type: 'audio/wav' });
     }
   } catch (err) {
-    console.warn('[OnDeviceTTS] Kokoro TTS synthesis failed, falling back to Edge/Web TTS:', err);
+    kokoroFailedThisSession = true;
+    console.warn('[OnDeviceTTS] Kokoro failed or timed out, skipping for session:', err);
   }
 
   return null;
-}
-
-export function setPreferredLocalTtsEngine(engine: 'kokoro' | 'edge') {
-  activeEngine = engine;
-}
-
-export function getPreferredLocalTtsEngine(): 'kokoro' | 'edge' {
-  return activeEngine;
 }

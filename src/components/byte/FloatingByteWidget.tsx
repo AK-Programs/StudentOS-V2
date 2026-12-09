@@ -217,12 +217,19 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
 
   const speakLine = (text: string) => {
     if (!text || !voiceEnabled) return;
-    setCurrentMood('speaking');
-    byteVoiceService.speak(text, {
-      speed: 1.05,
-      onEnd: () => setCurrentMood('idle'),
-      onError: () => setCurrentMood('idle')
-    });
+    try {
+      setCurrentMood('speaking');
+      void byteVoiceService.speak(text, {
+        speed: 1.05,
+        onEnd: () => setCurrentMood('idle'),
+        onError: () => setCurrentMood('idle')
+      }).catch(() => {
+        setCurrentMood('idle');
+      });
+    } catch (e) {
+      console.warn('[FloatingByte] Voice speak error:', e);
+      setCurrentMood('idle');
+    }
   };
 
   const handleToggleMinimize = (toMinimized: boolean) => {

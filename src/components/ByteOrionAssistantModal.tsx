@@ -226,7 +226,11 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
     const res = answerByteQueryLocally(byteQueryInput, visibleReminders);
     setByteLocalSummary(res.summary);
     if (voiceVolumeEnabled && res.summary) {
-      byteVoiceService.speak(res.summary.slice(0, 220));
+      try {
+        void byteVoiceService.speak(res.summary.slice(0, 220));
+      } catch (e) {
+        console.warn('[OrionModal] Voice speak error:', e);
+      }
     }
   };
 
@@ -283,7 +287,11 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
       }
 
       if (voiceVolumeEnabled) {
-        byteVoiceService.speak(reply.slice(0, 220));
+        try {
+          void byteVoiceService.speak(reply.slice(0, 220));
+        } catch (e) {
+          console.warn('[OrionModal] Voice speak error:', e);
+        }
       }
     } catch (err: any) {
       setOrionError(err?.message || 'Could not reach Orion right now. Please try again.');
