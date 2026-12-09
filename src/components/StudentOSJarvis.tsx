@@ -59,6 +59,7 @@ import {
 } from '../lib/studentosAiEngine';
 import { useReducedMotionPreference } from '../lib/motionSystem';
 import { StudentReport, HouseAnalytics, SectionAnalytics } from '../types';
+import { byteVoiceService } from '../lib/byteVoiceService';
 
 interface StudentOSJarvisProps {
   onClose: () => void;
@@ -239,9 +240,7 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
     return () => {
       ephemeralTurnsRef.current = [];
       lastEntityRef.current = null;
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
+      byteVoiceService.stop();
     };
   }, []);
 
@@ -421,14 +420,21 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   };
 
   const speakFeedback = (text: string) => {
-    if ('speechSynthesis' in window && text.trim()) {
-      window.speechSynthesis.cancel();
-      setTimeout(() => {
-        const utterance = new SpeechSynthesisUtterance(text.replace(/[*_`#]/g, ''));
-        utterance.rate = 1.0;
-        utterance.pitch = 1.0;
-        window.speechSynthesis.speak(utterance);
-      }, 40);
+    const clean = (text || '').replace(/[*_`#]/g, '').trim();
+    if (!clean) return;
+    try {
+      void byteVoiceService.speak(clean, {
+        emotionContext: 'tutor',
+        onStatusMessage: (statusMsg) => {
+          if (statusMsg) showNotification(statusMsg);
+        },
+        onError: (err) => {
+          showNotification(err?.message || 'Voice is still loading, please try again shortly.');
+        },
+      });
+    } catch (err) {
+      console.warn('[Orion] Voice playback error:', err);
+      showNotification('Could not play Orion voice right now.');
     }
   };
 

@@ -1,15 +1,104 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+/**
+ * Serves and bundles ONNX Runtime Web, Rive, and DotLottie WASM assets locally
+ * so Kokoro-82M, Rive state machines, and DotLottie bursts resolve reliably
+ * in both local Vite dev and Vercel production builds.
+ */
+function localWasmAssetsPlugin(): Plugin {
+  const ortDist = path.resolve(__dirname, 'node_modules/onnxruntime-web/dist');
+  const riveDist = path.resolve(__dirname, 'node_modules/@rive-app/canvas');
+  const lottieDist = path.resolve(__dirname, 'node_modules/@lottiefiles/dotlottie-web/dist');
+
+  const mimeFor = (filename: string) => {
+    if (filename.endsWith('.wasm')) return 'application/wasm';
+    if (filename.endsWith('.mjs') || filename.endsWith('.js')) return 'application/javascript; charset=utf-8';
+    return 'application/octet-stream';
+  };
+
+  return {
+    name: 'studentos-local-wasm-assets',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const cleanUrl = (req.url || '').split('?')[0];
+        let sourceFile: string | null = null;
+
+        if (cleanUrl.startsWith('/ort-wasm/')) {
+          const name = path.basename(cleanUrl);
+          if (name.startsWith('ort-wasm')) {
+            sourceFile = path.join(ortDist, name);
+          }
+        } else if (cleanUrl.startsWith('/rive/')) {
+          const name = path.basename(cleanUrl);
+          if (name === 'rive.wasm' || name === 'rive_fallback.wasm') {
+            sourceFile = path.join(riveDist, name);
+          }
+        } else if (cleanUrl.startsWith('/dotlottie/')) {
+          const name = path.basename(cleanUrl);
+          if (name === 'dotlottie-player.wasm') {
+            sourceFile = path.join(lottieDist, name);
+          }
+        }
+
+        if (sourceFile && fs.existsSync(sourceFile) && fs.statSync(sourceFile).isFile()) {
+          res.setHeader('Content-Type', mimeFor(sourceFile));
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          fs.createReadStream(sourceFile).pipe(res);
+          return;
+        }
+        next();
+      });
+    },
+    writeBundle(options) {
+      const outDir = options.dir ? path.resolve(options.dir) : path.resolve(__dirname, 'dist');
+
+      if (fs.existsSync(ortDist)) {
+        const targetOrt = path.join(outDir, 'ort-wasm');
+        fs.mkdirSync(targetOrt, { recursive: true });
+        for (const entry of fs.readdirSync(ortDist)) {
+          if (entry.startsWith('ort-wasm') && (entry.endsWith('.wasm') || entry.endsWith('.mjs'))) {
+            fs.copyFileSync(path.join(ortDist, entry), path.join(targetOrt, entry));
+          }
+        }
+      }
+
+      if (fs.existsSync(riveDist)) {
+        const targetRive = path.join(outDir, 'rive');
+        fs.mkdirSync(targetRive, { recursive: true });
+        for (const entry of ['rive.wasm', 'rive_fallback.wasm']) {
+          const src = path.join(riveDist, entry);
+          if (fs.existsSync(src)) {
+            fs.copyFileSync(src, path.join(targetRive, entry));
+          }
+        }
+      }
+
+      if (fs.existsSync(lottieDist)) {
+        const targetLottie = path.join(outDir, 'dotlottie');
+        fs.mkdirSync(targetLottie, { recursive: true });
+        const src = path.join(lottieDist, 'dotlottie-player.wasm');
+        if (fs.existsSync(src)) {
+          fs.copyFileSync(src, path.join(targetLottie, 'dotlottie-player.wasm'));
+        }
+      }
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), localWasmAssetsPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      exclude: ['onnxruntime-web', 'kokoro-js', '@huggingface/transformers'],
     },
     build: {
       chunkSizeWarningLimit: 4000,

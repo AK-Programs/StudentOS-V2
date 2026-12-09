@@ -197,7 +197,7 @@ export const AnimatedRobotTeacher: React.FC<AnimatedRobotTeacherProps> = ({
     }
     soundService.playButtonClick();
     if (!nextVal && isSpeaking) {
-      window.speechSynthesis.cancel();
+      byteVoiceService.stop();
       setIsSpeaking(false);
     }
   };

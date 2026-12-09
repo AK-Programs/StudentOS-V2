@@ -2,20 +2,27 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Daily Welcome Overlay & Animated Byte Prompt
- * 1. Plays once per calendar day per user on first open
- * 2. Full-screen animated welcome (name, role, short greeting) for 3 seconds, then auto-closes
- * 3. Byte floats to the center asking "Do I tell you something?" with Yes / No
- * 4. Yes speaks & reveals real-data role briefing lines one by one (tap to continue)
- * 5. Displays live streak count + zero reason / missed-yesterday warning beside Byte
+ * Daily Welcome Reward Experience & Animated Byte Prompt
+ * 1. Plays strictly once per calendar day per user on first open
+ * 2. 3-second full-screen animated welcome using Aceternity Spotlight & Beams,
+ *    React Bits Particles & TextReveal, Motion Primitives TextEffect,
+ *    Magic UI NumberTicker / Shimmer / Confetti, and DotLottie welcome burst
+ * 3. After 3s, Byte (driven by EmotionAvatarCanvas / @rive-app/react-canvas) floats to center
+ *    and asks "Do I tell you something?" with Yes / No
+ * 4. Yes speaks & reveals real-data role briefing lines one by one using Kokoro-only voice
+ *    + emotionEngine moods, showing "Getting my voice ready" while loading
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Flame, ArrowRight, Check, X, Sparkles, AlertTriangle, ChevronRight } from 'lucide-react';
+import { Flame, ArrowRight, Check, X, AlertTriangle, ChevronRight, Volume2 } from 'lucide-react';
 import { EngagementOverview, GradebookAssessment, Homework, Task, UserProfile } from '../../types';
-import { Byte3DCanvas, Byte3DMood } from './Byte3DCanvas';
+import { EmotionAvatarCanvas } from './EmotionAvatarCanvas';
 import { byteVoiceService } from '../../lib/byteVoiceService';
+import {
+  resolveEmotionForLine,
+  type EmotionMood,
+} from '../../lib/emotionEngine';
 import {
   buildDailyByteBriefing,
   DailyByteBriefingLine,
@@ -25,6 +32,18 @@ import {
   markDailyWelcomeShownToday,
 } from '../../lib/dailyByteBriefing';
 import { getLocalCalendarYmd, getStreakDisplayInfo } from '../../lib/engagementService';
+import {
+  BackgroundBeams,
+  NumberTicker,
+  ShimmerButton,
+  SplitTextReveal,
+} from '../ui/animatedComponents';
+import {
+  AceternitySpotlight,
+  MotionPrimitivesTextEffect,
+  ReactBitsParticles,
+  WelcomeLottieBurst,
+} from '../ui/WelcomeEffects';
 
 export interface DailyWelcomeAndBytePromptProps {
   currentUser: UserProfile | null;
@@ -57,7 +76,10 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
   const activeRole = effectiveRole || currentUser?.role || 'student';
 
   const [phase, setPhase] = useState<PromptPhase>('hidden');
-  const [byteMood, setByteMood] = useState<Byte3DMood>('wave');
+  const [byteMood, setByteMood] = useState<EmotionMood>('greeting');
+  const [isSpeakingVoice, setIsSpeakingVoice] = useState<boolean>(false);
+  const [voiceStatusMsg, setVoiceStatusMsg] = useState<string | null>(null);
+  const [voiceToast, setVoiceToast] = useState<string | null>(null);
   const [loadingBriefing, setLoadingBriefing] = useState<boolean>(false);
   const [briefingLines, setBriefingLines] = useState<DailyByteBriefingLine[]>([]);
   const [lineIndex, setLineIndex] = useState<number>(0);
@@ -84,13 +106,13 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
 
     triggeredForSessionKeyRef.current = sessionKey;
     setPhase('welcome');
-    setByteMood('wave');
+    setByteMood(streakInfo.missedYesterday ? 'warning' : streakInfo.currentStreak > 0 ? 'celebration' : 'greeting');
 
     if (welcomeTimerRef.current) clearTimeout(welcomeTimerRef.current);
     welcomeTimerRef.current = setTimeout(() => {
       markDailyWelcomeShownToday(uid, todayYmd);
       setPhase('ask');
-      setByteMood('encouraging');
+      setByteMood(streakInfo.missedYesterday ? 'warning' : 'greeting');
     }, WELCOME_DURATION_MS);
 
     return () => {
@@ -105,28 +127,68 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
   }, [uid, disabled]);
 
   useEffect(() => {
+    const unsubStatus = byteVoiceService.subscribeStatusMessage((msg) => {
+      setVoiceStatusMsg(msg);
+    });
     return () => {
+      unsubStatus();
       if (welcomeTimerRef.current) clearTimeout(welcomeTimerRef.current);
       byteVoiceService.stop();
     };
   }, []);
 
+  const showLightweightVoiceToast = (msg: string) => {
+    setVoiceToast(msg);
+    setTimeout(() => {
+      setVoiceToast((prev) => (prev === msg ? null : prev));
+    }, 3000);
+  };
+
   const speakCurrentLine = (line: DailyByteBriefingLine | undefined) => {
     if (!line) return;
+    const emotion = resolveEmotionForLine(line.text, {
+      toneHint: line.tone,
+      context: 'briefing',
+      isSpeaking: true,
+    });
+    setByteMood(emotion.mood);
+
     const prefs = byteVoiceService.getPreferences();
     if (prefs.muted) return;
-    setByteMood(line.tone === 'clear' ? 'celebration' : 'speaking');
-    void byteVoiceService.speak(line.text, {
-      speed: 1.04,
-      onEnd: () => setByteMood('idle'),
-      onError: () => setByteMood('idle'),
-    });
+
+    try {
+      setIsSpeakingVoice(true);
+      void byteVoiceService.speak(line.text, {
+        mood: emotion.mood,
+        toneHint: line.tone,
+        emotionContext: 'briefing',
+        onStatusMessage: (statusMsg) => setVoiceStatusMsg(statusMsg),
+        onEmotionChange: (profile) => setByteMood(profile.mood),
+        onEnd: () => {
+          setIsSpeakingVoice(false);
+          setVoiceStatusMsg(null);
+        },
+        onError: (err) => {
+          setIsSpeakingVoice(false);
+          setVoiceStatusMsg(null);
+          showLightweightVoiceToast(err?.message || 'Getting my voice ready');
+        },
+      }).catch((err) => {
+        setIsSpeakingVoice(false);
+        setVoiceStatusMsg(null);
+        showLightweightVoiceToast(err?.message || 'Getting my voice ready');
+      });
+    } catch (err: any) {
+      setIsSpeakingVoice(false);
+      setVoiceStatusMsg(null);
+      showLightweightVoiceToast(err?.message || 'Getting my voice ready');
+    }
   };
 
   const handleAcceptPrompt = async () => {
     if (!currentUser || loadingBriefing) return;
     setLoadingBriefing(true);
-    setByteMood('thinking');
+    setByteMood('stuck');
     try {
       const result = await buildDailyByteBriefing({
         currentUser,
@@ -149,6 +211,8 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
 
   const handleDeclinePrompt = () => {
     byteVoiceService.stop();
+    setIsSpeakingVoice(false);
+    setVoiceStatusMsg(null);
     setPhase('closed');
   };
 
@@ -159,6 +223,8 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
       speakCurrentLine(briefingLines[nextIdx]);
     } else {
       byteVoiceService.stop();
+      setIsSpeakingVoice(false);
+      setVoiceStatusMsg(null);
       setPhase('closed');
     }
   };
@@ -171,6 +237,10 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
   const roleLabel = formatRoleDisplayLabel(activeRole);
   const currentLine = briefingLines[lineIndex];
   const isLastLine = lineIndex >= briefingLines.length - 1;
+  const activeEmotion = resolveEmotionForLine(currentLine?.text || '', {
+    explicitMood: byteMood,
+    isSpeaking: isSpeakingVoice,
+  });
 
   return (
     <AnimatePresence mode="wait">
@@ -181,68 +251,83 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.35 }}
-          className="fixed inset-0 z-[95] bg-slate-950/95 backdrop-blur-2xl flex flex-col items-center justify-center p-6 text-center select-none"
+          className="fixed inset-0 z-[95] bg-slate-950/96 backdrop-blur-2xl flex flex-col items-center justify-center p-6 text-center select-none overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-label="Daily Welcome"
         >
-          <div className="absolute inset-0 pointer-events-none overflow-hidden">
-            <motion.div
-              animate={{ scale: [1, 1.15, 1], opacity: [0.22, 0.38, 0.22] }}
-              transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] h-[340px] rounded-full bg-sky-500/20 blur-3xl"
-            />
-          </div>
+          {/* Aceternity Spotlight & Beams + React Bits Particles + DotLottie Welcome Burst */}
+          <AceternitySpotlight />
+          <BackgroundBeams className="opacity-45" />
+          <ReactBitsParticles count={24} />
+          <WelcomeLottieBurst triggerConfetti={!streakInfo.missedYesterday} />
 
           <motion.div
             initial={{ opacity: 0, y: 20, scale: 0.94 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ type: 'spring', damping: 24, stiffness: 260 }}
-            className="relative z-10 max-w-lg w-full space-y-4"
+            transition={{ type: 'spring', damping: 24, stiffness: 250 }}
+            className="relative z-10 max-w-lg w-full space-y-5"
           >
+            {/* Role Tag */}
             <motion.p
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.1 }}
-              className="text-xs font-bold uppercase tracking-widest text-sky-300"
+              transition={{ delay: 0.06 }}
+              className="text-xs font-extrabold uppercase tracking-[0.22em] text-sky-300"
             >
               {roleLabel}
             </motion.p>
 
-            <motion.p
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.18 }}
-              className="text-lg sm:text-xl font-medium text-slate-300"
-            >
-              {greeting},
-            </motion.p>
+            {/* Motion Primitives Greeting Reveal */}
+            <div className="text-lg sm:text-xl font-semibold text-slate-300">
+              <MotionPrimitivesTextEffect text={`${greeting},`} delay={0.1} />
+            </div>
 
-            <motion.h1
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.26 }}
-              className="text-3xl sm:text-5xl font-black font-display text-white tracking-tight"
-            >
-              {currentUser.name}
-            </motion.h1>
+            {/* React Bits SplitTextReveal Name */}
+            <h1 className="text-3xl sm:text-5xl font-black font-display text-white tracking-tight">
+              <SplitTextReveal text={currentUser.name} delay={0.18} stagger={0.05} />
+            </h1>
 
-            <motion.p
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.36 }}
-              className="text-xs sm:text-sm text-slate-400"
+            {/* Live Streak Reward Card with Magic UI NumberTicker */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ delay: 0.35, type: 'spring', stiffness: 280, damping: 22 }}
+              className={`mx-auto inline-flex items-center gap-3 px-4 py-2 rounded-2xl border backdrop-blur-md shadow-lg ${
+                streakInfo.missedYesterday
+                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-200'
+                  : 'bg-slate-900/80 border-sky-400/35 text-sky-100'
+              }`}
             >
-              Ready for a focused day ahead.
-            </motion.p>
+              <Flame
+                className={`w-4 h-4 shrink-0 ${
+                  streakInfo.missedYesterday ? 'text-amber-400' : 'text-amber-400'
+                }`}
+              />
+              <span className="text-sm font-bold flex items-baseline gap-1">
+                <NumberTicker value={streakInfo.currentStreak} delay={0.35} className="text-base text-white" />
+                <span className="text-xs font-semibold text-slate-300">day streak</span>
+              </span>
+              {streakInfo.currentStreak === 0 && streakInfo.reasonWhenZero && (
+                <span className="text-[11px] text-slate-400 border-l border-white/10 pl-2.5">
+                  {streakInfo.reasonWhenZero}
+                </span>
+              )}
+              {streakInfo.missedYesterday && (
+                <span className="text-[11px] text-amber-200 border-l border-amber-400/30 pl-2.5">
+                  Complete 1 task today
+                </span>
+              )}
+            </motion.div>
 
-            <div className="pt-4 max-w-xs mx-auto">
-              <div className="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+            {/* 3-second Shimmer Progress Track */}
+            <div className="pt-3 max-w-xs mx-auto">
+              <div className="h-1 w-full rounded-full bg-slate-800/90 overflow-hidden">
                 <motion.div
                   initial={{ width: '0%' }}
                   animate={{ width: '100%' }}
                   transition={{ duration: WELCOME_DURATION_MS / 1000, ease: 'linear' }}
-                  className="h-full bg-gradient-to-r from-sky-400 via-cyan-300 to-indigo-400"
+                  className="h-full bg-gradient-to-r from-sky-400 via-cyan-300 to-emerald-400"
                 />
               </div>
             </div>
@@ -257,7 +342,7 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.25 }}
-          className="fixed inset-0 z-[90] bg-slate-950/80 backdrop-blur-xl flex items-center justify-center p-4"
+          className="fixed inset-0 z-[90] bg-slate-950/82 backdrop-blur-xl flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Byte Daily Reminder"
@@ -267,10 +352,12 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
             animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
             exit={{ opacity: 0, scale: 0.85, x: 120, y: 140 }}
             transition={{ type: 'spring', damping: 22, stiffness: 210 }}
-            className="w-full max-w-md bg-slate-900/95 border border-sky-500/35 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-sky-950/50 space-y-5 relative overflow-hidden"
+            className={`w-full max-w-md bg-slate-900/95 border rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 relative overflow-hidden transition-colors duration-300 ${activeEmotion.palette.ringClass}`}
           >
-            {/* Top Streak Pill Next to Byte */}
-            <div className="flex items-center justify-between gap-2">
+            <BackgroundBeams className="opacity-20" />
+
+            {/* Top Streak Row Beside Byte */}
+            <div className="relative z-10 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <div
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-bold tabular-nums ${
@@ -300,21 +387,50 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
             </div>
 
             {streakInfo.missedYesterday && (
-              <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-200 font-medium">
+              <div className="relative z-10 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-xs text-amber-200 font-medium">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>{streakInfo.warningText}</span>
               </div>
             )}
 
-            {/* Animated Floating Byte Character */}
-            <div className="flex flex-col items-center text-center space-y-3">
+            {(voiceStatusMsg || voiceToast) && (
+              <div className="relative z-10 px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/35 text-xs text-sky-200 flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse shrink-0" />
+                <span>{voiceStatusMsg || voiceToast}</span>
+              </div>
+            )}
+
+            {/* Animated Floating Byte Character Driven by Emotion Engine & Rive State Machine */}
+            <div className="relative z-10 flex flex-col items-center text-center space-y-3">
               <motion.div
-                animate={{ y: [0, -7, 0] }}
-                transition={{ duration: 2.6, repeat: Infinity, ease: 'easeInOut' }}
+                animate={{ y: [0, -activeEmotion.motion.bobAmplitude, 0] }}
+                transition={{
+                  duration: activeEmotion.motion.bobDuration,
+                  repeat: Infinity,
+                  ease: 'easeInOut',
+                }}
                 className="w-28 h-28 flex items-center justify-center relative"
               >
-                <div className="absolute inset-2 rounded-full bg-sky-500/15 blur-xl pointer-events-none" />
-                <Byte3DCanvas size={112} mood={byteMood} interactiveGaze={true} />
+                <div
+                  className={`absolute inset-2 rounded-full blur-xl pointer-events-none transition-colors duration-300 ${activeEmotion.palette.glowClass}`}
+                />
+                <EmotionAvatarCanvas
+                  character="byte"
+                  size={112}
+                  mood={byteMood}
+                  isSpeaking={isSpeakingVoice}
+                  onClick={() => {
+                    try {
+                      if (phase === 'briefing' && currentLine) {
+                        speakCurrentLine(currentLine);
+                      } else {
+                        setByteMood('greeting');
+                      }
+                    } catch (err: any) {
+                      showLightweightVoiceToast(err?.message || 'Getting my voice ready');
+                    }
+                  }}
+                />
               </motion.div>
 
               {phase === 'ask' && (
@@ -343,15 +459,15 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
                     >
                       No
                     </button>
-                    <button
-                      type="button"
+                    <ShimmerButton
                       disabled={loadingBriefing}
                       onClick={handleAcceptPrompt}
-                      className="py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-black text-sm shadow-lg shadow-sky-500/25 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                      background="rgba(14, 165, 233, 0.95)"
+                      className="py-2.5 px-4 rounded-xl text-slate-950 font-black text-sm shadow-lg shadow-sky-500/25 justify-center"
                     >
                       <Check className="w-4 h-4" />
                       <span>{loadingBriefing ? 'Checking...' : 'Yes'}</span>
-                    </button>
+                    </ShimmerButton>
                   </div>
                 </motion.div>
               )}
@@ -377,11 +493,24 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
                               : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                       }`}
                     >
-                      {currentLine.badge || 'Daily Brief'}
+                      {currentLine.badge || activeEmotion.label}
                     </span>
-                    <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                      {lineIndex + 1} / {briefingLines.length}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          speakCurrentLine(currentLine);
+                        }}
+                        className="p-1 rounded-md text-sky-300 hover:bg-slate-800 cursor-pointer"
+                        title="Read line aloud"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                        {lineIndex + 1} / {briefingLines.length}
+                      </span>
+                    </div>
                   </div>
 
                   <p className="text-sm sm:text-base font-bold text-white leading-snug">

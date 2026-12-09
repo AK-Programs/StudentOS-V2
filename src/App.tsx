@@ -203,6 +203,8 @@ import { BadgeUnlockCelebrationModal } from './components/winter/BadgeUnlockCele
 import { prefersReducedMotion } from './lib/motionSystem';
 import { AcademicRichRenderer } from './components/ui/AcademicRichRenderer';
 import { ByteWorkspace } from './components/byte/ByteWorkspace';
+import { byteVoiceService } from './lib/byteVoiceService';
+import { preloadKokoroTts } from './lib/onDeviceTts';
 
 // Stub Integrations
 import {
@@ -2086,10 +2088,25 @@ export default function App() {
     stripNotificationParamsFromUrl();
   };
 
+  const kokoroPreloadedUserRef = useRef<string | null>(null);
+
   useEffect(() => {
     const isReady = Boolean(currentUser && !firebaseLoading && !dataLoading && !isLocked);
     authReadyForNavRef.current = isReady;
     if (!isReady) return;
+
+    const uidKey = currentUser?.uid || currentUser?.email || 'active';
+    if (kokoroPreloadedUserRef.current !== uidKey) {
+      kokoroPreloadedUserRef.current = uidKey;
+      const runPreload = () => {
+        void preloadKokoroTts();
+      };
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        (window as any).requestIdleCallback(runPreload, { timeout: 2500 });
+      } else {
+        setTimeout(runPreload, 800);
+      }
+    }
 
     const pending = consumePendingNotificationIntent();
     const fromLocation =
@@ -2340,21 +2357,24 @@ export default function App() {
     }, 4000);
   };
 
-  // Speaks aloud with Web Speech Synthesis
+  // Speaks aloud exclusively via on-device Kokoro-82M neural TTS
   const speakText = (text: string) => {
-    if (!('speechSynthesis' in window)) return;
+    const cleanText = text.replace(/[#*_`]/g, '').trim();
+    if (!cleanText) return;
     try {
-      if (window.speechSynthesis.speaking) {
-        window.speechSynthesis.cancel();
-      }
-      setTimeout(() => {
-        const cleanText = text.replace(/[#*_`]/g, '');
-        const utterance = new SpeechSynthesisUtterance(cleanText);
-        utterance.rate = 1.05;
-        utterance.onerror = () => {};
-        window.speechSynthesis.speak(utterance);
-      }, 50);
-    } catch (_) {}
+      void byteVoiceService.speak(cleanText, {
+        onStatusMessage: (statusMsg) => {
+          if (statusMsg) {
+            setToasts(prev => [...prev, { id: generateUniqueId(), msg: statusMsg }]);
+          }
+        },
+        onError: (err) => {
+          console.error('[App] Kokoro speak error:', err);
+        }
+      });
+    } catch (err) {
+      console.error('[App] Kokoro speak guard error:', err);
+    }
   };
 
   // --- PHASE 2 CORE ECOSYSTEM EVENT LISTENERS ---
@@ -6677,31 +6697,33 @@ Date: ${new Date().toLocaleDateString()}
   };
 
   const handleToggleSpeakMessage = (text: string, msgKey: string) => {
-    if (!('speechSynthesis' in window)) {
-      showNotification('TTS is not supported in this browser.');
-      return;
-    }
-    
-    if (window.speechSynthesis.speaking && speakingMsgIdx === msgKey) {
-      window.speechSynthesis.cancel();
+    if (speakingMsgIdx === msgKey) {
+      byteVoiceService.stop();
       setSpeakingMsgIdx(null);
       showNotification('Audio output paused.');
-    } else {
-      window.speechSynthesis.cancel();
-      setTimeout(() => {
-        const cleanText = text.replace(/[#*_`]/g, '');
-        const utterance = new SpeechSynthesisUtterance(cleanText);
-        utterance.rate = 1.05;
-        utterance.onend = () => {
+      return;
+    }
+
+    const cleanText = text.replace(/[#*_`]/g, '').trim();
+    if (!cleanText) return;
+    setSpeakingMsgIdx(msgKey);
+    try {
+      void byteVoiceService.speak(cleanText, {
+        emotionContext: 'tutor',
+        onStatusMessage: (statusMsg) => {
+          if (statusMsg) showNotification(statusMsg);
+        },
+        onEnd: () => {
           setSpeakingMsgIdx(null);
-        };
-        utterance.onerror = () => {
+        },
+        onError: (err) => {
           setSpeakingMsgIdx(null);
-        };
-        setSpeakingMsgIdx(msgKey);
-        window.speechSynthesis.speak(utterance);
-        showNotification('Speaking reply aloud...');
-      }, 50);
+          showNotification(err.message || 'Getting my voice ready');
+        },
+      });
+    } catch {
+      setSpeakingMsgIdx(null);
+      showNotification('Could not start Orion voice playback.');
     }
   };
 

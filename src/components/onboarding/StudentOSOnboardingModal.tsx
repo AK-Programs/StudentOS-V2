@@ -121,11 +121,16 @@ export const StudentOSOnboardingModal: React.FC<StudentOSOnboardingModalProps> =
     setPreviewingVoice(true);
     soundService.playButtonClick();
     const voiceId = prefs.speakingLanguage === 'hi'
-      ? prefs.hindiVoiceId || 'hi-IN-SwaraNeural'
-      : prefs.englishVoiceId || 'en-IN-NeerjaNeural';
-    
-    await byteVoiceService.previewVoice(voiceId, 1.0);
-    setPreviewingVoice(false);
+      ? prefs.hindiVoiceId || 'hf_alpha'
+      : prefs.englishVoiceId || 'af_bella';
+
+    try {
+      await byteVoiceService.previewVoice(voiceId, 1.0);
+    } catch (e) {
+      console.warn('[Onboarding] Voice preview error:', e);
+    } finally {
+      setPreviewingVoice(false);
+    }
   };
 
   return (

@@ -172,7 +172,7 @@ export const ExperienceTestingTab: React.FC<ExperienceTestingTabProps> = ({
         onError: (err) => {
           setIsSpeaking(false);
           setCharacterState('idle');
-          showNotification(`Audio playback notification: ${err.message || 'Falling back to web speech'}`);
+          showNotification(`Kokoro voice notice: ${err.message || 'Getting my voice ready'}`);
         }
       });
     } catch (e: any) {

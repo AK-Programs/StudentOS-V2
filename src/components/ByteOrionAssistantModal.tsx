@@ -30,9 +30,11 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { Byte3DCanvas } from './byte/Byte3DCanvas';
+import { EmotionAvatarCanvas } from './byte/EmotionAvatarCanvas';
 import { Orion3DOrb } from './ui/Orion3DOrb';
 import { soundService } from '../lib/soundService';
 import { byteVoiceService } from '../lib/byteVoiceService';
+import type { EmotionMood } from '../lib/emotionEngine';
 import {
   ByteReminderItem,
   answerByteQueryLocally,
@@ -90,6 +92,8 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
   const [orionProviderMeta, setOrionProviderMeta] = useState<string | null>(null);
   const [savingOrionNote, setSavingOrionNote] = useState(false);
   const [voiceVolumeEnabled, setVoiceVolumeEnabled] = useState(false);
+  const [voiceStatusBanner, setVoiceStatusBanner] = useState<string | null>(null);
+  const [activeMood, setActiveMood] = useState<EmotionMood>('greeting');
 
   const recognitionRef = useRef<any>(null);
 
@@ -220,17 +224,35 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
     }
   };
 
+  const safeSpeak = (text: string, context: 'reminder' | 'tutor') => {
+    try {
+      void byteVoiceService.speak(text, {
+        emotionContext: context,
+        onStatusMessage: (msg) => setVoiceStatusBanner(msg),
+        onEmotionChange: (profile) => setActiveMood(profile.mood),
+        onEnd: () => setVoiceStatusBanner(null),
+        onError: (err) => {
+          setVoiceStatusBanner(null);
+          showNotification?.(err?.message || 'Getting my voice ready');
+        },
+      }).catch((err) => {
+        setVoiceStatusBanner(null);
+        showNotification?.(err?.message || 'Getting my voice ready');
+      });
+    } catch (e: any) {
+      setVoiceStatusBanner(null);
+      console.warn('[OrionModal] Voice speak error:', e);
+      showNotification?.(e?.message || 'Voice could not start');
+    }
+  };
+
   const handleRunByteQuery = () => {
     stopVoiceInput(false);
     soundService.playButtonClick();
     const res = answerByteQueryLocally(byteQueryInput, visibleReminders);
     setByteLocalSummary(res.summary);
     if (voiceVolumeEnabled && res.summary) {
-      try {
-        void byteVoiceService.speak(res.summary.slice(0, 220));
-      } catch (e) {
-        console.warn('[OrionModal] Voice speak error:', e);
-      }
+      safeSpeak(res.summary.slice(0, 220), 'reminder');
     }
   };
 
@@ -287,11 +309,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
       }
 
       if (voiceVolumeEnabled) {
-        try {
-          void byteVoiceService.speak(reply.slice(0, 220));
-        } catch (e) {
-          console.warn('[OrionModal] Voice speak error:', e);
-        }
+        safeSpeak(reply.slice(0, 220), 'tutor');
       }
     } catch (err: any) {
       setOrionError(err?.message || 'Could not reach Orion right now. Please try again.');
@@ -441,7 +459,7 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
                 >
                   <div className="flex items-start justify-between">
                     <div className="w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center">
-                      <Orion3DOrb size={36} />
+                      <Orion3DOrb size={36} mood={activeMood} isProcessing={orionLoading} />
                     </div>
                     <span className="text-[10px] font-bold uppercase text-sky-300 bg-sky-500/10 px-2 py-0.5 rounded-md border border-sky-500/20">
                       AI Copilot
@@ -781,23 +799,40 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
                 </div>
               )}
 
+              {voiceStatusBanner && (
+                <div className="px-3 py-2 rounded-xl bg-sky-500/15 border border-sky-400/35 text-xs text-sky-200 flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse shrink-0" />
+                  <span>{voiceStatusBanner}</span>
+                </div>
+              )}
+
               {orionResponse && (
                 <div className="p-4 rounded-xl bg-slate-950 border border-sky-500/30 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-sky-400 flex items-center gap-1.5">
-                      <Brain className="w-3.5 h-3.5" />
+                      <EmotionAvatarCanvas character="orion" size={20} mood={activeMood} />
                       <span>Orion Response {orionProviderMeta ? `(${orionProviderMeta})` : ''}</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenOrionFull?.(orionInput);
-                      }}
-                      className="text-[11px] text-slate-300 hover:text-white underline cursor-pointer"
-                    >
-                      Continue in Full View
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => safeSpeak(orionResponse.slice(0, 220), 'tutor')}
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 cursor-pointer"
+                        title="Speak response"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenOrionFull?.(orionInput);
+                        }}
+                        className="text-[11px] text-slate-300 hover:text-white underline cursor-pointer"
+                      >
+                        Continue in Full View
+                      </button>
+                    </div>
                   </div>
 
                   <div className="max-h-64 overflow-y-auto pr-1">

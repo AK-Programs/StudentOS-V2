@@ -7,11 +7,14 @@
  * dynamic vertex pulse, orbiting particle constellation, and interactive mouse parallax.
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { byteVoiceService } from '../../lib/byteVoiceService';
+import { resolveEmotionForLine, type EmotionMood } from '../../lib/emotionEngine';
 
 interface Orion3DOrbProps {
   isProcessing?: boolean;
+  mood?: EmotionMood;
   size?: number;
   className?: string;
   onClick?: () => void;
@@ -19,11 +22,34 @@ interface Orion3DOrbProps {
 
 export const Orion3DOrb: React.FC<Orion3DOrbProps> = ({ 
   isProcessing = false, 
+  mood,
   size = 180,
   className = '',
   onClick
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
+  const [liveMood, setLiveMood] = useState<EmotionMood>(mood || 'greeting');
+
+  useEffect(() => {
+    if (mood) {
+      setLiveMood(mood);
+      return;
+    }
+    return byteVoiceService.subscribeEmotion((profile) => {
+      if (profile?.mood) {
+        setLiveMood(profile.mood);
+      } else {
+        setLiveMood('greeting');
+      }
+    });
+  }, [mood]);
+
+  const activeEmotion = resolveEmotionForLine('', {
+    explicitMood: liveMood,
+    isSpeaking: isProcessing,
+  });
+  const orbPrimaryHex = activeEmotion.palette.orbHex;
+  const orbEmissiveHex = activeEmotion.palette.orbEmissiveHex;
   const mouseRef = useRef<{ x: number; y: number; targetX: number; targetY: number }>({
     x: 0,
     y: 0,
@@ -58,9 +84,9 @@ export const Orion3DOrb: React.FC<Orion3DOrbProps> = ({
     const origPositions = sphereGeo.attributes.position.clone();
 
     const sphereMat = new THREE.MeshPhysicalMaterial({
-      color: isProcessing ? 0x6366f1 : 0x3b82f6,
-      emissive: isProcessing ? 0x4f46e5 : 0x1d4ed8,
-      emissiveIntensity: isProcessing ? 0.9 : 0.45,
+      color: orbPrimaryHex,
+      emissive: orbEmissiveHex,
+      emissiveIntensity: isProcessing ? 0.9 : 0.48,
       roughness: 0.15,
       metalness: 0.85,
       clearcoat: 1.0,
@@ -73,32 +99,32 @@ export const Orion3DOrb: React.FC<Orion3DOrbProps> = ({
     // Inner wireframe lattice for technological holographic depth
     const wireGeo = new THREE.IcosahedronGeometry(1.22, 4);
     const wireMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: orbPrimaryHex,
       wireframe: true,
       transparent: true,
-      opacity: isProcessing ? 0.4 : 0.2
+      opacity: isProcessing ? 0.4 : 0.22
     });
     const wireMesh = new THREE.Mesh(wireGeo, wireMat);
     scene.add(wireMesh);
 
     // 3. Multi-Axis Gyroscopic Rings
-    // Ring 1 (Cyan electric)
+    // Ring 1 (Cyan / Mood primary)
     const ring1Geo = new THREE.TorusGeometry(1.7, 0.024, 16, 120);
-    const ring1Mat = new THREE.MeshBasicMaterial({ color: 0x00f5ff, transparent: true, opacity: 0.75 });
+    const ring1Mat = new THREE.MeshBasicMaterial({ color: orbPrimaryHex, transparent: true, opacity: 0.78 });
     const ring1 = new THREE.Mesh(ring1Geo, ring1Mat);
     ring1.rotation.x = Math.PI / 3;
     scene.add(ring1);
 
-    // Ring 2 (Neon Violet/Purple)
+    // Ring 2 (Violet / Mood emissive)
     const ring2Geo = new THREE.TorusGeometry(2.05, 0.02, 16, 120);
-    const ring2Mat = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.65 });
+    const ring2Mat = new THREE.MeshBasicMaterial({ color: orbEmissiveHex, transparent: true, opacity: 0.65 });
     const ring2 = new THREE.Mesh(ring2Geo, ring2Mat);
     ring2.rotation.y = Math.PI / 4;
     scene.add(ring2);
 
-    // Ring 3 (Equatorial Amber Accent)
+    // Ring 3 (Equatorial Accent)
     const ring3Geo = new THREE.TorusGeometry(2.35, 0.015, 16, 120);
-    const ring3Mat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.45 });
+    const ring3Mat = new THREE.MeshBasicMaterial({ color: liveMood === 'warning' ? 0xf59e0b : 0x67e8f9, transparent: true, opacity: 0.45 });
     const ring3 = new THREE.Mesh(ring3Geo, ring3Mat);
     ring3.rotation.x = -Math.PI / 6;
     scene.add(ring3);
@@ -121,7 +147,7 @@ export const Orion3DOrb: React.FC<Orion3DOrbProps> = ({
     const particleGeo = new THREE.BufferGeometry();
     particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
     const particleMat = new THREE.PointsMaterial({
-      color: 0x67e8f9,
+      color: orbPrimaryHex,
       size: 0.045,
       transparent: true,
       opacity: 0.75,
@@ -134,11 +160,11 @@ export const Orion3DOrb: React.FC<Orion3DOrbProps> = ({
     const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
     scene.add(ambientLight);
 
-    const keyLight = new THREE.PointLight(0x38bdf8, 3.5, 20);
+    const keyLight = new THREE.PointLight(orbPrimaryHex, 3.5, 20);
     keyLight.position.set(4, 3, 4);
     scene.add(keyLight);
 
-    const rimLight = new THREE.PointLight(0xa855f7, 3.0, 20);
+    const rimLight = new THREE.PointLight(orbEmissiveHex, 3.0, 20);
     rimLight.position.set(-4, -3, 3);
     scene.add(rimLight);
 
@@ -163,7 +189,7 @@ export const Orion3DOrb: React.FC<Orion3DOrbProps> = ({
 
     const animate = () => {
       const time = clock.getElapsedTime();
-      const speedMult = isProcessing ? 2.4 : 1.0;
+      const speedMult = isProcessing ? 2.4 : liveMood === 'warning' ? 1.8 : 1.0;
 
       // Smooth mouse lerp
       mouseRef.current.x += (mouseRef.current.targetX - mouseRef.current.x) * 0.08;
@@ -235,20 +261,19 @@ export const Orion3DOrb: React.FC<Orion3DOrbProps> = ({
       particleMat.dispose();
       renderer.dispose();
     };
-  }, [isProcessing, size]);
+  }, [isProcessing, size, orbPrimaryHex, orbEmissiveHex, liveMood]);
 
   return (
     <div 
       onClick={onClick}
+      data-orion-mood={liveMood}
       className={`relative flex items-center justify-center select-none ${className}`}
       style={{ width: size, height: size }}
     >
       {/* Multi-tier Neon Ambient Backglow */}
       <div 
-        className={`absolute rounded-full blur-3xl pointer-events-none transition-all duration-700 ${
-          isProcessing 
-            ? 'w-full h-full bg-indigo-500/35 scale-125' 
-            : 'w-4/5 h-4/5 bg-cyan-500/20 scale-100'
+        className={`absolute rounded-full blur-3xl pointer-events-none transition-all duration-700 ${activeEmotion.palette.glowClass} ${
+          isProcessing ? 'w-full h-full scale-125' : 'w-4/5 h-4/5 scale-100'
         }`} 
       />
       <div 

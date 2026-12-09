@@ -12,6 +12,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Byte3DCanvas, Byte3DMood } from './Byte3DCanvas';
+import { EmotionAvatarCanvas } from './EmotionAvatarCanvas';
 import { UserProfile, Task, Homework } from '../../types';
 import {
   Flame,
@@ -104,6 +105,7 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
 
   const [reminderVersion, setReminderVersion] = useState<number>(0);
   const [currentMood, setCurrentMood] = useState<Byte3DMood>('idle');
+  const [voiceStatusMsg, setVoiceStatusMsg] = useState<string | null>(null);
   const [rewardToast, setRewardToast] = useState<string | null>(null);
   const prevCompletedTasksCount = useRef<number>(tasks.filter(t => t.completed).length);
 
@@ -130,7 +132,17 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
   };
 
   useEffect(() => {
+    const unsubStatus = byteVoiceService.subscribeStatusMessage((msg) => {
+      setVoiceStatusMsg(msg);
+    });
+    const unsubEmotion = byteVoiceService.subscribeEmotion((profile) => {
+      if (profile?.mood) {
+        setCurrentMood(profile.mood);
+      }
+    });
     return () => {
+      unsubStatus();
+      unsubEmotion();
       clearLongPressTimers();
       byteVoiceService.stop();
     };
@@ -215,20 +227,40 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
 
   const topReminder = activeReminders[0] || null;
 
+  const showVoiceToast = (message: string) => {
+    setRewardToast(message);
+    setTimeout(() => {
+      setRewardToast((prev) => (prev === message ? null : prev));
+    }, 3200);
+  };
+
   const speakLine = (text: string) => {
     if (!text || !voiceEnabled) return;
     try {
       setCurrentMood('speaking');
       void byteVoiceService.speak(text, {
-        speed: 1.05,
-        onEnd: () => setCurrentMood('idle'),
-        onError: () => setCurrentMood('idle')
-      }).catch(() => {
+        emotionContext: 'reminder',
+        onStatusMessage: (statusMsg) => setVoiceStatusMsg(statusMsg),
+        onEmotionChange: (profile) => setCurrentMood(profile.mood),
+        onEnd: () => {
+          setVoiceStatusMsg(null);
+          setCurrentMood('idle');
+        },
+        onError: (err) => {
+          setVoiceStatusMsg(null);
+          setCurrentMood('idle');
+          showVoiceToast(err?.message || 'Getting my voice ready');
+        },
+      }).catch((err) => {
+        setVoiceStatusMsg(null);
         setCurrentMood('idle');
+        showVoiceToast(err?.message || 'Getting my voice ready');
       });
-    } catch (e) {
+    } catch (e: any) {
       console.warn('[FloatingByte] Voice speak error:', e);
+      setVoiceStatusMsg(null);
       setCurrentMood('idle');
+      showVoiceToast(e?.message || 'Getting my voice ready');
     }
   };
 
@@ -376,17 +408,43 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                 </div>
               ) : null}
 
+              {voiceStatusMsg && (
+                <div className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/30 text-[11px] font-medium text-sky-200 flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse shrink-0" />
+                  <span>{voiceStatusMsg}</span>
+                </div>
+              )}
+
               {/* Character + Active Deterministic Reminder */}
               <div className="flex items-start gap-3">
                 <div className="shrink-0 w-16 h-16 flex items-center justify-center relative">
-                  <Byte3DCanvas
+                  <EmotionAvatarCanvas
+                    character="byte"
                     size={64}
-                    mood={currentMood}
-                    interactiveGaze={true}
+                    mood={
+                      currentMood === 'warning' ||
+                      currentMood === 'celebration' ||
+                      currentMood === 'praise' ||
+                      currentMood === 'stuck' ||
+                      currentMood === 'greeting' ||
+                      currentMood === 'reminder'
+                        ? currentMood
+                        : currentMood === 'speaking'
+                          ? 'reminder'
+                          : 'greeting'
+                    }
+                    isSpeaking={currentMood === 'speaking'}
                     onClick={() => {
-                      setCurrentMood('wave');
-                      if (voiceEnabled && topReminder) speakLine(topReminder.title);
-                      setTimeout(() => setCurrentMood('idle'), 2200);
+                      try {
+                        setCurrentMood('wave');
+                        if (voiceEnabled && topReminder) {
+                          speakLine(topReminder.title);
+                        } else if (topReminder) {
+                          setTimeout(() => setCurrentMood('idle'), 2200);
+                        }
+                      } catch (err: any) {
+                        showVoiceToast(err?.message || 'Voice unavailable right now');
+                      }
                     }}
                   />
                 </div>

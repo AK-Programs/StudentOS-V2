@@ -29,20 +29,27 @@ export type Byte3DState =
   | 'confused'
   | 'recoverable_error'
   | 'quiet'
-  // Backward compatibility aliases
+  // Emotion Engine & backward compatibility aliases
   | 'wave'
   | 'nod'
   | 'happy'
-  | 'talking';
+  | 'talking'
+  | 'greeting'
+  | 'praise'
+  | 'reminder'
+  | 'warning'
+  | 'stuck';
 
 export type Byte3DMood = Byte3DState;
 
 // Normalize any mood alias to the official 12 states
 export function normalizeByteState(state?: string): Byte3DState {
   if (!state) return 'idle';
-  if (state === 'wave' || state === 'happy') return 'celebration';
-  if (state === 'nod') return 'encouraging';
-  if (state === 'talking') return 'speaking';
+  if (state === 'wave' || state === 'happy' || state === 'praise') return 'celebration';
+  if (state === 'greeting' || state === 'nod') return 'encouraging';
+  if (state === 'talking' || state === 'reminder') return 'speaking';
+  if (state === 'warning') return 'recoverable_error';
+  if (state === 'stuck') return 'confused';
   return state as Byte3DState;
 }
 

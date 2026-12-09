@@ -32,6 +32,7 @@ import { awardStudentXP } from '../lib/gamification';
 import { soundService } from '../lib/soundService';
 import { saveSupabaseUserProfile } from '../lib/supabaseUsers';
 import { recordEngagementActivity } from '../lib/engagementService';
+import { byteVoiceService } from '../lib/byteVoiceService';
 
 interface StudyCenterProps {
   currentUser?: UserProfile | null;
@@ -267,10 +268,8 @@ export const StudyCenterFlashcards: React.FC<StudyCenterProps> = ({
   useEffect(() => {
     setIsFlipped(false);
     setShowHint(false);
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      setIsSpeaking(false);
-    }
+    byteVoiceService.stop();
+    setIsSpeaking(false);
   }, [currentCard?.id, activeDeckId]);
 
   // Overall statistics across all decks
@@ -551,21 +550,25 @@ export const StudyCenterFlashcards: React.FC<StudyCenterProps> = ({
     setSessionRatings([]);
   };
 
-  // Text to Speech
+  // Text to Speech (Kokoro-only)
   const speakText = (text: string) => {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
+    byteVoiceService.stop();
     if (isSpeaking) {
       setIsSpeaking(false);
       return;
     }
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.95;
-    utterance.pitch = 1.0;
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
+    if (!text.trim()) return;
     setIsSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+    try {
+      void byteVoiceService.speak(text, {
+        mood: 'stuck',
+        emotionContext: 'tutor',
+        onEnd: () => setIsSpeaking(false),
+        onError: () => setIsSpeaking(false),
+      });
+    } catch {
+      setIsSpeaking(false);
+    }
   };
 
   // Keyboard navigation during study session
@@ -1706,8 +1709,8 @@ export const StudyCenterFlashcards: React.FC<StudyCenterProps> = ({
               onClick={() => {
                 const next = !ttsEnabled;
                 setTtsEnabled(next);
-                if (!next && 'speechSynthesis' in window) {
-                  window.speechSynthesis.cancel();
+                if (!next) {
+                  byteVoiceService.stop();
                   setIsSpeaking(false);
                 }
               }}
