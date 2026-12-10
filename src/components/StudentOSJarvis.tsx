@@ -62,6 +62,8 @@ import { StudentReport, HouseAnalytics, SectionAnalytics } from '../types';
 import { byteVoiceService } from '../lib/byteVoiceService';
 import { EmotionAvatarCanvas } from './byte/EmotionAvatarCanvas';
 import { resolveEmotionForLine, type EmotionMood } from '../lib/emotionEngine';
+import { useAgentVoice, VoiceUpgradePromptCard, AgentVoiceSelector } from '../hooks/useAgentVoice';
+import { parseMoodAndCleanText } from '../lib/agentVoiceService';
 
 interface StudentOSJarvisProps {
   onClose: () => void;
@@ -159,7 +161,6 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   const [showPagePicker, setShowPagePicker] = useState<boolean>(false);
 
   // Ephemeral voice & execution state (never persisted)
-  const [isListening, setIsListening] = useState<boolean>(false);
   const [commandText, setCommandText] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [jarvisFeedback, setJarvisFeedback] = useState<string>(() => getRoleGreeting(normalizedRole));
@@ -170,6 +171,11 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   const [lastFailedCommand, setLastFailedCommand] = useState<string | null>(null);
   const [orionMood, setOrionMood] = useState<EmotionMood>('greeting');
   const [isOrionSpeaking, setIsOrionSpeaking] = useState<boolean>(false);
+
+  const agentVoice = useAgentVoice({
+    agent: 'kreylis',
+    onTranscript: (txt) => setCommandText(txt),
+  });
 
   // Clarification & Confirmation gates
   const [pendingClarification, setPendingClarification] = useState<{
@@ -414,58 +420,28 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   }, [currentUser, normalizedRole, isStaffRole]);
 
   const toggleListening = () => {
-    if (!recognitionRef.current) {
-      showNotification('Speech recognition is not supported in this browser.');
-      return;
-    }
-    if (isListening) {
-      shouldListenRef.current = false;
-      try {
-        recognitionRef.current.stop();
-      } catch {}
-      setIsListening(false);
-    } else {
-      try {
-        shouldListenRef.current = true;
-        recognitionRef.current.start();
-        showNotification('Microphone active. Speak now.');
-      } catch {
-        setIsListening(false);
-        shouldListenRef.current = false;
-      }
-    }
+    agentVoice.toggleListening();
   };
 
   const speakFeedback = (text: string) => {
-    const clean = (text || '').replace(/[*_`#]/g, '').trim();
+    const { mood, cleanText } = parseMoodAndCleanText(text);
+    const clean = cleanText.replace(/[*_`#]/g, '').trim();
     if (!clean) return;
-    const emotion = resolveEmotionForLine(clean, {
-      context: 'tutor',
-      isSpeaking: true,
-    });
-    setOrionMood(emotion.mood);
+    setOrionMood(mood as any);
     try {
       setIsOrionSpeaking(true);
-      void byteVoiceService.speak(clean, {
-        mood: emotion.mood,
-        emotionContext: 'tutor',
-        onEmotionChange: (profile) => setOrionMood(profile.mood),
+      void agentVoice.speak(clean, {
         onStart: () => setIsOrionSpeaking(true),
         onEnd: () => setIsOrionSpeaking(false),
-        onStatusMessage: (statusMsg) => {
-          if (statusMsg) showNotification(statusMsg);
-        },
-        onError: (err) => {
+        onError: () => {
           setIsOrionSpeaking(false);
           setOrionMood('warning');
-          showNotification(err?.message || 'Voice is still loading, please try again shortly.');
         },
       });
     } catch (err) {
       setIsOrionSpeaking(false);
       setOrionMood('warning');
-      console.warn('[Orion] Voice playback error:', err);
-      showNotification('Could not play Orion voice right now.');
+      console.warn('[Kreylis] Voice playback error:', err);
     }
   };
 
@@ -1349,7 +1325,7 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="text-sm sm:text-base font-semibold text-white tracking-tight">Orion</h2>
+              <h2 className="text-sm sm:text-base font-semibold text-white tracking-tight">Kreylis</h2>
               <span className="text-[11px] font-mono uppercase tracking-wider text-indigo-300">
                 {normalizedRole.replace('_', ' ')}
               </span>
@@ -1364,8 +1340,16 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
           </div>
         </div>
 
-        {/* Mode Segmented Navigation & Controls */}
+        {/* Mode Segmented Navigation & Voice Controls */}
         <div className="flex items-center gap-2 flex-wrap">
+          <AgentVoiceSelector
+            agent="kreylis"
+            userVoice={agentVoice.userVoice}
+            onChange={agentVoice.setUserVoice}
+            isHdEnabled={agentVoice.isHdEnabled}
+            onToggleHd={agentVoice.setHdVoice}
+            className="hidden sm:inline-block shrink-0"
+          />
           <div className="inline-flex items-center rounded-xl bg-slate-900/90 border border-white/10 p-1 gap-0.5">
             <button
               type="button"
@@ -2360,19 +2344,28 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
         )}
       </div>
 
+      {agentVoice.showUpgradePrompt && (
+        <VoiceUpgradePromptCard
+          agentName="Kreylis"
+          onAccept={agentVoice.acceptUpgrade}
+          onDecline={agentVoice.declineUpgrade}
+          className="mx-4 sm:mx-6 mb-2 shrink-0"
+        />
+      )}
+
       {/* 3. DOCKED BOTTOM COMMAND BAR */}
       <footer className="shrink-0 px-4 sm:px-6 py-3 border-t border-white/10 bg-slate-950/90 flex items-center gap-2.5">
         <button
           type="button"
           onClick={toggleListening}
           className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors border ${
-            isListening
-              ? 'bg-rose-600 border-rose-400 text-white'
+            agentVoice.isListening
+              ? 'bg-rose-600 border-rose-400 text-white animate-pulse'
               : 'bg-slate-900 border-white/10 hover:bg-slate-800 text-indigo-300'
           }`}
-          title={isListening ? 'Stop voice input' : 'Start voice input'}
+          title={agentVoice.isListening ? 'Stop voice input' : 'Start voice input'}
         >
-          {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          {agentVoice.isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
         </button>
 
         <form onSubmit={handleTextSubmit} className="flex-1 min-w-0 flex items-center gap-2">
@@ -2383,8 +2376,8 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
             disabled={isProcessing}
             placeholder={
               normalizedRole === 'student'
-                ? 'Ask Orion to check homework, build a study plan, or search curriculum topics...'
-                : 'Instruct Orion to run reports, check attendance, publish notices, or research...'
+                ? 'Ask Kreylis to check homework, build a study plan, or search curriculum topics...'
+                : 'Instruct Kreylis to run reports, check attendance, publish notices, or research...'
             }
             className="flex-1 min-w-0 min-h-[44px] bg-slate-900 border border-white/15 focus:border-indigo-400 rounded-xl px-3.5 text-sm text-white placeholder-slate-500 outline-none transition-colors disabled:opacity-60"
           />

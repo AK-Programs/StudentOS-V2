@@ -78,6 +78,7 @@ export type VeylentraIconName =
   | 'exam'
   | 'graduation'
   | 'orion'
+  | 'kreylis'
   | 'battery'
   | 'wifi';
 
@@ -753,7 +754,8 @@ export const VeylentraIcon: React.FC<VeylentraIconProps> = ({
           </svg>
         );
 
-      // 33. Orion AI (Teal/Cobalt Crystal)
+      // 33. Kreylis / Orion AI (Teal/Cobalt Crystal)
+      case 'kreylis':
       case 'orion':
         return (
           <svg viewBox="0 0 48 48" className="w-full h-full drop-shadow-sm overflow-visible">

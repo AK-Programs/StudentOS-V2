@@ -33,6 +33,7 @@
         "msedge-tts": "^2.1.0",
         "nodemailer": "^10.3.1",
         "onnxruntime-web": "^1.31.1",
+        "phonon-tts": "^0.8.4",
         "postprocessing": "^6.36.4",
         "react": "^18.3.1",
         "react-dom": "^18.3.1",
@@ -1161,6 +1162,8 @@
     "performance-now": ["performance-now@2.1.0", "", {}, "sha512-7EAHlyLHI56VEIdK57uwHdHKIaAGbnXPiw0yWbarQZOKaKpvUIgW0jWRVLiatnM+XXlSwsanIBH/hzGMJulMow=="],
 
     "phonemizer": ["phonemizer@1.2.1", "", {}, "sha512-v0KJ4mi2T4Q7eJQ0W15Xd4G9k4kICSXE8bpDeJ8jisL4RyJhNWsweKTOi88QXFc4r4LZlz5jVL5lCHhkpdT71A=="],
+
+    "phonon-tts": ["phonon-tts@0.8.4", "", {}, "sha512-PjRj+h1SjLcRd6rfZigIi5L3dFabm5d/OY379+OGzq7gKzsPbUEJhaAlKPNQvj0CWFdli7VOijbee2P6P1LWww=="],
 
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 

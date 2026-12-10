@@ -808,8 +808,8 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
             onClick={() => onOpenOrionFull()}
             className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-2 cursor-pointer transition-colors"
           >
-            <VeylentraIcon name="orion" size="xs" />
-            <span>Open Orion</span>
+            <VeylentraIcon name="kreylis" size="xs" />
+            <span>Open Kreylis</span>
           </button>
         </div>
       </div>
@@ -849,10 +849,10 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
         <div className="bento-card rounded-2xl p-4 sm:p-5 border border-teal-500/30 bg-slate-950/80 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <VeylentraIcon name="orion" size="sm" />
+              <VeylentraIcon name="kreylis" size="sm" />
               <div>
                 <h3 className="text-sm font-bold text-white">
-                  {orionInlineAnswer ? orionInlineAnswer.title : 'Orion Study Assistant'}
+                  {orionInlineAnswer ? orionInlineAnswer.title : 'Kreylis Study Assistant'}
                 </h3>
                 {orionInlineAnswer?.provider && (
                   <p className="text-[11px] text-slate-400">Generated via {orionInlineAnswer.provider}</p>
@@ -866,7 +866,7 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
                 setOrionError(null);
               }}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 cursor-pointer"
-              aria-label="Close Orion answer"
+              aria-label="Close Kreylis answer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -887,7 +887,7 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
                 onClick={() => onOpenOrionFull(orionQuickQuery)}
                 className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-white font-semibold cursor-pointer"
               >
-                Open Full Orion
+                Open Full Kreylis
               </button>
             </div>
           )}
@@ -903,7 +903,7 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
                   onClick={() => onOpenOrionFull(`Continue helping with ${orionInlineAnswer.title}`)}
                   className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
                 >
-                  Continue in Orion
+                  Continue in Kreylis
                 </button>
               </div>
             </div>
@@ -1147,12 +1147,12 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
                 className="bento-card rounded-2xl p-3.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
               >
                 <div className="flex items-center gap-2.5 flex-1">
-                  <VeylentraIcon name="orion" size="sm" />
+                  <VeylentraIcon name="kreylis" size="sm" />
                   <input
                     type="text"
                     value={orionQuickQuery}
                     onChange={e => setOrionQuickQuery(e.target.value)}
-                    placeholder="Quick study question for Orion..."
+                    placeholder="Quick study question for Kreylis..."
                     className="w-full bg-slate-950 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>
@@ -1161,7 +1161,7 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
                   disabled={!orionQuickQuery.trim() || orionLoading}
                   className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
                 >
-                  Ask Orion
+                  Ask Kreylis
                 </button>
               </form>
 
@@ -1801,7 +1801,7 @@ export const StudentExperienceWorkspace: React.FC<StudentExperienceWorkspaceProp
                             }
                             className="text-[11px] font-semibold text-teal-300 hover:underline cursor-pointer"
                           >
-                            Ask Orion to explain improvement steps →
+                            Ask Kreylis to explain improvement steps →
                           </button>
                         )}
                       </div>

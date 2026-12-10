@@ -126,7 +126,7 @@ export default defineConfig(() => {
       },
     },
     optimizeDeps: {
-      exclude: ['onnxruntime-web', 'kokoro-js', '@huggingface/transformers'],
+      exclude: ['phonon-tts'],
     },
     build: {
       chunkSizeWarningLimit: 4000,

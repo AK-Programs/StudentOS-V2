@@ -397,7 +397,7 @@ export const DashboardTopBar: React.FC<DashboardTopBarProps> = ({
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-white truncate">Voice Assistant</div>
-                        <div className="text-[10px] text-slate-400 truncate">Speak to Byte or Orion</div>
+                        <div className="text-[10px] text-slate-400 truncate">Speak to Byte or Kreylis</div>
                       </div>
                     </div>
                     <span className="text-[10px] font-semibold text-cyan-300 shrink-0">Open</span>

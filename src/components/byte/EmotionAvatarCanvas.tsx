@@ -113,7 +113,7 @@ const RiveStateMachineDriver: React.FC<RiveDriverProps> = ({
 };
 
 export interface EmotionAvatarCanvasProps {
-  character: 'byte' | 'orion';
+  character: 'byte' | 'kreylis' | 'orion';
   mood?: EmotionMood;
   text?: string;
   riveInput?: RiveEmotionInput;
@@ -317,8 +317,8 @@ export const EmotionAvatarCanvas: React.FC<EmotionAvatarCanvasProps> = ({
         ctx.rotate(Math.sin(t * 14.0) * 0.035);
       }
 
-      if (character === 'orion') {
-        // Orion: rotating gyroscopic rings + glowing holographic face visor
+      if (character === 'orion' || character === 'kreylis') {
+        // Kreylis / Orion: rotating gyroscopic rings + glowing holographic face visor
         ctx.strokeStyle = primary;
         ctx.lineWidth = Math.max(1.4, size * 0.024);
         ctx.beginPath();

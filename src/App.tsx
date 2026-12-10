@@ -204,7 +204,6 @@ import { prefersReducedMotion } from './lib/motionSystem';
 import { AcademicRichRenderer } from './components/ui/AcademicRichRenderer';
 import { ByteWorkspace } from './components/byte/ByteWorkspace';
 import { byteVoiceService } from './lib/byteVoiceService';
-import { preloadKokoroTts } from './lib/onDeviceTts';
 
 // Stub Integrations
 import {
@@ -2088,25 +2087,10 @@ export default function App() {
     stripNotificationParamsFromUrl();
   };
 
-  const kokoroPreloadedUserRef = useRef<string | null>(null);
-
   useEffect(() => {
     const isReady = Boolean(currentUser && !firebaseLoading && !dataLoading && !isLocked);
     authReadyForNavRef.current = isReady;
     if (!isReady) return;
-
-    const uidKey = currentUser?.uid || currentUser?.email || 'active';
-    if (kokoroPreloadedUserRef.current !== uidKey) {
-      kokoroPreloadedUserRef.current = uidKey;
-      const runPreload = () => {
-        void preloadKokoroTts();
-      };
-      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-        (window as any).requestIdleCallback(runPreload, { timeout: 2500 });
-      } else {
-        setTimeout(runPreload, 800);
-      }
-    }
 
     const pending = consumePendingNotificationIntent();
     const fromLocation =
@@ -8708,21 +8692,21 @@ CRITICAL WEB GROUNDING DIRECTIVE:
 
                 return (
                   <>
-                    {/* ORION COPILOT BUTTON — GLOBAL FOR ALL ROLES */}
-                    {matchesFilter('Orion AI Copilot Assistant', 'orion ai copilot voice assistant 3d') && (
+                    {/* KREYLIS COPILOT BUTTON — GLOBAL FOR ALL ROLES */}
+                    {matchesFilter('Kreylis AI Copilot Assistant', 'kreylis orion ai copilot voice assistant 3d') && (
                       <div className="pb-1.5">
                         <button
                           type="button"
                           onClick={() => setIsJarvisActive(true)}
                           className="w-full flex items-center gap-3 px-3 py-2 rounded-xl font-medium text-xs text-slate-200 bg-slate-800/70 hover:bg-slate-800 border border-indigo-500/30 hover:border-indigo-400/60 transition-all cursor-pointer group shadow-sm"
-                          title="Open Orion AI Copilot & School Assistant"
+                          title="Open Kreylis AI Copilot & School Assistant"
                         >
                           <div className="w-5 h-5 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 group-hover:text-indigo-200 transition-colors shrink-0">
                             <Sparkles className="w-3.5 h-3.5" />
                           </div>
                           {sidebarOpen && (
                             <div className="flex items-center justify-between flex-1 min-w-0">
-                              <span className="truncate font-semibold text-slate-100">Orion AI</span>
+                              <span className="truncate font-semibold text-slate-100">Kreylis AI</span>
                               <span className="text-[10px] font-mono text-indigo-300/80 px-1.5 py-0.2 rounded bg-indigo-500/10 shrink-0">Copilot</span>
                             </div>
                           )}
@@ -9626,10 +9610,10 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                       className="group cursor-pointer bg-slate-900/50 backdrop-blur-xl border border-white/5 rounded-3xl p-5 sm:p-8 hover:bg-slate-800 transition-all hover:border-cyan-500/50 flex flex-col items-center justify-center text-center gap-4 relative overflow-hidden h-full"
                     >
                       <div className="w-16 h-16 sm:w-20 sm:h-20 bg-cyan-500/10 text-cyan-400 flex items-center justify-center rounded-2xl border border-cyan-500/20 group-hover:scale-105 transition-transform relative z-10">
-                        <VeylentraIcon name="orion" size="xl" />
+                        <VeylentraIcon name="kreylis" size="xl" />
                       </div>
                       <div className="relative z-10">
-                        <h3 className="text-lg sm:text-xl font-black text-white tracking-tight mb-2 uppercase">Orion Copilot</h3>
+                        <h3 className="text-lg sm:text-xl font-black text-white tracking-tight mb-2 uppercase">Kreylis Copilot</h3>
                         <p className="text-xs text-slate-500 max-w-[200px] mx-auto leading-relaxed">Activate the voice-command smart classroom AI assistant.</p>
                       </div>
                     </div>

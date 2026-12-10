@@ -2,20 +2,19 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * StudentOS — Kokoro-Only Neural Voice Engine (`kokoro-js`)
- * - Byte & Orion speak exclusively via on-device Kokoro-82M (`kokoro-js`)
- * - No browser fallback voices or remote TTS servers
- * - Dynamically maps each line's emotion mood to Kokoro voice & speed via `emotionEngine`
- * - Shows `"Getting my voice ready"` status while Kokoro initializes and speaks once ready
+ * StudentOS Unified Agent Voice Service (Byte & Kreylis)
+ * - Backed by agentVoiceService (0 MB SpeechSynthesis default + Phonon-TTS neural upgrade)
+ * - Supports real-time streaming, barge-in, English mood-adaptive voices
+ * - Completely free of Kokoro TTS / onnxruntime-web UI freezing
  */
 
 import {
-  getKokoroStatus,
-  preloadKokoroTts,
-  subscribeKokoroStatus,
-  synthesizeOnDeviceTts,
-  type KokoroLoadStatus,
-} from './onDeviceTts';
+  agentVoiceService,
+  parseMoodAndCleanText,
+  ENGLISH_VOICE_CATALOG,
+  type AgentVoiceMood,
+  type PhononVoiceId,
+} from './agentVoiceService';
 import {
   resolveEmotionForLine,
   type DetectEmotionOptions,
@@ -23,443 +22,183 @@ import {
   type EmotionProfile,
 } from './emotionEngine';
 
-export interface KokoroVoiceMeta {
+export interface VoiceMeta {
   id: string;
   name: string;
   locale: string;
   gender: 'Female' | 'Male';
   displayName: string;
-  language: 'hi' | 'en' | 'mixed';
+  language: 'en';
   accent: string;
   recommendedRole: string;
   sampleText: string;
 }
 
-export type EdgeVoiceMeta = KokoroVoiceMeta;
-export type EdgeVoiceOption = KokoroVoiceMeta;
+export type KokoroVoiceMeta = VoiceMeta;
+export type EdgeVoiceMeta = VoiceMeta;
+export type EdgeVoiceOption = VoiceMeta;
 
 export interface ByteVoicePreferences {
-  hindiVoiceId: string;
-  englishVoiceId: string;
+  voiceId: string;
   speed: number;
   autoSpeak: boolean;
-  preferredLanguage: 'en' | 'hi' | 'mixed';
   muted: boolean;
 }
 
 export type BytePlaybackState = 'idle' | 'loading' | 'speaking' | 'paused' | 'error';
 
-const PREFS_STORAGE_KEY = 'studentos_byte_voice_prefs';
-
-export const KOKORO_VOICE_CATALOG: KokoroVoiceMeta[] = [
-  {
-    id: 'af_bella',
-    name: 'Bella',
-    locale: 'en-US',
-    gender: 'Female',
-    displayName: 'Bella · Warm Greeting (Kokoro)',
-    language: 'en',
-    accent: 'Warm Natural English',
-    recommendedRole: 'Greeting & Byte Primary',
-    sampleText: 'Good morning! Welcome back to your focused learning workspace.',
-  },
-  {
-    id: 'af_sky',
-    name: 'Sky',
-    locale: 'en-US',
-    gender: 'Female',
-    displayName: 'Sky · Praise & Celebration (Kokoro)',
-    language: 'en',
-    accent: 'Bright Expressive English',
-    recommendedRole: 'Praise & Milestones',
-    sampleText: 'Awesome work! Your learning streak just climbed another day.',
-  },
-  {
-    id: 'am_adam',
-    name: 'Adam',
-    locale: 'en-US',
-    gender: 'Male',
-    displayName: 'Adam · Clear Reminder (Kokoro)',
-    language: 'en',
-    accent: 'Crisp Structured English',
-    recommendedRole: 'Daily Reminders & Orion Briefs',
-    sampleText: 'Here are the tasks and study sessions scheduled for your day.',
-  },
-  {
-    id: 'am_michael',
-    name: 'Michael',
-    locale: 'en-US',
-    gender: 'Male',
-    displayName: 'Michael · Serious Warning (Kokoro)',
-    language: 'en',
-    accent: 'Grounded Alert English',
-    recommendedRole: 'Overdue & Streak Warnings',
-    sampleText: 'Complete one real task today or your active study streak ends.',
-  },
-  {
-    id: 'bf_emma',
-    name: 'Emma',
-    locale: 'en-GB',
-    gender: 'Female',
-    displayName: 'Emma · Calm Explanation (Kokoro)',
-    language: 'en',
-    accent: 'Calm British English',
-    recommendedRole: 'Step-by-step Guidance & Stuck Support',
-    sampleText: 'Let us break this concept down calmly, one clear step at a time.',
-  },
-  {
-    id: 'hf_alpha',
-    name: 'Alpha',
-    locale: 'hi-IN',
-    gender: 'Female',
-    displayName: 'Alpha · Hindi Companion (Kokoro)',
-    language: 'hi',
-    accent: 'Hindi / Mixed Hinglish',
-    recommendedRole: 'Hindi Dialogue',
-    sampleText: 'नमस्ते! मैं बाइट हूँ, आपकी पढ़ाई में मदद करने के लिए तैयार।',
-  },
-];
-
-const VALID_KOKORO_VOICES = new Set(KOKORO_VOICE_CATALOG.map((v) => v.id));
-
-export const DEFAULT_VOICE_PREFERENCES: ByteVoicePreferences = {
-  hindiVoiceId: 'hf_alpha',
-  englishVoiceId: 'af_bella',
-  speed: 1.0,
-  autoSpeak: true,
-  preferredLanguage: 'mixed',
-  muted: false,
-};
-
 export interface ByteSpeakOptions {
+  mood?: EmotionMood;
   voiceId?: string;
   speed?: number;
-  mood?: EmotionMood;
-  emotionContext?: DetectEmotionOptions['context'];
   toneHint?: DetectEmotionOptions['toneHint'];
+  emotionContext?: string;
+  onEmotionChange?: (profile: EmotionProfile) => void;
   onStart?: () => void;
   onEnd?: () => void;
   onError?: (err: Error) => void;
-  onStatusMessage?: (message: string | null) => void;
-  onEmotionChange?: (profile: EmotionProfile) => void;
+  onStatusMessage?: (msg: string | null) => void;
 }
 
-class ByteVoiceService {
-  private currentAudio: HTMLAudioElement | null = null;
-  private currentObjectUrl: string | null = null;
-  private activeSpeakToken = 0;
-  private lastSpokenText = '';
-  private state: BytePlaybackState = 'idle';
-  private statusMessage: string | null = null;
+export const VOICE_CATALOG: VoiceMeta[] = ENGLISH_VOICE_CATALOG.map((v) => ({
+  id: v.id,
+  name: v.name,
+  locale: 'en-US',
+  gender: v.gender === 'male' ? 'Male' : 'Female',
+  displayName: `${v.name} (${v.description})`,
+  language: 'en',
+  accent: 'Natural English',
+  recommendedRole: v.mood,
+  sampleText: 'Welcome to your focused learning workspace.',
+}));
+
+export const KOKORO_VOICE_CATALOG = VOICE_CATALOG;
+
+class ByteVoiceServiceWrapper {
+  private subscribers = new Set<(state: BytePlaybackState) => void>();
+  private emotionSubscribers = new Set<(profile: EmotionProfile | null) => void>();
   private activeEmotion: EmotionProfile | null = null;
-  private listeners = new Set<(state: BytePlaybackState) => void>();
-  private statusListeners = new Set<(msg: string | null) => void>();
-  private emotionListeners = new Set<(profile: EmotionProfile | null) => void>();
-  private prefs: ByteVoicePreferences = { ...DEFAULT_VOICE_PREFERENCES };
+  private statusMessage: string | null = null;
+  private currentState: BytePlaybackState = 'idle';
 
   constructor() {
-    this.loadPreferences();
-    subscribeKokoroStatus((status: KokoroLoadStatus) => {
-      if (status === 'loading' && this.state === 'loading') {
-        this.setStatusMessage('Getting my voice ready');
-      } else if (status === 'ready' && this.statusMessage === 'Getting my voice ready') {
-        this.setStatusMessage(null);
+    agentVoiceService.subscribe(() => {
+      const isSpeaking = agentVoiceService.getIsSpeaking();
+      const isLoading = agentVoiceService.isModelLoading();
+      const nextState: BytePlaybackState = isSpeaking
+        ? 'speaking'
+        : isLoading
+        ? 'loading'
+        : 'idle';
+      if (nextState !== this.currentState) {
+        this.currentState = nextState;
+        this.subscribers.forEach((fn) => fn(nextState));
       }
     });
   }
 
-  public getPreferences(): ByteVoicePreferences {
-    return { ...this.prefs };
+  public subscribe(fn: (state: BytePlaybackState) => void): () => void {
+    this.subscribers.add(fn);
+    return () => this.subscribers.delete(fn);
   }
 
-  public updatePreferences(partial: Partial<ByteVoicePreferences>) {
-    this.prefs = { ...this.prefs, ...partial };
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(this.prefs));
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }
-
-  private loadPreferences() {
-    try {
-      if (typeof localStorage === 'undefined') return;
-      const stored = localStorage.getItem(PREFS_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        const hindiVoiceId = VALID_KOKORO_VOICES.has(parsed?.hindiVoiceId)
-          ? parsed.hindiVoiceId
-          : DEFAULT_VOICE_PREFERENCES.hindiVoiceId;
-        const englishVoiceId = VALID_KOKORO_VOICES.has(parsed?.englishVoiceId)
-          ? parsed.englishVoiceId
-          : DEFAULT_VOICE_PREFERENCES.englishVoiceId;
-        this.prefs = {
-          ...DEFAULT_VOICE_PREFERENCES,
-          ...parsed,
-          hindiVoiceId,
-          englishVoiceId,
-        };
-      }
-    } catch {
-      // ignore storage errors
-    }
+  public subscribeEmotion(fn: (profile: EmotionProfile | null) => void): () => void {
+    this.emotionSubscribers.add(fn);
+    return () => this.emotionSubscribers.delete(fn);
   }
 
   public getState(): BytePlaybackState {
-    return this.state;
-  }
-
-  public getStatusMessage(): string | null {
-    return this.statusMessage;
+    return this.currentState;
   }
 
   public getActiveEmotion(): EmotionProfile | null {
     return this.activeEmotion;
   }
 
-  public isFallbackActive(): boolean {
-    return false;
+  public getStatusMessage(): string | null {
+    return this.statusMessage;
   }
 
-  public subscribe(listener: (state: BytePlaybackState) => void): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  public isMuted(): boolean {
+    return agentVoiceService.isMuted();
   }
 
-  public subscribeStatusMessage(listener: (msg: string | null) => void): () => void {
-    this.statusListeners.add(listener);
-    return () => this.statusListeners.delete(listener);
-  }
-
-  public subscribeEmotion(listener: (profile: EmotionProfile | null) => void): () => void {
-    this.emotionListeners.add(listener);
-    return () => this.emotionListeners.delete(listener);
-  }
-
-  private setState(newState: BytePlaybackState) {
-    this.state = newState;
-    this.listeners.forEach((fn) => {
-      try {
-        fn(newState);
-      } catch {
-        // ignore listener error
-      }
-    });
-  }
-
-  private setStatusMessage(msg: string | null) {
-    this.statusMessage = msg;
-    this.statusListeners.forEach((fn) => {
-      try {
-        fn(msg);
-      } catch {
-        // ignore listener error
-      }
-    });
-  }
-
-  private setActiveEmotion(profile: EmotionProfile | null) {
-    this.activeEmotion = profile;
-    this.emotionListeners.forEach((fn) => {
-      try {
-        fn(profile);
-      } catch {
-        // ignore listener error
-      }
-    });
+  public setMuted(muted: boolean): void {
+    agentVoiceService.setMuted(muted);
   }
 
   public async preload(): Promise<boolean> {
-    return preloadKokoroTts();
-  }
-
-  public async getVoices(): Promise<KokoroVoiceMeta[]> {
-    return KOKORO_VOICE_CATALOG;
-  }
-
-  public async getAvailableVoices(): Promise<KokoroVoiceMeta[]> {
-    return KOKORO_VOICE_CATALOG;
-  }
-
-  public stop() {
-    this.activeSpeakToken += 1;
-
-    if (this.currentAudio) {
-      try {
-        this.currentAudio.pause();
-        this.currentAudio.currentTime = 0;
-        this.currentAudio.src = '';
-      } catch {
-        // ignore cleanup errors
-      }
-      this.currentAudio = null;
+    if (agentVoiceService.isHdVoiceEnabled()) {
+      await agentVoiceService.loadPhononModel();
+      return true;
     }
-
-    if (this.currentObjectUrl && this.currentObjectUrl.startsWith('blob:')) {
-      try {
-        URL.revokeObjectURL(this.currentObjectUrl);
-      } catch {
-        // ignore
-      }
-    }
-    this.currentObjectUrl = null;
-    this.setStatusMessage(null);
-    this.setActiveEmotion(null);
-    this.setState('idle');
+    return true;
   }
 
-  public pause() {
-    if (this.currentAudio && !this.currentAudio.paused) {
-      this.currentAudio.pause();
-      this.setState('paused');
-    }
+  public async getVoices(): Promise<VoiceMeta[]> {
+    return VOICE_CATALOG;
   }
 
-  public resume() {
-    if (this.currentAudio && this.currentAudio.paused) {
-      this.currentAudio
-        .play()
-        .then(() => {
-          this.setState('speaking');
-        })
-        .catch((err) => {
-          console.warn('[ByteVoice] Audio resume prevented:', err);
-        });
-    }
+  public async getAvailableVoices(): Promise<VoiceMeta[]> {
+    return VOICE_CATALOG;
   }
 
-  /**
-   * Speaks exclusively via Kokoro-82M using emotion-matched voice and speed.
-   * Always uses on-device neural synthesis without switching engines.
-   */
-  public async speak(text: string, options?: ByteSpeakOptions): Promise<boolean> {
-    const clean = (text || '').trim();
-    if (!clean) return false;
-    if (this.prefs.muted) return false;
+  public stop(): void {
+    agentVoiceService.stop();
+    this.currentState = 'idle';
+    this.statusMessage = null;
+    this.activeEmotion = null;
+    this.emotionSubscribers.forEach((fn) => fn(null));
+    this.subscribers.forEach((fn) => fn('idle'));
+  }
 
+  public pause(): void {
     this.stop();
-    const token = this.activeSpeakToken;
-    this.lastSpokenText = clean;
+  }
+
+  public resume(): void {
+    // No-op for streaming audio
+  }
+
+  public async speak(rawText: string, options?: ByteSpeakOptions): Promise<boolean> {
+    const { mood: parsedMood, cleanText } = parseMoodAndCleanText(rawText);
+    const clean = cleanText.trim();
+    if (!clean) return false;
+    if (this.isMuted()) return false;
 
     const emotion = resolveEmotionForLine(clean, {
-      explicitMood: options?.mood,
+      explicitMood: (parsedMood as any) || options?.mood,
       toneHint: options?.toneHint,
       context: options?.emotionContext,
       isSpeaking: true,
     });
 
-    this.setActiveEmotion(emotion);
+    this.activeEmotion = emotion;
+    this.emotionSubscribers.forEach((fn) => fn(emotion));
     options?.onEmotionChange?.(emotion);
 
-    const requestedVoice =
-      options?.voiceId && VALID_KOKORO_VOICES.has(options.voiceId)
-        ? options.voiceId
-        : emotion.voiceId;
+    const voiceOverride = (options?.voiceId as PhononVoiceId) || undefined;
 
-    const speed =
-      typeof options?.speed === 'number' && Number.isFinite(options.speed)
-        ? options.speed
-        : emotion.speed;
-
-    this.setState('loading');
-    if (getKokoroStatus() !== 'ready') {
-      this.setStatusMessage('Getting my voice ready');
-      options?.onStatusMessage?.('Getting my voice ready');
-    }
-
-    try {
-      const audioBlob = await synthesizeOnDeviceTts(clean, {
-        engine: 'kokoro',
-        voice: requestedVoice,
-        speed,
-      });
-
-      if (token !== this.activeSpeakToken) {
-        return false;
-      }
-
-      this.setStatusMessage(null);
-      options?.onStatusMessage?.(null);
-
-      if (!audioBlob) {
-        const err = new Error('Kokoro voice could not generate audio yet.');
-        this.setState('error');
-        options?.onError?.(err);
-        return false;
-      }
-
-      const objectUrl = URL.createObjectURL(audioBlob);
-      this.currentObjectUrl = objectUrl;
-
-      const audio = new Audio(objectUrl);
-      this.currentAudio = audio;
-      audio.playbackRate = 1.0;
-
-      return await new Promise<boolean>((resolve) => {
-        audio.onplay = () => {
-          if (token !== this.activeSpeakToken) return;
-          this.setState('speaking');
-          options?.onStart?.();
-        };
-
-        audio.onended = () => {
-          if (token !== this.activeSpeakToken) {
-            resolve(false);
-            return;
-          }
-          this.stop();
-          options?.onEnd?.();
-          resolve(true);
-        };
-
-        audio.onerror = () => {
-          const playError = new Error('Kokoro audio playback failed.');
-          console.error('[ByteVoice] Audio element playback failed for Kokoro blob.');
-          if (token === this.activeSpeakToken) {
-            this.stop();
-            this.setState('error');
-            options?.onError?.(playError);
-          }
-          resolve(false);
-        };
-
-        audio.play().catch((playErr) => {
-          const errObj = playErr instanceof Error ? playErr : new Error(String(playErr));
-          console.error('[ByteVoice] Kokoro audio playback rejected:', errObj);
-          if (token === this.activeSpeakToken) {
-            this.stop();
-            this.setState('error');
-            options?.onError?.(errObj);
-          }
-          resolve(false);
-        });
-      });
-    } catch (err) {
-      const errObj = err instanceof Error ? err : new Error(String(err));
-      console.error('[ByteVoice] Kokoro synthesis error:', errObj);
-      if (token === this.activeSpeakToken) {
-        this.setStatusMessage(null);
-        options?.onStatusMessage?.(null);
-        this.setState('error');
-        options?.onError?.(errObj);
-      }
-      return false;
-    }
-  }
-
-  public replay(options?: { speed?: number; onEnd?: () => void }) {
-    if (this.lastSpokenText) {
-      void this.speak(this.lastSpokenText, options);
-    }
-  }
-
-  public async previewVoice(voiceId: string, speed = 1.0): Promise<void> {
-    const catalog = await this.getVoices();
-    const voice = catalog.find((v) => v.id === voiceId) || catalog[0];
-    await this.speak(voice.sampleText, { voiceId: voice.id, speed });
+    return agentVoiceService.speak(rawText, {
+      agent: 'byte',
+      voiceOverride,
+      onStart: () => {
+        this.currentState = 'speaking';
+        this.subscribers.forEach((fn) => fn('speaking'));
+        options?.onStart?.();
+      },
+      onEnd: () => {
+        this.currentState = 'idle';
+        this.subscribers.forEach((fn) => fn('idle'));
+        options?.onEnd?.();
+      },
+      onError: (err) => {
+        this.currentState = 'error';
+        this.subscribers.forEach((fn) => fn('error'));
+        options?.onError?.(err instanceof Error ? err : new Error(String(err)));
+      },
+    });
   }
 }
 
-export const byteVoiceService = new ByteVoiceService();
+export const byteVoiceService = new ByteVoiceServiceWrapper();

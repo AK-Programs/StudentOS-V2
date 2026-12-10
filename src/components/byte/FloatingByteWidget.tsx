@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { soundService } from '../../lib/soundService';
 import { byteVoiceService } from '../../lib/byteVoiceService';
+import { useAgentVoice, VoiceUpgradePromptCard, AgentVoiceSelector } from '../../hooks/useAgentVoice';
 import {
   buildByteReminders,
   dismissByteReminder,
@@ -107,6 +108,8 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
   const [reminderVersion, setReminderVersion] = useState<number>(0);
   const [currentMood, setCurrentMood] = useState<Byte3DMood>('idle');
   const [voiceStatusMsg, setVoiceStatusMsg] = useState<string | null>(null);
+
+  const agentVoice = useAgentVoice({ agent: 'byte' });
   const [rewardToast, setRewardToast] = useState<string | null>(null);
   const prevCompletedTasksCount = useRef<number>(tasks.filter(t => t.completed).length);
 
@@ -282,29 +285,26 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
     if (!text || !voiceEnabled) return;
     try {
       setCurrentMood('speaking');
-      void byteVoiceService.speak(text, {
-        emotionContext: 'reminder',
-        onStatusMessage: (statusMsg) => setVoiceStatusMsg(statusMsg),
-        onEmotionChange: (profile) => setCurrentMood(profile.mood),
+      void agentVoice.speak(text, {
+        onStart: () => {
+          setVoiceStatusMsg(null);
+          setCurrentMood('speaking');
+        },
         onEnd: () => {
           setVoiceStatusMsg(null);
           setCurrentMood('idle');
         },
-        onError: (err) => {
+        onError: (err: any) => {
           setVoiceStatusMsg(null);
           setCurrentMood('idle');
-          showVoiceToast(err?.message || 'Getting my voice ready');
+          showVoiceToast(err?.message || 'Voice unavailable right now');
         },
-      }).catch((err) => {
-        setVoiceStatusMsg(null);
-        setCurrentMood('idle');
-        showVoiceToast(err?.message || 'Getting my voice ready');
       });
     } catch (e: any) {
       console.warn('[FloatingByte] Voice speak error:', e);
       setVoiceStatusMsg(null);
       setCurrentMood('idle');
-      showVoiceToast(e?.message || 'Getting my voice ready');
+      showVoiceToast(e?.message || 'Voice unavailable right now');
     }
   };
 
@@ -336,7 +336,7 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
     if (next && topReminder) {
       speakLine(topReminder.title);
     } else if (!next) {
-      byteVoiceService.stop();
+      agentVoice.stop();
       setCurrentMood('idle');
     }
   };
@@ -414,10 +414,17 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                       type="button"
                       onClick={() => onOpenByteOrionModal('select')}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-slate-800 transition-colors cursor-pointer"
-                      title="Voice & Byte / Orion Selector"
+                      title="Voice & Byte / Kreylis Selector"
                     >
                       <Mic className="w-3.5 h-3.5" />
                     </button>
+                    <AgentVoiceSelector
+                      agent="byte"
+                      userVoice={agentVoice.userVoice}
+                      onChange={agentVoice.setUserVoice}
+                      isHdEnabled={agentVoice.isHdEnabled}
+                      onToggleHd={agentVoice.setHdVoice}
+                    />
                   )}
                   <button
                     type="button"
@@ -441,6 +448,15 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                   </button>
                 </div>
               </div>
+
+              {agentVoice.showUpgradePrompt && (
+                <VoiceUpgradePromptCard
+                  agentName="Byte"
+                  onAccept={agentVoice.acceptUpgrade}
+                  onDecline={agentVoice.declineUpgrade}
+                  className="my-2"
+                />
+              )}
 
               {streakInfo.missedYesterday ? (
                 <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-[11px] font-semibold text-amber-200">
@@ -564,7 +580,7 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                   className="w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Mic className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Open Byte / Orion Assistant</span>
+                  <span>Open Byte / Kreylis Assistant</span>
                 </button>
               )}
             </motion.div>
@@ -617,7 +633,7 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                       />
                     </svg>
                     <span className="absolute -top-7 text-[10px] font-bold text-cyan-200 bg-slate-950/95 px-2.5 py-0.5 rounded-md border border-sky-500/40 whitespace-nowrap">
-                      Hold 3s for Byte / Orion
+                      Hold 3s for Byte / Kreylis
                     </span>
                   </div>
                 )}
