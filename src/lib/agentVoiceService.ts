@@ -185,10 +185,22 @@ export function resolveTargetVoice(
   return MOOD_VOICE_MAP[mood] || 'default';
 }
 
+export type AiVoiceSwitchState = 'off' | 'downloading' | 'on';
+
+export interface VoiceDownloadProgress {
+  file: string;
+  loaded: number;
+  total: number | null;
+  percent: number | null;
+  cached: boolean;
+}
+
 class AgentVoiceService {
   private phononInstance: PhononTTS | null = null;
   private isPhononLoading = false;
   private phononLoadPromise: Promise<PhononTTS | null> | null = null;
+  private downloadProgress: VoiceDownloadProgress | null = null;
+  private downloadError: string | null = null;
 
   private audioCtx: AudioContext | null = null;
   private analyserNode: AnalyserNode | null = null;
@@ -204,13 +216,7 @@ class AgentVoiceService {
   private subscribers = new Set<() => void>();
 
   constructor() {
-    if (typeof window !== 'undefined') {
-      // Check if user previously enabled HD voice
-      const hdStored = localStorage.getItem(STORAGE_KEY_VOICE_HD_ENABLED);
-      if (hdStored === 'true') {
-        void this.loadPhononModel();
-      }
-    }
+    // Keep Web Speech (0 MB) as default; never auto-download Phonon on login/startup.
   }
 
   public subscribe(cb: () => void): () => void {
@@ -244,17 +250,17 @@ class AgentVoiceService {
 
   public getOptInChoice(): 'accepted' | 'declined' | null {
     if (typeof window === 'undefined') return null;
-    return (localStorage.getItem(STORAGE_KEY_VOICE_OPT_IN) as any) || null;
+    return (localStorage.getItem(STORAGE_KEY_VOICE_OPT_IN) as 'accepted' | 'declined' | null) || null;
   }
 
   public setOptInChoice(choice: 'accepted' | 'declined'): void {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(STORAGE_KEY_VOICE_OPT_IN, choice);
-    if (choice === 'accepted') {
-      localStorage.setItem(STORAGE_KEY_VOICE_HD_ENABLED, 'true');
-      void this.loadPhononModel();
-    } else {
-      localStorage.setItem(STORAGE_KEY_VOICE_HD_ENABLED, 'false');
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_VOICE_OPT_IN, choice);
+      localStorage.setItem(STORAGE_KEY_VOICE_HD_ENABLED, choice === 'accepted' ? 'true' : 'false');
+    }
+    this.downloadError = null;
+    if (choice === 'declined') {
+      this.downloadProgress = null;
     }
     this.notify();
   }
@@ -265,13 +271,43 @@ class AgentVoiceService {
   }
 
   public setHdVoiceEnabled(enabled: boolean): void {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(STORAGE_KEY_VOICE_HD_ENABLED, enabled ? 'true' : 'false');
-    if (enabled) {
-      localStorage.setItem(STORAGE_KEY_VOICE_OPT_IN, 'accepted');
-      void this.loadPhononModel();
+    if (typeof window !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY_VOICE_HD_ENABLED, enabled ? 'true' : 'false');
+      if (enabled) {
+        localStorage.setItem(STORAGE_KEY_VOICE_OPT_IN, 'accepted');
+      }
+    }
+    this.downloadError = null;
+    if (!enabled) {
+      this.downloadProgress = null;
+      // Return cleanly to Web Speech if Phonon was active; never delete cached model.
+      if (this.activeStream || this.activeSources.length > 0) {
+        this.stop();
+      }
     }
     this.notify();
+  }
+
+  public getAiVoiceState(): AiVoiceSwitchState {
+    if (this.isPhononLoading) return 'downloading';
+    return this.isHdVoiceEnabled() ? 'on' : 'off';
+  }
+
+  public getDownloadProgress(): VoiceDownloadProgress | null {
+    return this.downloadProgress;
+  }
+
+  public getDownloadError(): string | null {
+    return this.downloadError;
+  }
+
+  public clearDownloadError(): void {
+    this.downloadError = null;
+    this.notify();
+  }
+
+  public hasLoadedPhonon(): boolean {
+    return Boolean(this.phononInstance);
   }
 
   public getUserVoice(agent: 'byte' | 'kreylis'): UserVoiceSelection {
@@ -300,31 +336,74 @@ class AgentVoiceService {
   }
 
   /**
-   * Loads the Phonon neural TTS model into browser cache.
+   * Loads the Phonon neural TTS model into browser cache on explicit user permission.
    */
-  public async loadPhononModel(): Promise<PhononTTS | null> {
-    if (this.phononInstance) return this.phononInstance;
+  public async loadPhononModel(
+    customLoader?: typeof PhononTTS.load
+  ): Promise<PhononTTS | null> {
+    if (this.phononInstance) {
+      this.downloadError = null;
+      this.isPhononLoading = false;
+      this.notify();
+      return this.phononInstance;
+    }
     if (this.phononLoadPromise) return this.phononLoadPromise;
-    if (typeof window === 'undefined') return null;
+    if (typeof window === 'undefined' && !customLoader) return null;
 
     this.isPhononLoading = true;
+    this.downloadError = null;
+    this.downloadProgress = {
+      file: 'weights',
+      loaded: 0,
+      total: null,
+      percent: null,
+      cached: false,
+    };
     this.notify();
+
+    const loader = customLoader || PhononTTS.load.bind(PhononTTS);
 
     this.phononLoadPromise = (async () => {
       try {
-        const instance = await PhononTTS.load({
+        const instance = await loader({
           lang: 'en',
           cache: true,
           quant: 'q8',
+          onProgress: (p) => {
+            const percent =
+              p.total && p.total > 0
+                ? Math.min(100, Math.round((p.loaded / p.total) * 100))
+                : null;
+            this.downloadProgress = {
+              file: p.file,
+              loaded: p.loaded,
+              total: p.total,
+              percent,
+              cached: Boolean(p.cached),
+            };
+            this.notify();
+          },
         });
         this.phononInstance = instance;
         this.isPhononLoading = false;
+        this.phononLoadPromise = null;
+        this.downloadProgress = null;
+        this.downloadError = null;
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(STORAGE_KEY_VOICE_HD_ENABLED, 'true');
+          localStorage.setItem(STORAGE_KEY_VOICE_OPT_IN, 'accepted');
+        }
         this.notify();
         return instance;
       } catch (err) {
-        console.warn('[AgentVoiceService] PhononTTS load failed, falling back to browser synthesis:', err);
+        console.warn('[AgentVoiceService] PhononTTS load failed, staying on Web Speech:', err);
         this.isPhononLoading = false;
         this.phononLoadPromise = null;
+        this.downloadProgress = null;
+        this.downloadError = 'Download failed. Try again.';
+        if (typeof window !== 'undefined') {
+          localStorage.setItem(STORAGE_KEY_VOICE_HD_ENABLED, 'false');
+        }
         this.notify();
         return null;
       }
@@ -476,7 +555,10 @@ class AgentVoiceService {
 
     if (useHd && phonon) {
       try {
-        return await this.speakWithPhonon(cleanText, targetVoiceId, options);
+        const played = await this.speakWithPhonon(cleanText, targetVoiceId, options);
+        if (played || this.activeAbortController?.signal.aborted) {
+          return played;
+        }
       } catch (err) {
         console.warn('[AgentVoiceService] Phonon streaming failed, falling back to speech synthesis:', err);
       }
@@ -530,6 +612,13 @@ class AgentVoiceService {
 
       await stream.done;
 
+      if (abortCtrl.signal.aborted) {
+        this.isSpeaking = false;
+        this.stopVisualizerLoop();
+        this.notify();
+        return false;
+      }
+
       // Wait until audio buffer finishes playing
       const remainingTimeMs = Math.max(0, (nextStartTime - ctx.currentTime) * 1000);
       await new Promise((r) => setTimeout(r, remainingTimeMs));
@@ -541,12 +630,15 @@ class AgentVoiceService {
       return true;
     } catch (err: any) {
       if (abortCtrl.signal.aborted) {
+        this.isSpeaking = false;
+        this.stopVisualizerLoop();
+        this.notify();
         return false;
       }
+      console.warn('[AgentVoiceService] Phonon playback error, falling back to Web Speech:', err);
       this.isSpeaking = false;
       this.stopVisualizerLoop();
       this.notify();
-      options?.onError?.(err);
       return false;
     }
   }
@@ -559,64 +651,80 @@ class AgentVoiceService {
     meta: VoiceMeta,
     options?: { onEnd?: () => void; onError?: (err: any) => void }
   ): Promise<boolean> {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
       this.isSpeaking = false;
+      this.stopVisualizerLoop();
       this.notify();
       return Promise.resolve(false);
     }
 
     return new Promise((resolve) => {
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'en-US';
-      utterance.pitch = meta.pitch;
-      utterance.rate = meta.rate;
+      try {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'en-US';
+        utterance.pitch = meta.pitch;
+        utterance.rate = meta.rate;
 
-      // Find closest native English voice
-      const voices = window.speechSynthesis.getVoices();
-      const englishVoices = voices.filter((v) => v.lang.startsWith('en'));
+        // Find closest native English voice
+        const voices = window.speechSynthesis.getVoices();
+        const englishVoices = voices.filter((v) => v.lang.startsWith('en'));
 
-      if (englishVoices.length > 0) {
-        if (meta.gender === 'male') {
-          const male = englishVoices.find((v) => /male|david|george|daniel/i.test(v.name));
-          if (male) utterance.voice = male;
-        } else if (meta.gender === 'female') {
-          const female = englishVoices.find((v) => /female|samantha|zira|karen|victoria/i.test(v.name));
-          if (female) utterance.voice = female;
-        } else {
-          utterance.voice = englishVoices[0];
+        if (englishVoices.length > 0) {
+          if (meta.gender === 'male') {
+            const male = englishVoices.find((v) => /male|david|george|daniel/i.test(v.name));
+            if (male) utterance.voice = male;
+          } else if (meta.gender === 'female') {
+            const female = englishVoices.find((v) => /female|samantha|zira|karen|victoria/i.test(v.name));
+            if (female) utterance.voice = female;
+          } else {
+            utterance.voice = englishVoices[0];
+          }
         }
-      }
 
-      // Simulate subtle audio level pulsing for visualizer
-      let tick = 0;
-      this.simulatedSpeechInterval = setInterval(() => {
-        tick++;
-        this.currentAudioLevel = 0.25 + 0.45 * Math.abs(Math.sin(tick * 0.4));
-        this.notify();
-      }, 100);
+        // Simulate subtle audio level pulsing for visualizer
+        let tick = 0;
+        this.simulatedSpeechInterval = setInterval(() => {
+          tick++;
+          this.currentAudioLevel = 0.25 + 0.45 * Math.abs(Math.sin(tick * 0.4));
+          this.notify();
+        }, 100);
 
-      utterance.onstart = () => {
-        this.isSpeaking = true;
-        this.notify();
-      };
+        utterance.onstart = () => {
+          this.isSpeaking = true;
+          this.notify();
+        };
 
-      utterance.onend = () => {
-        this.isSpeaking = false;
-        this.stopVisualizerLoop();
-        this.notify();
-        options?.onEnd?.();
-        resolve(true);
-      };
+        utterance.onend = () => {
+          this.isSpeaking = false;
+          this.stopVisualizerLoop();
+          this.notify();
+          options?.onEnd?.();
+          resolve(true);
+        };
 
-      utterance.onerror = (err) => {
+        utterance.onerror = (err: any) => {
+          const reason = String(err?.error || '');
+          this.isSpeaking = false;
+          this.stopVisualizerLoop();
+          this.notify();
+          if (reason !== 'interrupted' && reason !== 'canceled') {
+            options?.onError?.(err);
+          }
+          resolve(false);
+        };
+
+        window.speechSynthesis.speak(utterance);
+      } catch (err) {
         this.isSpeaking = false;
         this.stopVisualizerLoop();
         this.notify();
         options?.onError?.(err);
         resolve(false);
-      };
-
-      window.speechSynthesis.speak(utterance);
+      }
     });
   }
 }

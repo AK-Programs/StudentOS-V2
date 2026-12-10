@@ -41,6 +41,11 @@ import {
   CardSpotlight,
   BorderBeam
 } from './ui/animatedComponents';
+import {
+  useAgentVoice,
+  AiVoiceSwitch,
+  VoiceUpgradePromptCard,
+} from '../hooks/useAgentVoice';
 
 interface SoundSettingsModalProps {
   isOpen: boolean;
@@ -55,6 +60,7 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
     soundService.getPreferences()
   );
   const [playingKey, setPlayingKey] = useState<string | null>(null);
+  const agentVoice = useAgentVoice({ agent: 'byte' });
 
   useEffect(() => {
     if (isOpen) {
@@ -219,6 +225,26 @@ export const SoundSettingsModal: React.FC<SoundSettingsModalProps> = ({
                     {Math.round(preferences.volume * 100)}%
                   </span>
                 </div>
+              </div>
+
+              {/* AI Voice Opt-In Control */}
+              <div className="p-4 rounded-2xl bg-slate-800/70 border border-indigo-500/25 space-y-3">
+                <AiVoiceSwitch
+                  aiVoiceState={agentVoice.aiVoiceState}
+                  onToggle={agentVoice.toggleAiVoice}
+                  downloadProgress={agentVoice.downloadProgress}
+                  downloadError={agentVoice.downloadError}
+                />
+                {agentVoice.showUpgradePrompt && (
+                  <VoiceUpgradePromptCard
+                    agentName="Byte"
+                    onAccept={agentVoice.acceptUpgrade}
+                    onDecline={agentVoice.declineUpgrade}
+                    isDownloading={agentVoice.isModelLoading}
+                    downloadProgress={agentVoice.downloadProgress}
+                    downloadError={agentVoice.downloadError}
+                  />
+                )}
               </div>
 
               {/* 8 Pixabay Sound Effects Catalog */}

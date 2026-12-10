@@ -128,6 +128,9 @@ export default defineConfig(() => {
     optimizeDeps: {
       exclude: ['phonon-tts'],
     },
+    worker: {
+      format: 'es',
+    },
     build: {
       chunkSizeWarningLimit: 4000,
     },

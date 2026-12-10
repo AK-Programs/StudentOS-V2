@@ -28,7 +28,11 @@ import {
 } from 'lucide-react';
 import { soundService } from '../../lib/soundService';
 import { byteVoiceService } from '../../lib/byteVoiceService';
-import { useAgentVoice, VoiceUpgradePromptCard, AgentVoiceSelector } from '../../hooks/useAgentVoice';
+import {
+  useAgentVoice,
+  VoiceUpgradePromptCard,
+  AiVoiceSwitch,
+} from '../../hooks/useAgentVoice';
 import {
   buildByteReminders,
   dismissByteReminder,
@@ -106,7 +110,7 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
     streakInfo.streakState === 'recovery_available';
 
   const [reminderVersion, setReminderVersion] = useState<number>(0);
-  const [currentMood, setCurrentMood] = useState<Byte3DMood>('idle');
+  const [currentMood, setCurrentMood] = useState<Byte3DMood | EmotionMood>('idle');
   const [voiceStatusMsg, setVoiceStatusMsg] = useState<string | null>(null);
 
   const agentVoice = useAgentVoice({ agent: 'byte' });
@@ -333,9 +337,12 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
     } catch {
       // ignore
     }
-    if (next && topReminder) {
-      speakLine(topReminder.title);
-    } else if (!next) {
+    if (next) {
+      agentVoice.maybePromptOnFirstVoiceTap();
+      if (topReminder) {
+        speakLine(topReminder.title);
+      }
+    } else {
       agentVoice.stop();
       setCurrentMood('idle');
     }
@@ -418,13 +425,6 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                     >
                       <Mic className="w-3.5 h-3.5" />
                     </button>
-                    <AgentVoiceSelector
-                      agent="byte"
-                      userVoice={agentVoice.userVoice}
-                      onChange={agentVoice.setUserVoice}
-                      isHdEnabled={agentVoice.isHdEnabled}
-                      onToggleHd={agentVoice.setHdVoice}
-                    />
                   )}
                   <button
                     type="button"
@@ -449,12 +449,26 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                 </div>
               </div>
 
+              {/* Byte Voice Control: AI Voice Switch (Off | Downloading | On) */}
+              <div className="rounded-xl border border-slate-800/90 bg-slate-900/75 px-3 py-2">
+                <AiVoiceSwitch
+                  compact
+                  aiVoiceState={agentVoice.aiVoiceState}
+                  onToggle={agentVoice.toggleAiVoice}
+                  downloadProgress={agentVoice.downloadProgress}
+                  downloadError={agentVoice.downloadError}
+                />
+              </div>
+
               {agentVoice.showUpgradePrompt && (
                 <VoiceUpgradePromptCard
                   agentName="Byte"
                   onAccept={agentVoice.acceptUpgrade}
                   onDecline={agentVoice.declineUpgrade}
-                  className="my-2"
+                  isDownloading={agentVoice.isModelLoading}
+                  downloadProgress={agentVoice.downloadProgress}
+                  downloadError={agentVoice.downloadError}
+                  className="my-1"
                 />
               )}
 

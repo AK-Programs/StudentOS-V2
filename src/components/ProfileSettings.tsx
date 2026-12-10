@@ -4,7 +4,8 @@ import {
   Camera, Check, AlertCircle, Save, ExternalLink, Plus, Trash2, 
   RefreshCw, Lock, Mail, Phone, ShieldAlert, Monitor, CheckCircle2, ChevronRight,
   BellRing,
-  Send
+  Send,
+  Volume2
 } from 'lucide-react';
 import { UserProfile, ProfileFrameStyle } from '../types';
 import { saveSupabaseUserProfile } from '../lib/supabaseUsers';
@@ -32,8 +33,24 @@ import { ProfileBannerBackdrop, ProfileCosmeticAvatar } from './winter/ProfileCo
 import { WinterCosmeticsStudioSection } from './winter/WinterCosmeticsStudioSection';
 import { SnowflakeVector } from './winter/WinterArtwork';
 import { getWinterBannerVisual, getWinterBorderVisual } from '../lib/winterCosmetics';
+import {
+  useAgentVoice,
+  AiVoiceSwitch,
+  VoiceUpgradePromptCard,
+} from '../hooks/useAgentVoice';
+import {
+  ENGLISH_VOICE_CATALOG,
+  type UserVoiceSelection,
+} from '../lib/agentVoiceService';
 
-export type SettingsSubSection = 'customization' | 'info' | 'theme' | 'verification' | 'environment' | 'notifications';
+export type SettingsSubSection =
+  | 'customization'
+  | 'info'
+  | 'theme'
+  | 'verification'
+  | 'environment'
+  | 'notifications'
+  | 'voice';
 
 interface ProfileSettingsProps {
   currentUser: UserProfile;
@@ -60,6 +77,7 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({
   onProfileUpdated
 }) => {
   const [activeSection, setActiveSection] = useState<SettingsSubSection>(initialSubSection);
+  const agentVoice = useAgentVoice({ agent: 'byte' });
 
   // Environment detection
   const env = useAppEnvironment();
@@ -627,6 +645,24 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({
                     badge: enableWebPush ? 'Active' : undefined,
                     badgeColor: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30',
                     description: 'VAPID Web Push, sounds and mentions' 
+                  },
+                  {
+                    id: 'voice',
+                    label: 'Voice & AI Audio',
+                    icon: <Volume2 className="w-4 h-4" />,
+                    badge:
+                      agentVoice.aiVoiceState === 'downloading'
+                        ? 'Downloading'
+                        : agentVoice.aiVoiceState === 'on'
+                        ? 'On'
+                        : 'Off',
+                    badgeColor:
+                      agentVoice.aiVoiceState === 'on'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                        : agentVoice.aiVoiceState === 'downloading'
+                        ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                        : 'bg-white/10 text-slate-300 border border-white/15',
+                    description: 'AI voice download, Web Speech default & voice style'
                   }
                 ]}
                 selectedId={activeSection}
@@ -1849,6 +1885,114 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({
               >
                 <span aria-hidden="true" className="uiverse-switch-thumb" />
               </button>
+            </div>
+
+            {/* Quick Voice & AI Audio Switch Card inside Preferences */}
+            <div className="p-4 rounded-2xl bg-slate-900/75 border border-indigo-500/25 space-y-3">
+              <AiVoiceSwitch
+                aiVoiceState={agentVoice.aiVoiceState}
+                onToggle={agentVoice.toggleAiVoice}
+                downloadProgress={agentVoice.downloadProgress}
+                downloadError={agentVoice.downloadError}
+              />
+              {agentVoice.showUpgradePrompt && (
+                <VoiceUpgradePromptCard
+                  agentName="Byte"
+                  onAccept={agentVoice.acceptUpgrade}
+                  onDecline={agentVoice.declineUpgrade}
+                  isDownloading={agentVoice.isModelLoading}
+                  downloadProgress={agentVoice.downloadProgress}
+                  downloadError={agentVoice.downloadError}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 7. VOICE & AI AUDIO                                                       */}
+      {/* ========================================================================= */}
+      {activeSection === 'voice' && (
+        <div className="smart-glass p-4 sm:p-6 md:p-8 rounded-2xl sm:rounded-3xl space-y-6 animate-fadeIn">
+          <div className="space-y-1">
+            <h3 className="text-lg font-black font-display text-white">
+              Voice &amp; AI Audio
+            </h3>
+            <p className="text-xs text-slate-400">
+              Byte and Kreylis use built-in Web Speech by default (0 MB). You can turn on the on-device AI voice anytime.
+            </p>
+          </div>
+
+          <div className="p-5 rounded-2xl bg-slate-900/75 border border-indigo-500/30 space-y-4">
+            <AiVoiceSwitch
+              aiVoiceState={agentVoice.aiVoiceState}
+              onToggle={agentVoice.toggleAiVoice}
+              downloadProgress={agentVoice.downloadProgress}
+              downloadError={agentVoice.downloadError}
+            />
+
+            {agentVoice.showUpgradePrompt && (
+              <VoiceUpgradePromptCard
+                agentName="Byte"
+                onAccept={agentVoice.acceptUpgrade}
+                onDecline={agentVoice.declineUpgrade}
+                isDownloading={agentVoice.isModelLoading}
+                downloadProgress={agentVoice.downloadProgress}
+                downloadError={agentVoice.downloadError}
+              />
+            )}
+          </div>
+
+          <div className="p-5 rounded-2xl bg-slate-900/60 border border-white/10 space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <h4 className="text-sm font-bold text-white">Byte Voice Style</h4>
+                <p className="text-xs text-slate-400">
+                  Choose automatic mood-adaptive selection or a specific English voice.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void agentVoice.speak('Hello! Your study schedule is ready.');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/35 text-xs font-semibold text-indigo-200 transition-colors cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Test Voice</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => agentVoice.setUserVoice('auto')}
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  agentVoice.userVoice === 'auto'
+                    ? 'bg-indigo-600/25 border-indigo-400 text-white'
+                    : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-white/25'
+                }`}
+              >
+                <div className="text-xs font-bold">Auto (Mood-Adaptive)</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">Matches voice to message mood</div>
+              </button>
+
+              {ENGLISH_VOICE_CATALOG.map((voice) => (
+                <button
+                  key={voice.id}
+                  type="button"
+                  onClick={() => agentVoice.setUserVoice(voice.id as UserVoiceSelection)}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                    agentVoice.userVoice === voice.id
+                      ? 'bg-indigo-600/25 border-indigo-400 text-white'
+                      : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  <div className="text-xs font-bold">{voice.name}</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">{voice.description}</div>
+                </button>
+              ))}
             </div>
           </div>
         </div>

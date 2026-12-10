@@ -212,9 +212,6 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [searchStudentTerm, setSearchStudentTerm] = useState<string>('');
 
-  const recognitionRef = useRef<any>(null);
-  const shouldListenRef = useRef(false);
-
   const triggerNavTransition = (title: string, tab: string) => {
     setNavigatingTransition({ title, tab });
     setTimeout(() => {
@@ -270,65 +267,6 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   useEffect(() => {
     streamEndRef.current?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'end' });
   }, [turns, orionProgress, pendingClarification, pendingConfirmation, reducedMotion]);
-
-  // Speech recognition setup
-  useEffect(() => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition ||
-      (window as any).webkitSpeechRecognition ||
-      (window as any).msSpeechRecognition;
-    if (!SpeechRecognition) return;
-
-    const rec = new SpeechRecognition();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = 'en-US';
-
-    rec.onstart = () => {
-      setIsListening(true);
-      shouldListenRef.current = true;
-      setDiagnosticError(null);
-    };
-
-    rec.onresult = (event: any) => {
-      let interim = '';
-      let finalStr = '';
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        if (event.results[i].isFinal) {
-          finalStr += event.results[i][0].transcript;
-        } else {
-          interim += event.results[i][0].transcript;
-        }
-      }
-      const text = finalStr || interim;
-      if (text) setCommandText(text);
-    };
-
-    rec.onerror = (err: any) => {
-      if (err.error === 'no-speech') return;
-      shouldListenRef.current = false;
-      setIsListening(false);
-      setDiagnosticError({ name: err.error || 'SpeechError', message: String(err.message || err.error || 'Speech recognition error') });
-      if (err.error === 'not-allowed') {
-        showNotification('Microphone access blocked. Check browser permissions.');
-      }
-    };
-
-    rec.onend = () => {
-      if (shouldListenRef.current) {
-        try {
-          rec.start();
-        } catch {
-          setIsListening(false);
-          shouldListenRef.current = false;
-        }
-      } else {
-        setIsListening(false);
-      }
-    };
-
-    recognitionRef.current = rec;
-  }, []);
 
   // Auto-run initialQuery
   const lastInitialQueryRef = useRef<string>('');
@@ -1347,6 +1285,7 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
             userVoice={agentVoice.userVoice}
             onChange={agentVoice.setUserVoice}
             isHdEnabled={agentVoice.isHdEnabled}
+            aiVoiceState={agentVoice.aiVoiceState}
             onToggleHd={agentVoice.setHdVoice}
             className="hidden sm:inline-block shrink-0"
           />
@@ -2349,6 +2288,9 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
           agentName="Kreylis"
           onAccept={agentVoice.acceptUpgrade}
           onDecline={agentVoice.declineUpgrade}
+          isDownloading={agentVoice.isModelLoading}
+          downloadProgress={agentVoice.downloadProgress}
+          downloadError={agentVoice.downloadError}
           className="mx-4 sm:mx-6 mb-2 shrink-0"
         />
       )}
