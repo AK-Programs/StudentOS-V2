@@ -69,23 +69,38 @@ async function runTests() {
   // 3. Mood to Voice Mapping (Auto Mood-Adaptive)
   assert.equal(resolveTargetVoice('auto', 'calm'), 'easton');
   assert.equal(resolveTargetVoice('auto', 'excited'), 'zoey');
-  assert.equal(resolveTargetVoice('auto', 'encouraging'), 'harper');
-  assert.equal(resolveTargetVoice('auto', 'curious'), 'freya');
-  assert.equal(resolveTargetVoice('auto', 'serious'), 'azelma');
-  assert.equal(resolveTargetVoice('auto', 'alert'), 'maeve');
+  assert.equal(resolveTargetVoice('auto', 'encouraging'), 'trevor');
+  assert.equal(resolveTargetVoice('auto', 'curious'), 'alfie');
+  assert.equal(resolveTargetVoice('auto', 'serious'), 'russell');
+  assert.equal(resolveTargetVoice('auto', 'alert'), 'spencer');
 
   // Locked voices
   assert.equal(resolveTargetVoice('zoey', 'calm'), 'zoey');
   assert.equal(resolveTargetVoice('easton', 'alert'), 'easton');
 
   // 4. English-only voice catalog & wrapper compatibility
-  assert.equal(ENGLISH_VOICE_CATALOG.length, 7);
+  assert.equal(ENGLISH_VOICE_CATALOG.length, 14);
   const voiceIds = ENGLISH_VOICE_CATALOG.map((v) => v.id);
   assert.deepEqual(
     voiceIds.sort(),
-    ['azelma', 'default', 'easton', 'freya', 'harper', 'maeve', 'zoey'].sort()
+    [
+      'azelma',
+      'default',
+      'easton',
+      'micah',
+      'trevor',
+      'russell',
+      'alfie',
+      'hugh',
+      'edwin',
+      'spencer',
+      'freya',
+      'harper',
+      'maeve',
+      'zoey',
+    ].sort()
   );
-  assert.equal(VOICE_CATALOG.length, 7);
+  assert.equal(VOICE_CATALOG.length, 14);
   assert.equal(byteVoiceService.getState(), 'idle');
   assert.equal(typeof byteVoiceService.subscribeStatusMessage, 'function');
   assert.equal(typeof byteVoiceService.getPreferences, 'function');

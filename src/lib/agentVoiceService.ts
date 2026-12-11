@@ -25,6 +25,13 @@ export type AgentVoiceMood =
 export type PhononVoiceId =
   | 'default'
   | 'easton'
+  | 'micah'
+  | 'trevor'
+  | 'russell'
+  | 'alfie'
+  | 'hugh'
+  | 'edwin'
+  | 'spencer'
   | 'zoey'
   | 'harper'
   | 'maeve'
@@ -39,6 +46,7 @@ export interface VoiceMeta {
   mood: AgentVoiceMood;
   description: string;
   gender: 'female' | 'male' | 'neutral';
+  accent: 'American' | 'British' | 'Neutral';
   pitch: number;
   rate: number;
 }
@@ -50,6 +58,7 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     mood: 'calm',
     description: 'Balanced clear educational tone',
     gender: 'neutral',
+    accent: 'Neutral',
     pitch: 1.0,
     rate: 1.0,
   },
@@ -57,10 +66,81 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     id: 'easton',
     name: 'Easton',
     mood: 'calm',
-    description: 'Calm, grounded & composed explanation',
+    description: 'Calm, grounded & composed American explanation',
     gender: 'male',
+    accent: 'American',
     pitch: 0.95,
     rate: 0.95,
+  },
+  {
+    id: 'micah',
+    name: 'Micah',
+    mood: 'calm',
+    description: 'Deep, steady American male voice for focus',
+    gender: 'male',
+    accent: 'American',
+    pitch: 0.9,
+    rate: 0.92,
+  },
+  {
+    id: 'trevor',
+    name: 'Trevor',
+    mood: 'encouraging',
+    description: 'Warm, coaching British male voice for study tips',
+    gender: 'male',
+    accent: 'British',
+    pitch: 0.98,
+    rate: 0.98,
+  },
+  {
+    id: 'russell',
+    name: 'Russell',
+    mood: 'serious',
+    description: 'Authoritative American male voice for reminders',
+    gender: 'male',
+    accent: 'American',
+    pitch: 0.92,
+    rate: 0.95,
+  },
+  {
+    id: 'alfie',
+    name: 'Alfie',
+    mood: 'curious',
+    description: 'Enthusiastic British male voice for scientific inquiry',
+    gender: 'male',
+    accent: 'British',
+    pitch: 1.05,
+    rate: 1.02,
+  },
+  {
+    id: 'hugh',
+    name: 'Hugh',
+    mood: 'calm',
+    description: 'Sophisticated British male narrator tone',
+    gender: 'male',
+    accent: 'British',
+    pitch: 0.94,
+    rate: 0.96,
+  },
+  {
+    id: 'edwin',
+    name: 'Edwin',
+    mood: 'encouraging',
+    description: 'Encouraging American male mentor tone',
+    gender: 'male',
+    accent: 'American',
+    pitch: 0.97,
+    rate: 0.98,
+  },
+  {
+    id: 'spencer',
+    name: 'Spencer',
+    mood: 'alert',
+    description: 'Firm, decisive British male voice for urgent alerts',
+    gender: 'male',
+    accent: 'British',
+    pitch: 0.95,
+    rate: 1.02,
   },
   {
     id: 'zoey',
@@ -68,6 +148,7 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     mood: 'excited',
     description: 'Bright, joyful & celebratory praise',
     gender: 'female',
+    accent: 'American',
     pitch: 1.15,
     rate: 1.05,
   },
@@ -77,6 +158,7 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     mood: 'encouraging',
     description: 'Warm, empathetic & motivational guidance',
     gender: 'female',
+    accent: 'American',
     pitch: 1.0,
     rate: 1.0,
   },
@@ -86,6 +168,7 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     mood: 'alert',
     description: 'Sharp, urgent & clear warning delivery',
     gender: 'female',
+    accent: 'British',
     pitch: 1.05,
     rate: 1.1,
   },
@@ -95,6 +178,7 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     mood: 'curious',
     description: 'Inquisitive, thoughtful & engaging inquiry',
     gender: 'female',
+    accent: 'British',
     pitch: 1.1,
     rate: 1.0,
   },
@@ -104,6 +188,7 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     mood: 'serious',
     description: 'Firm, authoritative & disciplined instruction',
     gender: 'female',
+    accent: 'British',
     pitch: 0.88,
     rate: 0.92,
   },
@@ -112,10 +197,10 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
 export const MOOD_VOICE_MAP: Record<AgentVoiceMood, PhononVoiceId> = {
   calm: 'easton',
   excited: 'zoey',
-  encouraging: 'harper',
-  curious: 'freya',
-  serious: 'azelma',
-  alert: 'maeve',
+  encouraging: 'trevor',
+  curious: 'alfie',
+  serious: 'russell',
+  alert: 'spencer',
 };
 
 // Storage Keys
@@ -343,6 +428,7 @@ class AgentVoiceService {
   ): Promise<PhononTTS | null> {
     if (this.phononInstance) {
       this.downloadError = null;
+      this.downloadProgress = null;
       this.isPhononLoading = false;
       this.notify();
       return this.phononInstance;
@@ -370,17 +456,22 @@ class AgentVoiceService {
           cache: true,
           quant: 'q8',
           onProgress: (p) => {
-            const percent =
-              p.total && p.total > 0
-                ? Math.min(100, Math.round((p.loaded / p.total) * 100))
-                : null;
-            this.downloadProgress = {
-              file: p.file,
-              loaded: p.loaded,
-              total: p.total,
-              percent,
-              cached: Boolean(p.cached),
-            };
+            // If the model files came from browser cache, cached is true and loaded equals total (or total is known)
+            if (p.cached || (p.total != null && p.loaded >= p.total)) {
+              this.downloadProgress = null;
+            } else {
+              const percent =
+                p.total && p.total > 0
+                  ? Math.min(100, Math.round((p.loaded / p.total) * 100))
+                  : null;
+              this.downloadProgress = {
+                file: p.file,
+                loaded: p.loaded,
+                total: p.total,
+                percent,
+                cached: Boolean(p.cached),
+              };
+            }
             this.notify();
           },
         });

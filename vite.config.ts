@@ -129,7 +129,7 @@ export default defineConfig(() => {
       exclude: ['phonon-tts'],
     },
     worker: {
-      format: 'es',
+      format: 'es' as any,
     },
     build: {
       chunkSizeWarningLimit: 4000,
