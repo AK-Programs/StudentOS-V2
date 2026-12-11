@@ -374,11 +374,17 @@ class AgentVoiceService {
   }
 
   public getAiVoiceState(): AiVoiceSwitchState {
+    if (this.phononInstance) {
+      this.isPhononLoading = false;
+      this.downloadProgress = null;
+      return this.isHdVoiceEnabled() ? 'on' : 'off';
+    }
     if (this.isPhononLoading) return 'downloading';
     return this.isHdVoiceEnabled() ? 'on' : 'off';
   }
 
   public getDownloadProgress(): VoiceDownloadProgress | null {
+    if (this.phononInstance) return null;
     return this.downloadProgress;
   }
 
@@ -409,6 +415,7 @@ class AgentVoiceService {
   }
 
   public isModelLoading(): boolean {
+    if (this.phononInstance) return false;
     return this.isPhononLoading;
   }
 
@@ -456,9 +463,9 @@ class AgentVoiceService {
           cache: true,
           quant: 'q8',
           onProgress: (p) => {
-            // If the model files came from browser cache, cached is true and loaded equals total (or total is known)
             if (p.cached || (p.total != null && p.loaded >= p.total)) {
               this.downloadProgress = null;
+              this.isPhononLoading = false;
             } else {
               const percent =
                 p.total && p.total > 0
