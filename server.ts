@@ -38,7 +38,7 @@ import { generateMermaidDiagram, generateSvgDiagram, generateCanvasElements } fr
 import { detectWebSearchIntent, performControlledWebSearch, WebSearchSource } from './server/webSearchEngine';
 import { generateClassroomSvgVisual, generateEducational3DScene, sanitizeEducationalSvg } from './server/whiteboardVisualEngine';
 import { executeWhiteboardSelectionAction } from './server/whiteboardSelectionEngine';
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import {
   fetchAuthoritativeSecurity,
   persistSecurityState,
