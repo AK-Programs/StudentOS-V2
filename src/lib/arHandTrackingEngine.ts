@@ -357,7 +357,7 @@ export class ArLandmarkGestureClassifier {
     this.transformState = 'locked';
     this.lockHoldFrames = 0;
     this.unlockHoldFrames = 0;
-    this.lockCooldownUntil = nowTs + 900;
+    this.lockCooldownUntil = nowTs + 400;
     this.prevTwoHandDist = null;
     this.prevTwoHandAngle = null;
     this.prevTwoHandMidX = null;
@@ -369,7 +369,7 @@ export class ArLandmarkGestureClassifier {
     this.transformState = 'idle';
     this.lockHoldFrames = 0;
     this.unlockHoldFrames = 0;
-    this.lockCooldownUntil = nowTs + 900;
+    this.lockCooldownUntil = nowTs + 400;
     this.prevTwoHandDist = null;
     this.prevTwoHandAngle = null;
     this.prevTwoHandMidX = null;

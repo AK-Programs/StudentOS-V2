@@ -153,8 +153,9 @@ function runUpgradeTests() {
   });
   assert.equal(returnSnap.transformLocked, true, 'Transform lock must persist after hands return');
 
-  // Deliberate unlock gesture: hold both open palms for >= 14 frames
-  for (let i = 0; i < 16; i++) {
+  // Deliberate unlock gesture after debounce cooldown: hold both open palms cleanly
+  ts += 450;
+  for (let i = 0; i < 12; i++) {
     ts += 33;
     lastSnap = classifier.processHands({
       rawHands: [

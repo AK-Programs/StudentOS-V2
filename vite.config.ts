@@ -1,4 +1,3 @@
-import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
@@ -119,7 +118,7 @@ function localWasmAssetsPlugin(): Plugin {
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss(), localWasmAssetsPlugin()],
+    plugins: [react(), localWasmAssetsPlugin()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

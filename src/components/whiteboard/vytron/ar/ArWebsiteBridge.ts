@@ -111,7 +111,7 @@ export function dispatchHoverToIframe(
     if (lastHoveredRef.current && lastHoveredRef.current !== nextTarget) {
       try {
         lastHoveredRef.current.dispatchEvent(
-          new iframeWin.MouseEvent('mouseout', { bubbles: true, cancelable: true, clientX: localX, clientY: localY })
+          new MouseEvent('mouseout', { bubbles: true, cancelable: true, clientX: localX, clientY: localY })
         );
       } catch {
         // Ignore detached target
@@ -121,11 +121,11 @@ export function dispatchHoverToIframe(
     if (nextTarget) {
       if (lastHoveredRef.current !== nextTarget) {
         nextTarget.dispatchEvent(
-          new iframeWin.MouseEvent('mouseover', { bubbles: true, cancelable: true, clientX: localX, clientY: localY })
+          new MouseEvent('mouseover', { bubbles: true, cancelable: true, clientX: localX, clientY: localY })
         );
       }
       nextTarget.dispatchEvent(
-        new iframeWin.MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: localX, clientY: localY })
+        new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: localX, clientY: localY })
       );
     }
     lastHoveredRef.current = nextTarget;
@@ -160,7 +160,7 @@ export function activateRealElement(
       dispatchNativeTextValue(target, String(Number(snapped.toFixed(4))));
     }
 
-    const commonOpts = {
+    const commonOpts: MouseEventInit = {
       bubbles: true,
       cancelable: true,
       view: iframeWin,
@@ -169,16 +169,16 @@ export function activateRealElement(
       button: 0,
     };
 
-    target.dispatchEvent(new iframeWin.MouseEvent('pointerdown', commonOpts));
-    target.dispatchEvent(new iframeWin.MouseEvent('mousedown', commonOpts));
+    target.dispatchEvent(new MouseEvent('pointerdown', commonOpts));
+    target.dispatchEvent(new MouseEvent('mousedown', commonOpts));
     target.focus?.();
-    target.dispatchEvent(new iframeWin.MouseEvent('pointerup', commonOpts));
-    target.dispatchEvent(new iframeWin.MouseEvent('mouseup', commonOpts));
+    target.dispatchEvent(new MouseEvent('pointerup', commonOpts));
+    target.dispatchEvent(new MouseEvent('mouseup', commonOpts));
 
     if (typeof target.click === 'function') {
       target.click();
     } else {
-      target.dispatchEvent(new iframeWin.MouseEvent('click', commonOpts));
+      target.dispatchEvent(new MouseEvent('click', commonOpts));
     }
 
     if (hit.isEditable) {
