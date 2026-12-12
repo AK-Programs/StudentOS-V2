@@ -202,6 +202,33 @@ const GESTURE_GUIDE_ITEMS: GestureGuideItem[] = [
       </svg>
     ),
   },
+  {
+    id: 'both_fists_lock',
+    name: 'Both Closed Fists (Transform Lock)',
+    action: 'Lock the exact scale, rotation, and position of 3D models or Website window',
+    posture: 'Show both hands and close BOTH hands into fists simultaneously.',
+    movement: 'Hold briefly until the amber Lock confirmation completes (~0.25s). Persists even when hands leave!',
+    svg: (
+      <svg viewBox="0 0 80 80" className="w-14 h-14">
+        <circle cx="40" cy="40" r="34" fill="#0f172a" stroke="#f59e0b" strokeWidth="1.5" />
+        <rect x="20" y="34" width="16" height="18" rx="5" fill="#f59e0b" fillOpacity="0.3" stroke="#f59e0b" strokeWidth="2.5" />
+        <rect x="44" y="34" width="16" height="18" rx="5" fill="#f59e0b" fillOpacity="0.3" stroke="#f59e0b" strokeWidth="2.5" />
+      </svg>
+    ),
+  },
+  {
+    id: 'both_palms_unlock',
+    name: 'Both Open Palms (Explicit Unlock)',
+    action: 'Deliberately unlock a locked transform without accidental automatic unlocking',
+    posture: 'Extend ALL fingers on BOTH open hands toward the camera.',
+    movement: 'Hold steadily (~0.35s) or tap the Unlock button on screen.',
+    svg: (
+      <svg viewBox="0 0 80 80" className="w-14 h-14">
+        <circle cx="40" cy="40" r="34" fill="#0f172a" stroke="#10b981" strokeWidth="1.5" />
+        <path d="M22 50 V30 M28 50 V26 M34 50 V30 M46 50 V30 M52 50 V26 M58 50 V30" stroke="#10b981" strokeWidth="2.6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
 ];
 
 interface CalibrationTask {

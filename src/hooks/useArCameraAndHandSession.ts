@@ -2,96 +2,181 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Shared AR Camera & MediaPipe Hand-Tracking Lifecycle Hook
- *
- * Fixes all previous AR camera failures:
- * 1. Keeps <video> always mounted so ref is never null when getUserMedia resolves.
- * 2. Separates requestedFacing from actualFacing so camera fallback never triggers
- *    a React useEffect cleanup loop that shuts down the newly granted stream.
- * 3. Waits for loadedmetadata + videoWidth > 0 + video.play() before starting MediaPipe.
- * 4. Separates explicit state phases (camera_requesting -> camera_granted -> video_ready ->
- *    model_loading -> tracking_ready -> hand_detected / tracking_lost / camera_error / tracking_error).
- * 5. Handles track interruption ('ended'), visibilitychange, retry, camera switching, and strict cleanup.
+ * Shared AR Camera, MediaPipe HandLandmarker, and Hand Focus Background Segmentation Hook.
+ * Zero feedback loops: `requestedFacing` is strictly separated from `actualFacing`.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { ImageSegmenter } from '@mediapipe/tasks-vision';
 import {
   ArLandmarkGestureClassifier,
+  DEFAULT_GESTURE_CALIBRATION,
   INITIAL_GESTURE_SNAPSHOT,
-  loadSharedHandLandmarker,
+  getSharedHandLandmarker,
+  stopMediaStreamSafely,
   type ArGestureSnapshot,
   type ArSessionPhase,
+  type GestureCalibrationSettings,
+  type HandLandmarkPoint,
 } from '../lib/arHandTrackingEngine';
-import { requestArCameraStream, stopMediaStreamSafely } from '../lib/arCapabilityAndGestureEngine';
+import {
+  ArHandFocusCompositor,
+  DEFAULT_AR_BACKGROUND_CONFIG,
+  getSharedImageSegmenter,
+  resolveBackgroundPipelineMode,
+  type ArBackgroundConfig,
+} from '../lib/arBackgroundSegmentation';
 
 export interface UseArCameraAndHandSessionOptions {
-  enabled: boolean;
-  gesturesEnabled: boolean;
-  gesturesPaused: boolean;
-  sensitivity: number;
+  enabled?: boolean;
+  gesturesEnabled?: boolean;
+  gesturesPaused?: boolean;
+  sensitivity?: number;
   initialFacing?: 'user' | 'environment';
+  initialCalibration?: GestureCalibrationSettings;
+  initialBackground?: ArBackgroundConfig;
+  onFrame?: (snapshot: ArGestureSnapshot) => void;
   onGestureFrame?: (snapshot: ArGestureSnapshot) => void;
 }
 
-export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOptions) {
+export interface UseArCameraAndHandSessionReturn {
+  videoRef: React.RefObject<HTMLVideoElement | null>;
+  bgCanvasRef: React.RefObject<HTMLCanvasElement | null>;
+  containerRef: React.MutableRefObject<HTMLDivElement | null>;
+  snapshotRef: React.MutableRefObject<ArGestureSnapshot>;
+  phase: ArSessionPhase;
+  statusMessage: string;
+  statusLabel: string;
+  errorDetail: string | null;
+  errorMessage: string | null;
+  isCameraLive: boolean;
+  videoDimensions: { width: number; height: number };
+  hudSnapshot: ArGestureSnapshot;
+  requestedFacing: 'user' | 'environment';
+  actualFacing: 'user' | 'environment';
+  mirrorX: boolean;
+  calibration: GestureCalibrationSettings;
+  setCalibration: (patch: Partial<GestureCalibrationSettings>) => void;
+  resetCalibration: () => void;
+  paused: boolean;
+  setPaused: (paused: boolean) => void;
+  transformLocked: boolean;
+  setTransformLocked: (locked: boolean) => void;
+  backgroundConfig: ArBackgroundConfig;
+  setBackgroundConfig: React.Dispatch<React.SetStateAction<ArBackgroundConfig>>;
+  segmenterMode: 'passthrough' | 'segmenter_hand_focus' | 'landmark_mask_fallback';
+  switchCamera: () => void;
+  retryCamera: () => void;
+  stopSession: () => void;
+}
+
+export function useArCameraAndHandSession(
+  options: UseArCameraAndHandSessionOptions = {}
+): UseArCameraAndHandSessionReturn {
   const {
-    enabled,
-    gesturesEnabled,
-    gesturesPaused,
+    enabled = true,
+    gesturesEnabled = true,
+    gesturesPaused = false,
     sensitivity,
     initialFacing = 'user',
+    initialCalibration = DEFAULT_GESTURE_CALIBRATION,
+    initialBackground = DEFAULT_AR_BACKGROUND_CONFIG,
+    onFrame,
     onGestureFrame,
   } = options;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const classifierRef = useRef<ArLandmarkGestureClassifier>(
+    new ArLandmarkGestureClassifier(
+      typeof sensitivity === 'number'
+        ? { ...initialCalibration, pointerSensitivity: sensitivity, transformSensitivity: sensitivity }
+        : initialCalibration
+    )
+  );
+  const compositorRef = useRef<ArHandFocusCompositor>(new ArHandFocusCompositor());
+  const segmenterRef = useRef<ImageSegmenter | null>(null);
   const snapshotRef = useRef<ArGestureSnapshot>({ ...INITIAL_GESTURE_SNAPSHOT });
-  const classifierRef = useRef<ArLandmarkGestureClassifier>(new ArLandmarkGestureClassifier({ sensitivity }));
-  const onGestureFrameRef = useRef(onGestureFrame);
-  const gesturesEnabledRef = useRef(gesturesEnabled);
-  const gesturesPausedRef = useRef(gesturesPaused);
+  const onFrameRef = useRef(onFrame || onGestureFrame);
+  onFrameRef.current = onFrame || onGestureFrame;
 
   const [requestedFacing, setRequestedFacing] = useState<'user' | 'environment'>(initialFacing);
   const [actualFacing, setActualFacing] = useState<'user' | 'environment'>(initialFacing);
+  const [retryCounter, setRetryCounter] = useState(0);
   const [phase, setPhase] = useState<ArSessionPhase>(enabled ? 'camera_requesting' : 'idle');
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string>('Requesting camera access…');
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [videoDimensions, setVideoDimensions] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
-  const [hudSnapshot, setHudSnapshot] = useState<ArGestureSnapshot>(INITIAL_GESTURE_SNAPSHOT);
-  const [retryNonce, setRetryNonce] = useState(0);
+  const [hudSnapshot, setHudSnapshot] = useState<ArGestureSnapshot>({ ...INITIAL_GESTURE_SNAPSHOT });
+  const [calibration, setCalibrationState] = useState<GestureCalibrationSettings>(() =>
+    typeof sensitivity === 'number'
+      ? { ...initialCalibration, pointerSensitivity: sensitivity, transformSensitivity: sensitivity }
+      : initialCalibration
+  );
+  const [paused, setPausedState] = useState<boolean>(gesturesPaused);
+  const [transformLocked, setTransformLockedState] = useState<boolean>(false);
+  const [backgroundConfig, setBackgroundConfig] = useState<ArBackgroundConfig>(initialBackground);
+  const [segmenterReady, setSegmenterReady] = useState<boolean>(false);
+
+  const bgConfigRef = useRef<ArBackgroundConfig>(backgroundConfig);
+  bgConfigRef.current = backgroundConfig;
+  const gesturesEnabledRef = useRef<boolean>(gesturesEnabled);
+  gesturesEnabledRef.current = gesturesEnabled;
+
+  const mirrorX = actualFacing === 'user';
+
+  const setCalibration = useCallback((patch: Partial<GestureCalibrationSettings>) => {
+    setCalibrationState((prev) => {
+      const merged = { ...prev, ...patch };
+      classifierRef.current.setCalibration(merged);
+      return merged;
+    });
+  }, []);
+
+  const resetCalibration = useCallback(() => {
+    classifierRef.current.setCalibration(DEFAULT_GESTURE_CALIBRATION);
+    setCalibrationState({ ...DEFAULT_GESTURE_CALIBRATION });
+  }, []);
+
+  const setPaused = useCallback((next: boolean) => {
+    classifierRef.current.setPaused(next);
+    setPausedState(next);
+  }, []);
 
   useEffect(() => {
-    onGestureFrameRef.current = onGestureFrame;
-  }, [onGestureFrame]);
-
-  useEffect(() => {
-    gesturesEnabledRef.current = gesturesEnabled;
-  }, [gesturesEnabled]);
-
-  useEffect(() => {
-    gesturesPausedRef.current = gesturesPaused;
     classifierRef.current.setPaused(gesturesPaused);
+    setPausedState(gesturesPaused);
   }, [gesturesPaused]);
 
   useEffect(() => {
-    classifierRef.current.setSensitivity(sensitivity);
-  }, [sensitivity]);
+    if (typeof sensitivity === 'number') {
+      setCalibration({ pointerSensitivity: sensitivity, transformSensitivity: sensitivity });
+    }
+  }, [sensitivity, setCalibration]);
+
+  const setTransformLocked = useCallback((locked: boolean) => {
+    classifierRef.current.setTransformLocked(locked, performance.now());
+    setTransformLockedState(locked);
+  }, []);
 
   const stopSession = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
     stopMediaStreamSafely(streamRef.current);
     streamRef.current = null;
     if (videoRef.current) {
       try {
         videoRef.current.pause();
-      } catch {
-        // Ignore
-      }
-      videoRef.current.srcObject = null;
+        videoRef.current.srcObject = null;
+      } catch {}
     }
     classifierRef.current.reset();
     snapshotRef.current = { ...INITIAL_GESTURE_SNAPSHOT };
-    setHudSnapshot({ ...INITIAL_GESTURE_SNAPSHOT });
-    setVideoDimensions({ width: 0, height: 0 });
     setPhase('stopped');
   }, []);
 
@@ -100,245 +185,307 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
   }, []);
 
   const retryCamera = useCallback(() => {
-    setErrorMessage(null);
-    setRetryNonce((n) => n + 1);
+    setErrorDetail(null);
+    setRetryCounter((c) => c + 1);
   }, []);
+
+  // Load MediaPipe ImageSegmenter lazily whenever background replacement or Hand Focus Mode is enabled
+  useEffect(() => {
+    const needsSeg = backgroundConfig.handFocusMode || backgroundConfig.preset !== 'original';
+    if (!enabled || !needsSeg || segmenterRef.current) return;
+    let cancelled = false;
+    getSharedImageSegmenter()
+      .then((seg) => {
+        if (!cancelled) {
+          segmenterRef.current = seg;
+          setSegmenterReady(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSegmenterReady(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, backgroundConfig.handFocusMode, backgroundConfig.preset]);
 
   // Main Camera + MediaPipe HandLandmarker lifecycle
   useEffect(() => {
     if (!enabled) {
-      stopMediaStreamSafely(streamRef.current);
-      streamRef.current = null;
-      if (videoRef.current) videoRef.current.srcObject = null;
+      stopSession();
       setPhase('idle');
-      setErrorMessage(null);
       return;
     }
 
-    let cancelled = false;
-    let rafId = 0;
+    let disposed = false;
     let lastVideoTime = -1;
-    let lastHudUpdate = 0;
-    let tabHidden = typeof document !== 'undefined' && document.hidden;
+    let currentPhase: ArSessionPhase = 'camera_requesting';
 
-    const onVisibilityChange = () => {
-      tabHidden = document.hidden;
+    const setSafePhase = (nextPhase: ArSessionPhase, msg: string) => {
+      if (disposed) return;
+      currentPhase = nextPhase;
+      setPhase(nextPhase);
+      setStatusMessage(msg);
     };
-    document.addEventListener('visibilitychange', onVisibilityChange);
 
-    const runPipeline = async () => {
-      setPhase('camera_requesting');
-      setErrorMessage(null);
-
-      // Stop any prior stream before opening a new one
-      stopMediaStreamSafely(streamRef.current);
-      streamRef.current = null;
-
-      const camRes = await requestArCameraStream(requestedFacing === 'environment');
-      if (cancelled) {
-        stopMediaStreamSafely(camRes.stream);
-        return;
-      }
-
-      if (!camRes.ok || !camRes.stream) {
-        setPhase('camera_error');
-        setErrorMessage(camRes.error || 'Camera could not be started.');
-        return;
-      }
-
-      streamRef.current = camRes.stream;
-      const resolvedFacing = camRes.facingMode || requestedFacing;
-      setActualFacing(resolvedFacing);
-      setPhase('camera_granted');
-
-      // Watch for hardware interruption / camera unplug
-      const primaryVideoTrack = camRes.stream.getVideoTracks()[0];
-      const handleTrackEnded = () => {
-        if (!cancelled) {
-          setPhase('camera_error');
-          setErrorMessage('Camera stream was interrupted. Click Retry Camera to reconnect.');
+    const waitForVideoReady = (video: HTMLVideoElement): Promise<void> =>
+      new Promise((resolve, reject) => {
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          resolve();
+          return;
         }
-      };
-      primaryVideoTrack?.addEventListener('ended', handleTrackEnded);
-
-      // Attach stream to ALWAYS-mounted <video> element and wait for real frame dimensions
-      const videoEl = videoRef.current;
-      if (!videoEl) {
-        setPhase('camera_error');
-        setErrorMessage('Video preview element was unavailable.');
-        return;
-      }
-
-      videoEl.srcObject = camRes.stream;
-      videoEl.muted = true;
-      videoEl.playsInline = true;
-      videoEl.setAttribute('playsinline', 'true');
-      videoEl.setAttribute('webkit-playsinline', 'true');
-
-      try {
-        await new Promise<void>((resolve, reject) => {
-          if (videoEl.readyState >= 1 && videoEl.videoWidth > 0) {
+        let settled = false;
+        const cleanup = () => {
+          video.removeEventListener('loadedmetadata', check);
+          video.removeEventListener('canplay', check);
+          clearTimeout(timer);
+        };
+        const check = () => {
+          if (settled) return;
+          if (video.videoWidth > 0 && video.videoHeight > 0) {
+            settled = true;
+            cleanup();
             resolve();
-            return;
           }
-          const timeoutId = window.setTimeout(() => {
-            cleanupListeners();
-            resolve();
-          }, 3500);
-          const onReady = () => {
-            cleanupListeners();
-            resolve();
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (video.videoWidth > 0) resolve();
+          else reject(new Error('Camera stream started without video dimensions.'));
+        }, 5500);
+        video.addEventListener('loadedmetadata', check);
+        video.addEventListener('canplay', check);
+      });
+
+    const start = async () => {
+      try {
+        setErrorDetail(null);
+        setSafePhase('camera_requesting', 'Requesting camera permission…');
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Camera API (getUserMedia) is unavailable in this browser or non-HTTPS context.');
+        }
+
+        let stream: MediaStream | null = null;
+        let resolvedFacing: 'user' | 'environment' = requestedFacing;
+        const preferredHeight = window.innerWidth < 640 ? 540 : 720;
+        const preferredWidth = window.innerWidth < 640 ? 960 : 1280;
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: requestedFacing },
+              width: { ideal: preferredWidth },
+              height: { ideal: preferredHeight },
+            },
+            audio: false,
+          });
+        } catch {
+          // Graceful fallback to any available webcam
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          resolvedFacing = 'user';
+        }
+
+        if (disposed) {
+          stopMediaStreamSafely(stream);
+          return;
+        }
+
+        const videoTrack = stream.getVideoTracks()[0];
+        const trackSettings = videoTrack?.getSettings?.();
+        if (trackSettings?.facingMode === 'environment' || trackSettings?.facingMode === 'user') {
+          resolvedFacing = trackSettings.facingMode;
+        }
+
+        streamRef.current = stream;
+        setActualFacing(resolvedFacing);
+        setSafePhase('camera_granted', 'Camera connected — initializing live video feed…');
+
+        if (videoTrack) {
+          videoTrack.onended = () => {
+            if (!disposed) {
+              setErrorDetail('Camera feed was interrupted by the system or another app.');
+              setSafePhase('camera_error', 'Camera interrupted — tap Retry Camera.');
+            }
           };
-          const onErr = () => {
-            cleanupListeners();
-            reject(new Error('Video element failed to load camera stream metadata.'));
-          };
-          const cleanupListeners = () => {
-            window.clearTimeout(timeoutId);
-            videoEl.removeEventListener('loadedmetadata', onReady);
-            videoEl.removeEventListener('canplay', onReady);
-            videoEl.removeEventListener('error', onErr);
-          };
-          videoEl.addEventListener('loadedmetadata', onReady);
-          videoEl.addEventListener('canplay', onReady);
-          videoEl.addEventListener('error', onErr);
+        }
+
+        const videoEl = videoRef.current;
+        if (!videoEl) {
+          throw new Error('AR video surface failed to mount.');
+        }
+
+        videoEl.srcObject = stream;
+        videoEl.muted = true;
+        videoEl.playsInline = true;
+        await waitForVideoReady(videoEl);
+        await videoEl.play().catch(() => {});
+        if (!disposed) {
+          setVideoDimensions({ width: videoEl.videoWidth || 0, height: videoEl.videoHeight || 0 });
+        }
+
+        if (disposed) return;
+        setSafePhase('model_loading', 'Camera active — loading MediaPipe Hand Tracking…');
+
+        const landmarker = await getSharedHandLandmarker().catch((err) => {
+          if (!disposed) {
+            const msg = err instanceof Error ? err.message : 'MediaPipe model failed to load.';
+            setErrorDetail(`Hand tracking unavailable (${msg}). Camera feed remains live.`);
+            setSafePhase('tracking_error', 'Camera live — hand tracking model could not load.');
+          }
+          return null;
         });
 
-        await videoEl.play();
-      } catch (playErr: any) {
-        if (cancelled) return;
-        setPhase('camera_error');
-        setErrorMessage(playErr?.message || 'Unable to start live camera video playback. Tap Retry Camera.');
-        return;
-      }
+        if (disposed) return;
+        if (landmarker) {
+          setSafePhase('tracking_ready', 'MediaPipe tracking ready — show your hand.');
+        }
 
-      if (cancelled) return;
+        const loop = () => {
+          if (disposed) return;
+          const v = videoRef.current;
+          const container = containerRef.current;
+          const nowTs = performance.now();
 
-      // Confirm valid video dimensions before initializing frame-based hand tracking
-      const vw = videoEl.videoWidth || 640;
-      const vh = videoEl.videoHeight || 480;
-      setVideoDimensions({ width: vw, height: vh });
-      setPhase('video_ready');
+          if (v && v.readyState >= 2 && v.videoWidth > 0 && container) {
+            const rect = container.getBoundingClientRect();
+            const vw = Math.max(1, rect.width);
+            const vh = Math.max(1, rect.height);
+            const mirror = resolvedFacing === 'user';
 
-      // Load MediaPipe Hand Landmarker model
-      setPhase('model_loading');
-      let landmarker;
-      try {
-        landmarker = await loadSharedHandLandmarker();
-      } catch (modelErr: any) {
-        if (cancelled) return;
-        setPhase('tracking_error');
-        setErrorMessage(
-          modelErr?.message ||
-            'Live camera is active, but MediaPipe hand tracking could not load. Touch/mouse controls remain active.'
-        );
-        return;
-      }
-
-      if (cancelled) return;
-      classifierRef.current.reset();
-      setPhase('tracking_ready');
-
-      // Continuous MediaPipe VIDEO inference loop (single loop, zero React re-render per frame)
-      const detectLoop = (now: number) => {
-        if (cancelled) return;
-
-        const v = videoRef.current;
-        if (
-          !tabHidden &&
-          gesturesEnabledRef.current &&
-          v &&
-          v.readyState >= 2 &&
-          v.videoWidth > 0 &&
-          v.videoHeight > 0 &&
-          v.currentTime !== lastVideoTime
-        ) {
-          lastVideoTime = v.currentTime;
-          try {
-            const result = landmarker.detectForVideo(v, performance.now());
-            const rawHands: Array<{
-              handedness: 'Left' | 'Right';
-              score: number;
-              landmarks: Array<{ x: number; y: number; z: number }>;
-            }> = [];
-
-            if (result?.landmarks && result.landmarks.length > 0) {
-              for (let i = 0; i < result.landmarks.length; i++) {
-                const lms = result.landmarks[i];
-                if (!lms || lms.length < 21) continue;
-                const cat = result.handednesses?.[i]?.[0];
-                const label = cat?.categoryName === 'Left' ? 'Left' : 'Right';
-                const score = typeof cat?.score === 'number' ? cat.score : 0.85;
-                rawHands.push({
-                  handedness: label,
-                  score,
-                  landmarks: lms.map((p) => ({ x: p.x, y: p.y, z: p.z })),
-                });
+            // Resize background segmentation canvas cleanly if active
+            const bgCanvas = bgCanvasRef.current;
+            const bgCfg = bgConfigRef.current;
+            if (bgCanvas && (bgCfg.handFocusMode || bgCfg.preset !== 'original')) {
+              const targetW = Math.max(1, Math.round(vw));
+              const targetH = Math.max(1, Math.round(vh));
+              if (bgCanvas.width !== targetW || bgCanvas.height !== targetH) {
+                bgCanvas.width = targetW;
+                bgCanvas.height = targetH;
               }
             }
 
-            const rect = containerRef.current?.getBoundingClientRect();
-            const viewportW = rect?.width || window.innerWidth;
-            const viewportH = rect?.height || window.innerHeight;
+            if (landmarker && gesturesEnabledRef.current && v.currentTime !== lastVideoTime) {
+              lastVideoTime = v.currentTime;
+              try {
+                const res = landmarker.detectForVideo(v, nowTs);
+                const rawHands: Array<{
+                  handedness: 'Left' | 'Right';
+                  score: number;
+                  landmarks: HandLandmarkPoint[];
+                }> = [];
 
-            const snap = classifierRef.current.processHands({
-              rawHands,
-              videoWidth: v.videoWidth,
-              videoHeight: v.videoHeight,
-              viewportWidth: viewportW,
-              viewportHeight: viewportH,
-              mirrorX: resolvedFacing === 'user',
-              nowTs: now,
-            });
+                const lmLists = res?.landmarks ?? [];
+                const handednessLists = res?.handedness ?? [];
 
-            const prevGesture = snapshotRef.current.gesture;
-            const prevActive = snapshotRef.current.trackingActive;
-            snapshotRef.current = snap;
+                for (let i = 0; i < lmLists.length; i++) {
+                  const pts = lmLists[i];
+                  if (!pts || pts.length < 21) continue;
+                  const cat = handednessLists[i]?.[0];
+                  rawHands.push({
+                    handedness: cat?.categoryName === 'Left' ? 'Left' : 'Right',
+                    score: typeof cat?.score === 'number' ? cat.score : 0.9,
+                    landmarks: pts.map((p) => ({ x: p.x, y: p.y, z: p.z })),
+                  });
+                }
 
-            // Dispatch gesture actions immediately via ref callback
-            onGestureFrameRef.current?.(snap);
+                const snap = classifierRef.current.processHands({
+                  rawHands,
+                  videoWidth: v.videoWidth,
+                  videoHeight: v.videoHeight,
+                  viewportWidth: vw,
+                  viewportHeight: vh,
+                  mirrorX: mirror,
+                  nowTs,
+                });
 
-            // Update lightweight HUD React state on transitions or ~7 Hz
-            if (
-              snap.gesture !== prevGesture ||
-              snap.trackingActive !== prevActive ||
-              now - lastHudUpdate > 140
-            ) {
-              lastHudUpdate = now;
-              setHudSnapshot(snap);
-              setPhase(snap.trackingActive ? 'hand_detected' : prevActive ? 'tracking_lost' : 'tracking_ready');
+                snapshotRef.current = snap;
+                setHudSnapshot(snap);
+
+                // Sync discrete state transitions into React state only when values actually change
+                if (snap.paused !== paused) setPausedState(snap.paused);
+                if (snap.transformLocked !== transformLocked) {
+                  setTransformLockedState(snap.transformLocked);
+                }
+
+                if (snap.trackingActive && currentPhase !== 'hand_detected') {
+                  setSafePhase('hand_detected', snap.statusMessage);
+                } else if (!snap.trackingActive && currentPhase === 'hand_detected') {
+                  setSafePhase('tracking_lost', snap.statusMessage);
+                }
+
+                // Render segmented background + Hand Focus Mode if enabled
+                if (bgCanvas) {
+                  compositorRef.current.renderFrame({
+                    outputCanvas: bgCanvas,
+                    video: v,
+                    mirrorX: mirror,
+                    hands: snap.hands,
+                    config: bgCfg,
+                    segmenter: segmenterRef.current,
+                    nowTs,
+                  });
+                }
+
+                onFrameRef.current?.(snap);
+              } catch {
+                // Single-frame inference skip
+              }
+            } else if (bgCanvas && (bgCfg.handFocusMode || bgCfg.preset !== 'original')) {
+              compositorRef.current.renderFrame({
+                outputCanvas: bgCanvas,
+                video: v,
+                mirrorX: mirror,
+                hands: snapshotRef.current.hands,
+                config: bgCfg,
+                segmenter: segmenterRef.current,
+                nowTs,
+              });
             }
-          } catch {
-            // Skip single transient video decode frame
           }
-        }
 
-        rafId = requestAnimationFrame(detectLoop);
-      };
+          rafRef.current = requestAnimationFrame(loop);
+        };
 
-      rafId = requestAnimationFrame(detectLoop);
+        rafRef.current = requestAnimationFrame(loop);
+      } catch (err) {
+        if (disposed) return;
+        const msg = err instanceof Error ? err.message : 'Unable to access device camera.';
+        setErrorDetail(msg);
+        setSafePhase('camera_error', 'Camera permission required or unavailable.');
+      }
     };
 
-    runPipeline();
+    start();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && videoRef.current?.srcObject) {
+        videoRef.current.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       stopMediaStreamSafely(streamRef.current);
       streamRef.current = null;
       if (videoRef.current) {
         try {
           videoRef.current.pause();
-        } catch {
-          // Ignore
-        }
-        videoRef.current.srcObject = null;
+          videoRef.current.srcObject = null;
+        } catch {}
       }
-      classifierRef.current.reset();
     };
-  }, [enabled, requestedFacing, retryNonce]);
+  }, [enabled, requestedFacing, retryCounter]);
 
+  const segmenterMode = resolveBackgroundPipelineMode(backgroundConfig, segmenterReady);
   const isCameraLive =
     phase === 'camera_granted' ||
     phase === 'video_ready' ||
@@ -348,44 +495,32 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
     phase === 'tracking_lost' ||
     phase === 'tracking_error';
 
-  const statusLabel = (() => {
-    switch (phase) {
-      case 'camera_requesting':
-        return 'Initializing camera...';
-      case 'camera_granted':
-        return 'Camera permission granted...';
-      case 'video_ready':
-        return 'Camera ready';
-      case 'model_loading':
-        return 'Camera live · Loading hand tracking...';
-      case 'tracking_ready':
-        return 'Show your hand to the camera';
-      case 'hand_detected':
-        return `Hand detected · ${hudSnapshot.gesture.replace(/_/g, ' ')}`;
-      case 'tracking_lost':
-        return 'Tracking lost · Bring hand into frame';
-      case 'camera_error':
-        return 'Camera unavailable';
-      case 'tracking_error':
-        return 'Camera live · Hand tracking unavailable';
-      case 'stopped':
-        return 'AR session stopped';
-      default:
-        return 'Standard 3D Mode (Camera Off)';
-    }
-  })();
-
   return {
     videoRef,
+    bgCanvasRef,
     containerRef,
     snapshotRef,
-    hudSnapshot,
     phase,
-    statusLabel,
-    errorMessage,
+    statusMessage,
+    statusLabel: statusMessage,
+    errorDetail,
+    errorMessage: errorDetail,
     isCameraLive,
-    actualFacing,
     videoDimensions,
+    hudSnapshot,
+    requestedFacing,
+    actualFacing,
+    mirrorX,
+    calibration,
+    setCalibration,
+    resetCalibration,
+    paused,
+    setPaused,
+    transformLocked,
+    setTransformLocked,
+    backgroundConfig,
+    setBackgroundConfig,
+    segmenterMode,
     switchCamera,
     retryCamera,
     stopSession,

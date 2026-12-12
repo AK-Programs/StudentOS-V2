@@ -57,6 +57,16 @@ export interface LearningTwinProfile {
   generatedAt: string;
 }
 
+export interface LearningTwinRouteTarget {
+  tab: string;
+  subTab?: string;
+  subject?: string;
+  moduleId?: string;
+  openVytron?: boolean;
+  openHoloLab?: boolean;
+  openArWorld?: boolean;
+}
+
 export interface LearningTwinAIInterpretation {
   aiPowered: boolean;
   interpretation: string;

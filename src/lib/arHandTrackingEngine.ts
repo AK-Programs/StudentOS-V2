@@ -2,13 +2,8 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * Veylentra AR World — Real MediaPipe Hand Landmarker + Centralized 10-Gesture Engine
- *
- * Architecture:
- * - Uses @mediapipe/tasks-vision HandLandmarker (21 3D landmarks per hand, up to 2 hands)
- * - Runs 100% locally on-device; zero frames recorded, stored, or transmitted
- * - Pure deterministic ArLandmarkGestureClassifier separated from UI actions & testable with synthetic landmarks
- * - Exact object-cover coordinate mapping + horizontal mirroring so virtual hand aligns 1:1 with live video
+ * Veylentra AR World — Real MediaPipe Hand Landmarker, Centralized 10+ Gesture Engine,
+ * and Explicit Two-Hand Transform Lock State Machine.
  */
 
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
@@ -22,8 +17,8 @@ export interface HandLandmarkPoint {
 export interface TrackedHandData {
   handedness: 'Left' | 'Right';
   score: number;
-  landmarks: HandLandmarkPoint[]; // 21 MediaPipe landmarks (raw smoothed video-normalized)
-  viewportLandmarks: Array<{ x: number; y: number }>; // Mapped to viewport 0..1 accounting for object-cover + mirror
+  landmarks: HandLandmarkPoint[];
+  viewportLandmarks: Array<{ x: number; y: number }>;
 }
 
 export type ArSessionPhase =
@@ -53,7 +48,36 @@ export type ArGestureKind =
   | 'swipe_right'
   | 'two_finger_scroll'
   | 'pause_toggle'
-  | 'paused';
+  | 'paused'
+  | 'transform_lock'
+  | 'transform_unlock';
+
+export type TransformLockState =
+  | 'idle'
+  | 'one_hand_manipulation'
+  | 'two_hand_manipulation'
+  | 'lock_detection_pending'
+  | 'locked'
+  | 'unlock_detection_pending'
+  | 'tracking_lost';
+
+export interface GestureCalibrationSettings {
+  pointerSensitivity: number; // 0.5 .. 1.8 (default 1.0)
+  pinchThreshold: number; // 0.24 .. 0.48 (default 0.34)
+  gestureSmoothing: number; // 0.15 .. 0.75 (default 0.4)
+  scrollSensitivity: number; // 0.5 .. 2.0 (default 1.0)
+  transformSensitivity: number; // 0.5 .. 1.8 (default 1.0)
+  gestureCooldownMs: number; // 250 .. 900 (default 480)
+}
+
+export const DEFAULT_GESTURE_CALIBRATION: GestureCalibrationSettings = {
+  pointerSensitivity: 1.0,
+  pinchThreshold: 0.34,
+  gestureSmoothing: 0.4,
+  scrollSensitivity: 1.0,
+  transformSensitivity: 1.0,
+  gestureCooldownMs: 480,
+};
 
 export interface ArGestureSnapshot {
   gesture: ArGestureKind;
@@ -62,33 +86,30 @@ export interface ArGestureSnapshot {
   ignoredReason: string | null;
   trackingActive: boolean;
   paused: boolean;
+  transformState: TransformLockState;
+  transformLocked: boolean;
+  lockProgress: number; // 0..1 while lock_detection_pending or unlock_detection_pending
   hands: TrackedHandData[];
   handCount: 0 | 1 | 2;
-  cursorX: number; // Viewport normalized 0..1
-  cursorY: number; // Viewport normalized 0..1
+  cursorX: number;
+  cursorY: number;
   deltaX: number;
   deltaY: number;
-  scaleDelta: number; // 1.0 = neutral
-  rotateDelta: number; // radians
+  scaleDelta: number;
+  rotateDelta: number;
   scrollDeltaY: number;
-  pinchRatio: number; // thumb-index distance / palm size
-  confidence: number; // 0..1
+  pinchRatio: number;
+  confidence: number;
   statusMessage: string;
   timestamp: number;
 }
 
 export const HAND_CONNECTIONS: ReadonlyArray<[number, number]> = [
-  // Thumb
   [0, 1], [1, 2], [2, 3], [3, 4],
-  // Index
   [0, 5], [5, 6], [6, 7], [7, 8],
-  // Middle
   [0, 9], [9, 10], [10, 11], [11, 12],
-  // Ring
   [0, 13], [13, 14], [14, 15], [15, 16],
-  // Pinky
   [0, 17], [17, 18], [18, 19], [19, 20],
-  // Palm knuckles
   [5, 9], [9, 13], [13, 17],
 ];
 
@@ -102,6 +123,9 @@ export const INITIAL_GESTURE_SNAPSHOT: ArGestureSnapshot = {
   ignoredReason: null,
   trackingActive: false,
   paused: false,
+  transformState: 'idle',
+  transformLocked: false,
+  lockProgress: 0,
   hands: [],
   handCount: 0,
   cursorX: 0.5,
@@ -122,8 +146,8 @@ function dist2D(a: { x: number; y: number }, b: { x: number; y: number }): numbe
 }
 
 /**
- * Maps a normalized video landmark (0..1, 0..1) into normalized viewport coordinates (0..1, 0..1)
- * matching CSS `object-fit: cover` and optional horizontal mirror (front-facing selfie camera).
+ * Maps normalized video landmark (0..1, 0..1) into normalized viewport coordinates (0..1, 0..1)
+ * matching CSS `object-fit: cover` and optional horizontal mirror (selfie camera).
  */
 export function mapNormalizedLandmarkToViewport(
   pt: { x: number; y: number },
@@ -144,12 +168,10 @@ export function mapNormalizedLandmarkToViewport(
   let sy = vy;
 
   if (videoAspect > viewAspect) {
-    // Video is wider than viewport: horizontal edges cropped by object-cover
     const renderedWidth = viewportHeight * videoAspect;
     const cropX = (renderedWidth - viewportWidth) / 2;
     sx = (vx * renderedWidth - cropX) / viewportWidth;
   } else {
-    // Video is taller than viewport: vertical edges cropped by object-cover
     const renderedHeight = viewportWidth / videoAspect;
     const cropY = (renderedHeight - viewportHeight) / 2;
     sy = (vy * renderedHeight - cropY) / viewportHeight;
@@ -161,7 +183,7 @@ export function mapNormalizedLandmarkToViewport(
   };
 }
 
-interface FingerStates {
+export interface FingerStates {
   thumbExtended: boolean;
   indexExtended: boolean;
   middleExtended: boolean;
@@ -170,13 +192,17 @@ interface FingerStates {
   palmSize: number;
   pinchRatio: number;
   isPinching: boolean;
+  isClosedFist: boolean;
+  isOpenPalm: boolean;
 }
 
 /**
- * Evaluates extension of all 5 fingers & scale-invariant pinch ratio from 21 MediaPipe landmarks.
- * Uses distance from wrist (0) relative to PIP/MCP joints so detection works regardless of hand rotation.
+ * Scale-invariant 5-finger extension, closed-fist, open-palm, and pinch evaluator.
  */
-export function analyzeHandPose(landmarks: HandLandmarkPoint[], sensitivity = 1.0): FingerStates {
+export function analyzeHandPose(
+  landmarks: HandLandmarkPoint[],
+  pinchThreshold = DEFAULT_GESTURE_CALIBRATION.pinchThreshold
+): FingerStates {
   const wrist = landmarks[0];
   const palmSize = Math.max(0.04, dist2D(wrist, landmarks[9]));
 
@@ -187,10 +213,10 @@ export function analyzeHandPose(landmarks: HandLandmarkPoint[], sensitivity = 1.
     return tipDist > pipDist * 1.08 && tipDist > mcpDist * 1.18;
   };
 
-  // Thumb: extended when tip (4) is noticeably farther from pinky MCP (17) than IP (3) is
   const thumbTipSpread = dist2D(landmarks[4], landmarks[17]);
   const thumbIpSpread = dist2D(landmarks[3], landmarks[17]);
-  const thumbExtended = thumbTipSpread > thumbIpSpread * 1.06 && dist2D(landmarks[4], landmarks[5]) > palmSize * 0.42;
+  const thumbExtended =
+    thumbTipSpread > thumbIpSpread * 1.06 && dist2D(landmarks[4], landmarks[5]) > palmSize * 0.42;
 
   const indexExtended = isFingerExtended(8, 6, 5);
   const middleExtended = isFingerExtended(12, 10, 9);
@@ -199,8 +225,22 @@ export function analyzeHandPose(landmarks: HandLandmarkPoint[], sensitivity = 1.
 
   const pinchDist = dist2D(landmarks[4], landmarks[8]);
   const pinchRatio = pinchDist / palmSize;
-  const pinchThreshold = 0.34 + (sensitivity - 1.0) * 0.08;
-  const isPinching = pinchRatio < Math.max(0.24, Math.min(0.46, pinchThreshold));
+  const clampedPinch = Math.max(0.22, Math.min(0.48, pinchThreshold));
+  const isPinching = pinchRatio < clampedPinch;
+
+  const isClosedFist =
+    !indexExtended &&
+    !middleExtended &&
+    !ringExtended &&
+    !pinkyExtended &&
+    !isPinching;
+
+  const isOpenPalm =
+    indexExtended &&
+    middleExtended &&
+    ringExtended &&
+    pinkyExtended &&
+    !isPinching;
 
   return {
     thumbExtended,
@@ -211,17 +251,26 @@ export function analyzeHandPose(landmarks: HandLandmarkPoint[], sensitivity = 1.
     palmSize,
     pinchRatio,
     isPinching,
+    isClosedFist,
+    isOpenPalm,
   };
 }
 
+const LOCK_HOLD_FRAMES = 6;
+const UNLOCK_HOLD_FRAMES = 9;
+
 /**
- * Centralized, stateful, strictly non-overlapping 10-gesture recognizer.
- * Takes real 21-landmark hand frames, applies temporal stability, EMA smoothing,
- * cooldowns, release events, and accidental-trigger filtering.
+ * Centralized deterministic 10+ gesture recognizer + explicit Two-Hand Transform Lock State Machine.
  */
 export class ArLandmarkGestureClassifier {
-  private sensitivity = 1.0;
+  private calibration: GestureCalibrationSettings = { ...DEFAULT_GESTURE_CALIBRATION };
   private paused = false;
+
+  // Explicit Transform Lock state machine
+  private transformLocked = false;
+  private lockHoldFrames = 0;
+  private unlockHoldFrames = 0;
+  private lastLockToggleAt = 0;
 
   // Smoothed landmarks per hand slot (0 and 1)
   private smoothedHands: Array<HandLandmarkPoint[] | null> = [null, null];
@@ -232,18 +281,18 @@ export class ArLandmarkGestureClassifier {
   private prevCursorX = 0.5;
   private prevCursorY = 0.5;
 
-  // Pinch state machine (prevents repeated clicks while held & separates click vs drag)
+  // Pinch state machine
   private pinchHoldFrames = 0;
   private pinchActive = false;
   private pinchOriginX = 0.5;
   private pinchOriginY = 0.5;
   private lastPinchClickAt = 0;
 
-  // Pause gesture hold (3-finger pause hold: index+middle+ring extended, pinky curled)
+  // Pause gesture hold (3-finger hold)
   private pauseHoldFrames = 0;
   private lastPauseToggleAt = 0;
 
-  // Two-hand transform tracking
+  // Two-hand transform tracking (reset whenever handCount !== 2 or locked)
   private prevTwoHandDist: number | null = null;
   private prevTwoHandAngle: number | null = null;
   private prevTwoHandMidX: number | null = null;
@@ -252,23 +301,41 @@ export class ArLandmarkGestureClassifier {
   // Two-finger scroll tracking
   private prevScrollY: number | null = null;
 
-  // Horizontal swipe detection (open palm wrist velocity)
+  // Horizontal swipe history
   private swipeHistory: Array<{ x: number; t: number }> = [];
   private lastSwipeAt = 0;
 
-  // Tracking loss & last accepted visual feedback
+  // Tracking loss & accepted visual feedback
   private lostFrames = 0;
   private lastAcceptedGesture: ArGestureKind | null = null;
   private lastAcceptedAt = 0;
 
-  constructor(options?: { sensitivity?: number }) {
-    if (typeof options?.sensitivity === 'number') {
-      this.setSensitivity(options.sensitivity);
+  constructor(options?: Partial<GestureCalibrationSettings> & { sensitivity?: number }) {
+    if (options) {
+      this.setCalibration({
+        ...options,
+        pointerSensitivity: options.pointerSensitivity ?? options.sensitivity ?? 1.0,
+      });
     }
   }
 
   setSensitivity(val: number) {
-    this.sensitivity = Math.max(0.5, Math.min(1.8, val));
+    this.calibration.pointerSensitivity = Math.max(0.5, Math.min(1.8, val));
+  }
+
+  setCalibration(next: Partial<GestureCalibrationSettings>) {
+    this.calibration = {
+      pointerSensitivity: Math.max(0.5, Math.min(1.8, next.pointerSensitivity ?? this.calibration.pointerSensitivity)),
+      pinchThreshold: Math.max(0.24, Math.min(0.48, next.pinchThreshold ?? this.calibration.pinchThreshold)),
+      gestureSmoothing: Math.max(0.15, Math.min(0.75, next.gestureSmoothing ?? this.calibration.gestureSmoothing)),
+      scrollSensitivity: Math.max(0.5, Math.min(2.0, next.scrollSensitivity ?? this.calibration.scrollSensitivity)),
+      transformSensitivity: Math.max(0.5, Math.min(1.8, next.transformSensitivity ?? this.calibration.transformSensitivity)),
+      gestureCooldownMs: Math.max(250, Math.min(900, next.gestureCooldownMs ?? this.calibration.gestureCooldownMs)),
+    };
+  }
+
+  getCalibration(): GestureCalibrationSettings {
+    return { ...this.calibration };
   }
 
   setPaused(next: boolean) {
@@ -279,15 +346,36 @@ export class ArLandmarkGestureClassifier {
     return this.paused;
   }
 
+  isTransformLocked(): boolean {
+    return this.transformLocked;
+  }
+
+  /**
+   * Explicit UI/control unlock or lock (never triggered passively by hands reappearing).
+   */
+  setTransformLocked(locked: boolean, nowTs = Date.now()) {
+    this.transformLocked = locked;
+    this.lockHoldFrames = 0;
+    this.unlockHoldFrames = 0;
+    this.lastLockToggleAt = nowTs;
+    this.clearTwoHandHistory();
+  }
+
+  private clearTwoHandHistory() {
+    this.prevTwoHandDist = null;
+    this.prevTwoHandAngle = null;
+    this.prevTwoHandMidX = null;
+    this.prevTwoHandMidY = null;
+  }
+
   reset() {
     this.smoothedHands = [null, null];
     this.pinchHoldFrames = 0;
     this.pinchActive = false;
     this.pauseHoldFrames = 0;
-    this.prevTwoHandDist = null;
-    this.prevTwoHandAngle = null;
-    this.prevTwoHandMidX = null;
-    this.prevTwoHandMidY = null;
+    this.lockHoldFrames = 0;
+    this.unlockHoldFrames = 0;
+    this.clearTwoHandHistory();
     this.prevScrollY = null;
     this.swipeHistory = [];
     this.lostFrames = 0;
@@ -295,7 +383,7 @@ export class ArLandmarkGestureClassifier {
 
   private smoothLandmarkSet(slot: number, raw: HandLandmarkPoint[]): HandLandmarkPoint[] {
     const prev = this.smoothedHands[slot];
-    const alpha = Math.max(0.28, Math.min(0.65, 0.38 * this.sensitivity));
+    const alpha = Math.max(0.22, Math.min(0.75, this.calibration.gestureSmoothing));
     if (!prev || prev.length !== raw.length) {
       const copy = raw.map((p) => ({ x: p.x, y: p.y, z: p.z }));
       this.smoothedHands[slot] = copy;
@@ -321,21 +409,28 @@ export class ArLandmarkGestureClassifier {
   }): ArGestureSnapshot {
     const { rawHands, videoWidth, videoHeight, viewportWidth, viewportHeight, mirrorX, nowTs } = params;
 
+    // Tracking lost path — NEVER auto-unlock transformLocked!
     if (!rawHands || rawHands.length === 0) {
       this.lostFrames += 1;
       const wasPinching = this.pinchActive;
       this.pinchActive = false;
       this.pinchHoldFrames = 0;
       this.pauseHoldFrames = 0;
-      this.prevTwoHandDist = null;
-      this.prevTwoHandAngle = null;
-      this.prevTwoHandMidX = null;
-      this.prevTwoHandMidY = null;
+      this.lockHoldFrames = 0;
+      this.unlockHoldFrames = 0;
+      this.clearTwoHandHistory();
       this.prevScrollY = null;
       this.swipeHistory = [];
       if (this.lostFrames > 8) {
         this.smoothedHands = [null, null];
       }
+
+      const transformState: TransformLockState = this.transformLocked
+        ? 'locked'
+        : this.lostFrames > 6
+        ? 'tracking_lost'
+        : 'idle';
+
       return {
         gesture: wasPinching ? 'pinch_release' : this.paused ? 'paused' : 'none',
         acceptedGesture: this.lastAcceptedGesture,
@@ -343,6 +438,9 @@ export class ArLandmarkGestureClassifier {
         ignoredReason: null,
         trackingActive: false,
         paused: this.paused,
+        transformState,
+        transformLocked: this.transformLocked,
+        lockProgress: 0,
         hands: [],
         handCount: 0,
         cursorX: this.smoothCursorX,
@@ -354,17 +452,17 @@ export class ArLandmarkGestureClassifier {
         scrollDeltaY: 0,
         pinchRatio: 1,
         confidence: 0,
-        statusMessage:
-          this.lostFrames > 15
-            ? 'Tracking lost — hold your hand clearly in front of the camera.'
-            : 'Show your hand to the camera.',
+        statusMessage: this.transformLocked
+          ? 'Transform Locked — hands outside frame will not alter object.'
+          : this.lostFrames > 15
+          ? 'Tracking lost — hold your hand clearly in front of the camera.'
+          : 'Show your hand to the camera.',
         timestamp: nowTs,
       };
     }
 
     this.lostFrames = 0;
 
-    // Build smoothed + viewport-mapped hand data
     const trackedHands: TrackedHandData[] = rawHands.slice(0, 2).map((h, idx) => {
       const smoothed = this.smoothLandmarkSet(idx, h.landmarks);
       const viewportLandmarks = smoothed.map((pt) =>
@@ -379,20 +477,18 @@ export class ArLandmarkGestureClassifier {
     });
 
     const primary = trackedHands[0];
-    const pose0 = analyzeHandPose(primary.landmarks, this.sensitivity);
+    const pose0 = analyzeHandPose(primary.landmarks, this.calibration.pinchThreshold);
 
-    // Cursor anchored to index fingertip (8) when pointing/pinching, or palm center (9) for open palm
     const anchor = pose0.indexExtended || pose0.isPinching ? primary.viewportLandmarks[8] : primary.viewportLandmarks[9];
-    const cursorAlpha = Math.max(0.28, Math.min(0.6, 0.42 * this.sensitivity));
+    const cursorAlpha = Math.max(0.24, Math.min(0.68, this.calibration.gestureSmoothing * this.calibration.pointerSensitivity));
     this.prevCursorX = this.smoothCursorX;
     this.prevCursorY = this.smoothCursorY;
     this.smoothCursorX += (anchor.x - this.smoothCursorX) * cursorAlpha;
     this.smoothCursorY += (anchor.y - this.smoothCursorY) * cursorAlpha;
-    const deltaX = this.smoothCursorX - this.prevCursorX;
-    const deltaY = this.smoothCursorY - this.prevCursorY;
+    const rawDeltaX = this.smoothCursorX - this.prevCursorX;
+    const rawDeltaY = this.smoothCursorY - this.prevCursorY;
 
-    // 10. Designated Pause Toggle Gesture (3-finger hold: index+middle+ring extended, pinky curled, not pinching)
-    // Always listened to even when paused so user can resume hands-free!
+    // 1. Designated 3-finger Pause Toggle (works even while paused)
     const isPausePose =
       trackedHands.length === 1 &&
       !pose0.isPinching &&
@@ -416,6 +512,9 @@ export class ArLandmarkGestureClassifier {
           ignoredReason: null,
           trackingActive: true,
           paused: this.paused,
+          transformState: this.transformLocked ? 'locked' : 'idle',
+          transformLocked: this.transformLocked,
+          lockProgress: 0,
           hands: trackedHands,
           handCount: 1,
           cursorX: this.smoothCursorX,
@@ -443,6 +542,9 @@ export class ArLandmarkGestureClassifier {
         ignoredReason: 'Gesture interaction is paused',
         trackingActive: true,
         paused: true,
+        transformState: this.transformLocked ? 'locked' : 'idle',
+        transformLocked: this.transformLocked,
+        lockProgress: 0,
         hands: trackedHands,
         handCount: trackedHands.length as 1 | 2,
         cursorX: this.smoothCursorX,
@@ -459,7 +561,7 @@ export class ArLandmarkGestureClassifier {
       };
     }
 
-    // 6 & 7. Two-Hand Gestures (takes strict priority so two-hand scaling never triggers single-hand pinch click!)
+    // 2. Two-Hand Evaluation + Transform Lock / Unlock State Machine
     if (trackedHands.length === 2) {
       this.pinchActive = false;
       this.pinchHoldFrames = 0;
@@ -468,21 +570,217 @@ export class ArLandmarkGestureClassifier {
 
       const handA = trackedHands[0];
       const handB = trackedHands[1];
-      const poseB = analyzeHandPose(handB.landmarks, this.sensitivity);
+      const poseB = analyzeHandPose(handB.landmarks, this.calibration.pinchThreshold);
+      const twoHandConfidence = (handA.score + handB.score) / 2;
 
       const pA = handA.viewportLandmarks[9];
       const pB = handB.viewportLandmarks[9];
-      const curDist = Math.max(0.04, dist2D(pA, pB));
-      const curAngle = Math.atan2(pB.y - pA.y, pB.x - pA.x);
       const midX = (pA.x + pB.x) / 2;
       const midY = (pA.y + pB.y) / 2;
+
+      // Check BOTH closed fists -> LOCK gesture (must not emit scale/rotate/move!)
+      const bothClosedFists = pose0.isClosedFist && poseB.isClosedFist && twoHandConfidence >= 0.45;
+      // Check BOTH open palms -> explicit UNLOCK gesture when locked
+      const bothOpenPalms = pose0.isOpenPalm && poseB.isOpenPalm && twoHandConfidence >= 0.45;
+
+      if (!this.transformLocked && bothClosedFists) {
+        // Immediately stop any active two-hand transform updates so fist closing cannot nudge object
+        this.clearTwoHandHistory();
+        this.unlockHoldFrames = 0;
+        this.lockHoldFrames += 1;
+
+        if (this.lockHoldFrames >= LOCK_HOLD_FRAMES && nowTs - this.lastLockToggleAt > 1000) {
+          this.transformLocked = true;
+          this.lockHoldFrames = 0;
+          this.lastLockToggleAt = nowTs;
+          this.lastAcceptedGesture = 'transform_lock';
+          this.lastAcceptedAt = nowTs;
+          return {
+            gesture: 'transform_lock',
+            acceptedGesture: 'transform_lock',
+            acceptedAt: nowTs,
+            ignoredReason: null,
+            trackingActive: true,
+            paused: false,
+            transformState: 'locked',
+            transformLocked: true,
+            lockProgress: 1,
+            hands: trackedHands,
+            handCount: 2,
+            cursorX: midX,
+            cursorY: midY,
+            deltaX: 0,
+            deltaY: 0,
+            scaleDelta: 1,
+            rotateDelta: 0,
+            scrollDeltaY: 0,
+            pinchRatio: (pose0.pinchRatio + poseB.pinchRatio) / 2,
+            confidence: twoHandConfidence,
+            statusMessage: 'Transform Locked — safe to move hands away.',
+            timestamp: nowTs,
+          };
+        }
+
+        return {
+          gesture: 'closed_fist',
+          acceptedGesture: this.lastAcceptedGesture,
+          acceptedAt: this.lastAcceptedAt,
+          ignoredReason: 'Hold both fists steady to lock transform',
+          trackingActive: true,
+          paused: false,
+          transformState: 'lock_detection_pending',
+          transformLocked: false,
+          lockProgress: Math.min(1, this.lockHoldFrames / LOCK_HOLD_FRAMES),
+          hands: trackedHands,
+          handCount: 2,
+          cursorX: midX,
+          cursorY: midY,
+          deltaX: 0,
+          deltaY: 0,
+          scaleDelta: 1,
+          rotateDelta: 0,
+          scrollDeltaY: 0,
+          pinchRatio: (pose0.pinchRatio + poseB.pinchRatio) / 2,
+          confidence: twoHandConfidence,
+          statusMessage: 'Locking transform… keep both fists closed.',
+          timestamp: nowTs,
+        };
+      }
+
+      // While LOCKED, handle explicit Two-Open-Palms Unlock, otherwise block ALL two-hand transforms!
+      if (this.transformLocked) {
+        this.clearTwoHandHistory();
+        this.lockHoldFrames = 0;
+
+        if (bothOpenPalms) {
+          this.unlockHoldFrames += 1;
+          if (this.unlockHoldFrames >= UNLOCK_HOLD_FRAMES && nowTs - this.lastLockToggleAt > 1000) {
+            this.transformLocked = false;
+            this.unlockHoldFrames = 0;
+            this.lastLockToggleAt = nowTs;
+            this.lastAcceptedGesture = 'transform_unlock';
+            this.lastAcceptedAt = nowTs;
+            return {
+              gesture: 'transform_unlock',
+              acceptedGesture: 'transform_unlock',
+              acceptedAt: nowTs,
+              ignoredReason: null,
+              trackingActive: true,
+              paused: false,
+              transformState: 'idle',
+              transformLocked: false,
+              lockProgress: 0,
+              hands: trackedHands,
+              handCount: 2,
+              cursorX: midX,
+              cursorY: midY,
+              deltaX: 0,
+              deltaY: 0,
+              scaleDelta: 1,
+              rotateDelta: 0,
+              scrollDeltaY: 0,
+              pinchRatio: (pose0.pinchRatio + poseB.pinchRatio) / 2,
+              confidence: twoHandConfidence,
+              statusMessage: 'Transform Unlocked — two-hand manipulation active.',
+              timestamp: nowTs,
+            };
+          }
+
+          return {
+            gesture: 'open_palm',
+            acceptedGesture: this.lastAcceptedGesture,
+            acceptedAt: this.lastAcceptedAt,
+            ignoredReason: 'Hold both open palms to unlock transform',
+            trackingActive: true,
+            paused: false,
+            transformState: 'unlock_detection_pending',
+            transformLocked: true,
+            lockProgress: Math.min(1, this.unlockHoldFrames / UNLOCK_HOLD_FRAMES),
+            hands: trackedHands,
+            handCount: 2,
+            cursorX: midX,
+            cursorY: midY,
+            deltaX: 0,
+            deltaY: 0,
+            scaleDelta: 1,
+            rotateDelta: 0,
+            scrollDeltaY: 0,
+            pinchRatio: (pose0.pinchRatio + poseB.pinchRatio) / 2,
+            confidence: twoHandConfidence,
+            statusMessage: 'Unlocking… hold both palms open.',
+            timestamp: nowTs,
+          };
+        }
+
+        this.unlockHoldFrames = 0;
+        return {
+          gesture: 'none',
+          acceptedGesture: this.lastAcceptedGesture,
+          acceptedAt: this.lastAcceptedAt,
+          ignoredReason: 'Transform is locked',
+          trackingActive: true,
+          paused: false,
+          transformState: 'locked',
+          transformLocked: true,
+          lockProgress: 1,
+          hands: trackedHands,
+          handCount: 2,
+          cursorX: midX,
+          cursorY: midY,
+          deltaX: 0,
+          deltaY: 0,
+          scaleDelta: 1,
+          rotateDelta: 0,
+          scrollDeltaY: 0,
+          pinchRatio: (pose0.pinchRatio + poseB.pinchRatio) / 2,
+          confidence: twoHandConfidence,
+          statusMessage: 'Transform Locked — hold both open palms or tap Unlock.',
+          timestamp: nowTs,
+        };
+      }
+
+      // Unlocked Two-Hand Scale / Rotate / Translate (guarded so single-hand fist closing does not jerk)
+      this.lockHoldFrames = 0;
+      this.unlockHoldFrames = 0;
+
+      // If either hand just curled into a fist, freeze baseline rather than applying sudden shrink
+      if (pose0.isClosedFist || poseB.isClosedFist) {
+        this.clearTwoHandHistory();
+        return {
+          gesture: 'closed_fist',
+          acceptedGesture: this.lastAcceptedGesture,
+          acceptedAt: this.lastAcceptedAt,
+          ignoredReason: 'Fist detected — stabilizing two-hand transform',
+          trackingActive: true,
+          paused: false,
+          transformState: 'idle',
+          transformLocked: false,
+          lockProgress: 0,
+          hands: trackedHands,
+          handCount: 2,
+          cursorX: midX,
+          cursorY: midY,
+          deltaX: 0,
+          deltaY: 0,
+          scaleDelta: 1,
+          rotateDelta: 0,
+          scrollDeltaY: 0,
+          pinchRatio: (pose0.pinchRatio + poseB.pinchRatio) / 2,
+          confidence: twoHandConfidence,
+          statusMessage: 'Close both fists to lock exact transform.',
+          timestamp: nowTs,
+        };
+      }
+
+      const curDist = Math.max(0.05, dist2D(pA, pB));
+      const curAngle = Math.atan2(pB.y - pA.y, pB.x - pA.x);
 
       let gesture: ArGestureKind = 'open_palm';
       let scaleDelta = 1;
       let rotateDelta = 0;
       let moveDx = 0;
       let moveDy = 0;
-      let statusMessage = 'Two hands detected — spread to resize or rotate together.';
+      let statusMessage = 'Two hands detected — spread to scale, twist to rotate, close both fists to lock.';
 
       if (this.prevTwoHandDist !== null && this.prevTwoHandAngle !== null) {
         const rawScale = curDist / this.prevTwoHandDist;
@@ -490,22 +788,26 @@ export class ArLandmarkGestureClassifier {
         if (rawAngleDelta > Math.PI) rawAngleDelta -= Math.PI * 2;
         if (rawAngleDelta < -Math.PI) rawAngleDelta += Math.PI * 2;
 
-        moveDx = this.prevTwoHandMidX !== null ? midX - this.prevTwoHandMidX : 0;
-        moveDy = this.prevTwoHandMidY !== null ? midY - this.prevTwoHandMidY : 0;
+        const sens = this.calibration.transformSensitivity;
+        moveDx = (this.prevTwoHandMidX !== null ? midX - this.prevTwoHandMidX : 0) * sens;
+        moveDy = (this.prevTwoHandMidY !== null ? midY - this.prevTwoHandMidY : 0) * sens;
 
-        const bothPinchOrSpread = (pose0.isPinching && poseB.isPinching) || Math.abs(rawScale - 1) > 0.025;
-        if (bothPinchOrSpread && Math.abs(rawScale - 1) > 0.018) {
+        const scaleChange = Math.abs(rawScale - 1);
+        const angleChange = Math.abs(rawAngleDelta);
+
+        if (scaleChange > 0.015) {
           gesture = 'two_hand_scale';
-          scaleDelta = Math.max(0.86, Math.min(1.16, rawScale));
+          const scaled = 1 + (rawScale - 1) * sens;
+          scaleDelta = Math.max(0.88, Math.min(1.14, scaled));
           this.lastAcceptedGesture = 'two_hand_scale';
           this.lastAcceptedAt = nowTs;
           statusMessage = scaleDelta > 1 ? 'Two-hand spread — scaling up' : 'Two-hand pinch — scaling down';
-        } else if (Math.abs(rawAngleDelta) > 0.025 || Math.hypot(moveDx, moveDy) > 0.012) {
+        } else if (angleChange > 0.02 || Math.hypot(moveDx, moveDy) > 0.008) {
           gesture = 'two_hand_rotate';
-          rotateDelta = Math.max(-0.28, Math.min(0.28, rawAngleDelta));
+          rotateDelta = Math.max(-0.24, Math.min(0.24, rawAngleDelta * sens));
           this.lastAcceptedGesture = 'two_hand_rotate';
           this.lastAcceptedAt = nowTs;
-          statusMessage = 'Two-hand movement — rotating object';
+          statusMessage = 'Two-hand transform — rotating & positioning';
         }
       }
 
@@ -521,6 +823,9 @@ export class ArLandmarkGestureClassifier {
         ignoredReason: null,
         trackingActive: true,
         paused: false,
+        transformState: 'two_hand_manipulation',
+        transformLocked: false,
+        lockProgress: 0,
         hands: trackedHands,
         handCount: 2,
         cursorX: midX,
@@ -531,27 +836,19 @@ export class ArLandmarkGestureClassifier {
         rotateDelta,
         scrollDeltaY: 0,
         pinchRatio: (pose0.pinchRatio + poseB.pinchRatio) / 2,
-        confidence: (handA.score + handB.score) / 2,
+        confidence: twoHandConfidence,
         statusMessage,
         timestamp: nowTs,
       };
     }
 
-    // Clear two-hand history when back to 1 hand
-    this.prevTwoHandDist = null;
-    this.prevTwoHandAngle = null;
-    this.prevTwoHandMidX = null;
-    this.prevTwoHandMidY = null;
+    // Single hand present: clear two-hand history immediately to avoid jumps on return
+    this.clearTwoHandHistory();
+    this.lockHoldFrames = 0;
+    this.unlockHoldFrames = 0;
 
-    // 5. Closed Fist (all 4 fingers folded + thumb folded) — freeze/pause manipulation
-    const isClosedFist =
-      !pose0.indexExtended &&
-      !pose0.middleExtended &&
-      !pose0.ringExtended &&
-      !pose0.pinkyExtended &&
-      !pose0.isPinching;
-
-    if (isClosedFist) {
+    // 3. Single Closed Fist (freeze 1-hand manipulation)
+    if (pose0.isClosedFist) {
       const wasPinching = this.pinchActive;
       this.pinchActive = false;
       this.pinchHoldFrames = 0;
@@ -566,6 +863,9 @@ export class ArLandmarkGestureClassifier {
         ignoredReason: null,
         trackingActive: true,
         paused: false,
+        transformState: this.transformLocked ? 'locked' : 'idle',
+        transformLocked: this.transformLocked,
+        lockProgress: 0,
         hands: trackedHands,
         handCount: 1,
         cursorX: this.smoothCursorX,
@@ -577,12 +877,14 @@ export class ArLandmarkGestureClassifier {
         scrollDeltaY: 0,
         pinchRatio: pose0.pinchRatio,
         confidence: primary.score,
-        statusMessage: 'Closed fist — manipulation frozen',
+        statusMessage: this.transformLocked
+          ? 'Transform Locked — interaction clicks still work; 3D transform frozen.'
+          : 'Closed fist — manipulation frozen',
         timestamp: nowTs,
       };
     }
 
-    // 2 & 3. Thumb + Index Pinch (click vs drag with stability, cooldown, and release)
+    // 4. Pinch (Click vs Drag with stability, release & cooldown)
     if (pose0.isPinching) {
       this.prevScrollY = null;
       this.swipeHistory = [];
@@ -593,7 +895,7 @@ export class ArLandmarkGestureClassifier {
           this.pinchActive = true;
           this.pinchOriginX = this.smoothCursorX;
           this.pinchOriginY = this.smoothCursorY;
-          if (nowTs - this.lastPinchClickAt > 520) {
+          if (nowTs - this.lastPinchClickAt > this.calibration.gestureCooldownMs) {
             this.lastPinchClickAt = nowTs;
             this.lastAcceptedGesture = 'pinch';
             this.lastAcceptedAt = nowTs;
@@ -604,6 +906,9 @@ export class ArLandmarkGestureClassifier {
               ignoredReason: null,
               trackingActive: true,
               paused: false,
+              transformState: this.transformLocked ? 'locked' : 'one_hand_manipulation',
+              transformLocked: this.transformLocked,
+              lockProgress: 0,
               hands: trackedHands,
               handCount: 1,
               cursorX: this.smoothCursorX,
@@ -615,7 +920,7 @@ export class ArLandmarkGestureClassifier {
               scrollDeltaY: 0,
               pinchRatio: pose0.pinchRatio,
               confidence: primary.score,
-              statusMessage: 'Pinch select accepted',
+              statusMessage: 'Pinch click accepted',
               timestamp: nowTs,
             };
           }
@@ -626,6 +931,9 @@ export class ArLandmarkGestureClassifier {
             ignoredReason: 'Pinch cooldown active',
             trackingActive: true,
             paused: false,
+            transformState: this.transformLocked ? 'locked' : 'idle',
+            transformLocked: this.transformLocked,
+            lockProgress: 0,
             hands: trackedHands,
             handCount: 1,
             cursorX: this.smoothCursorX,
@@ -645,9 +953,12 @@ export class ArLandmarkGestureClassifier {
           gesture: 'point',
           acceptedGesture: this.lastAcceptedGesture,
           acceptedAt: this.lastAcceptedAt,
-          ignoredReason: 'Stabilizing pinch...',
+          ignoredReason: 'Stabilizing pinch…',
           trackingActive: true,
           paused: false,
+          transformState: this.transformLocked ? 'locked' : 'idle',
+          transformLocked: this.transformLocked,
+          lockProgress: 0,
           hands: trackedHands,
           handCount: 1,
           cursorX: this.smoothCursorX,
@@ -659,17 +970,17 @@ export class ArLandmarkGestureClassifier {
           scrollDeltaY: 0,
           pinchRatio: pose0.pinchRatio,
           confidence: primary.score,
-          statusMessage: 'Hold pinch briefly to select',
+          statusMessage: 'Hold pinch briefly to confirm…',
           timestamp: nowTs,
         };
       }
 
-      // Already pinching: transition to pinch_drag once moved or held >= 6 frames
+      // Active pinch -> pinch_drag once moved beyond jitter threshold
       const movedFromOrigin = Math.hypot(
         this.smoothCursorX - this.pinchOriginX,
         this.smoothCursorY - this.pinchOriginY
       );
-      if (this.pinchHoldFrames >= 6 || movedFromOrigin > 0.025) {
+      if (movedFromOrigin > 0.015) {
         this.lastAcceptedGesture = 'pinch_drag';
         this.lastAcceptedAt = nowTs;
         return {
@@ -679,32 +990,67 @@ export class ArLandmarkGestureClassifier {
           ignoredReason: null,
           trackingActive: true,
           paused: false,
+          transformState: this.transformLocked ? 'locked' : 'one_hand_manipulation',
+          transformLocked: this.transformLocked,
+          lockProgress: 0,
           hands: trackedHands,
           handCount: 1,
           cursorX: this.smoothCursorX,
           cursorY: this.smoothCursorY,
-          deltaX,
-          deltaY,
+          deltaX: this.transformLocked ? 0 : rawDeltaX * this.calibration.transformSensitivity,
+          deltaY: this.transformLocked ? 0 : rawDeltaY * this.calibration.transformSensitivity,
           scaleDelta: 1,
           rotateDelta: 0,
           scrollDeltaY: 0,
           pinchRatio: pose0.pinchRatio,
           confidence: primary.score,
-          statusMessage: 'Pinch & drag — moving object',
+          statusMessage: this.transformLocked
+            ? 'Transform Locked — drag disabled for locked object.'
+            : 'Pinch & drag active',
           timestamp: nowTs,
         };
       }
-    } else if (this.pinchActive) {
-      // Explicit pinch release event completes drag cleanly
+
+      return {
+        gesture: 'point',
+        acceptedGesture: this.lastAcceptedGesture,
+        acceptedAt: this.lastAcceptedAt,
+        ignoredReason: 'Pinch held stationary (prevents repeated clicks)',
+        trackingActive: true,
+        paused: false,
+        transformState: this.transformLocked ? 'locked' : 'one_hand_manipulation',
+        transformLocked: this.transformLocked,
+        lockProgress: 0,
+        hands: trackedHands,
+        handCount: 1,
+        cursorX: this.smoothCursorX,
+        cursorY: this.smoothCursorY,
+        deltaX: 0,
+        deltaY: 0,
+        scaleDelta: 1,
+        rotateDelta: 0,
+        scrollDeltaY: 0,
+        pinchRatio: pose0.pinchRatio,
+        confidence: primary.score,
+        statusMessage: 'Holding pinch — move hand to drag, or release.',
+        timestamp: nowTs,
+      };
+    }
+
+    // Pinch Release event on transition out of pinch
+    if (this.pinchActive) {
       this.pinchActive = false;
       this.pinchHoldFrames = 0;
       return {
         gesture: 'pinch_release',
-        acceptedGesture: this.lastAcceptedGesture,
-        acceptedAt: this.lastAcceptedAt,
+        acceptedGesture: 'pinch_release',
+        acceptedAt: nowTs,
         ignoredReason: null,
         trackingActive: true,
         paused: false,
+        transformState: this.transformLocked ? 'locked' : 'idle',
+        transformLocked: this.transformLocked,
+        lockProgress: 0,
         hands: trackedHands,
         handCount: 1,
         cursorX: this.smoothCursorX,
@@ -719,85 +1065,116 @@ export class ArLandmarkGestureClassifier {
         statusMessage: 'Pinch released',
         timestamp: nowTs,
       };
-    } else {
-      this.pinchHoldFrames = 0;
     }
+    this.pinchHoldFrames = 0;
 
-    // 9. Two-Finger Scroll (index + middle extended, ring + pinky folded)
-    const isTwoFingerScroll =
-      pose0.indexExtended && pose0.middleExtended && !pose0.ringExtended && !pose0.pinkyExtended;
+    // 5. Two-Finger Scroll (index + middle extended, ring & pinky curled)
+    const isTwoFingerScrollPose =
+      pose0.indexExtended &&
+      pose0.middleExtended &&
+      !pose0.ringExtended &&
+      !pose0.pinkyExtended;
 
-    if (isTwoFingerScroll) {
+    if (isTwoFingerScrollPose) {
       this.swipeHistory = [];
       const curY = (primary.viewportLandmarks[8].y + primary.viewportLandmarks[12].y) / 2;
-      const scrollDeltaY = this.prevScrollY !== null ? (curY - this.prevScrollY) * 650 : 0;
+      const rawScrollDy = this.prevScrollY !== null ? (curY - this.prevScrollY) * this.calibration.scrollSensitivity : 0;
       this.prevScrollY = curY;
-      this.lastAcceptedGesture = 'two_finger_scroll';
-      this.lastAcceptedAt = nowTs;
+
+      if (Math.abs(rawScrollDy) > 0.004) {
+        this.lastAcceptedGesture = 'two_finger_scroll';
+        this.lastAcceptedAt = nowTs;
+        return {
+          gesture: 'two_finger_scroll',
+          acceptedGesture: 'two_finger_scroll',
+          acceptedAt: nowTs,
+          ignoredReason: null,
+          trackingActive: true,
+          paused: false,
+          transformState: this.transformLocked ? 'locked' : 'idle',
+          transformLocked: this.transformLocked,
+          lockProgress: 0,
+          hands: trackedHands,
+          handCount: 1,
+          cursorX: this.smoothCursorX,
+          cursorY: this.smoothCursorY,
+          deltaX: 0,
+          deltaY: 0,
+          scaleDelta: 1,
+          rotateDelta: 0,
+          scrollDeltaY: rawScrollDy,
+          pinchRatio: pose0.pinchRatio,
+          confidence: primary.score,
+          statusMessage: rawScrollDy > 0 ? 'Two-finger scroll down' : 'Two-finger scroll up',
+          timestamp: nowTs,
+        };
+      }
       return {
         gesture: 'two_finger_scroll',
-        acceptedGesture: 'two_finger_scroll',
-        acceptedAt: nowTs,
+        acceptedGesture: this.lastAcceptedGesture,
+        acceptedAt: this.lastAcceptedAt,
         ignoredReason: null,
         trackingActive: true,
         paused: false,
+        transformState: this.transformLocked ? 'locked' : 'idle',
+        transformLocked: this.transformLocked,
+        lockProgress: 0,
         hands: trackedHands,
         handCount: 1,
         cursorX: this.smoothCursorX,
         cursorY: this.smoothCursorY,
-        deltaX,
-        deltaY,
+        deltaX: 0,
+        deltaY: 0,
         scaleDelta: 1,
         rotateDelta: 0,
-        scrollDeltaY,
+        scrollDeltaY: 0,
         pinchRatio: pose0.pinchRatio,
         confidence: primary.score,
-        statusMessage: 'Two-finger scroll active',
+        statusMessage: 'Two fingers ready — move up or down to scroll',
         timestamp: nowTs,
       };
     }
     this.prevScrollY = null;
 
-    // 4 & 8. Open Palm + Horizontal Swipe Detection
-    const isOpenPalm =
-      pose0.indexExtended && pose0.middleExtended && pose0.ringExtended && pose0.pinkyExtended;
-
-    if (isOpenPalm) {
+    // 6. Open Palm + Horizontal Swipe Left/Right
+    if (pose0.isOpenPalm) {
       const palmX = primary.viewportLandmarks[9].x;
       this.swipeHistory.push({ x: palmX, t: nowTs });
-      this.swipeHistory = this.swipeHistory.filter((s) => nowTs - s.t <= 360);
+      this.swipeHistory = this.swipeHistory.filter((item) => nowTs - item.t <= 360);
 
       if (this.swipeHistory.length >= 4 && nowTs - this.lastSwipeAt > 780) {
         const oldest = this.swipeHistory[0];
-        const dxSwipe = palmX - oldest.x;
-        const dtSwipe = Math.max(1, nowTs - oldest.t);
-        const swipeThreshold = 0.22 / Math.max(0.75, this.sensitivity);
-
-        if (Math.abs(dxSwipe) > swipeThreshold && dtSwipe <= 360) {
+        const dx = palmX - oldest.x;
+        const dt = Math.max(40, nowTs - oldest.t);
+        const velocity = Math.abs(dx) / (dt / 1000);
+        if (Math.abs(dx) > 0.16 && velocity > 0.52) {
+          const swipeGesture: ArGestureKind = dx < 0 ? 'swipe_left' : 'swipe_right';
           this.lastSwipeAt = nowTs;
           this.swipeHistory = [];
-          const swipeKind: ArGestureKind = dxSwipe > 0 ? 'swipe_right' : 'swipe_left';
-          this.lastAcceptedGesture = swipeKind;
+          this.lastAcceptedGesture = swipeGesture;
           this.lastAcceptedAt = nowTs;
           return {
-            gesture: swipeKind,
-            acceptedGesture: swipeKind,
+            gesture: swipeGesture,
+            acceptedGesture: swipeGesture,
             acceptedAt: nowTs,
             ignoredReason: null,
             trackingActive: true,
             paused: false,
+            transformState: this.transformLocked ? 'locked' : 'idle',
+            transformLocked: this.transformLocked,
+            lockProgress: 0,
             hands: trackedHands,
             handCount: 1,
             cursorX: this.smoothCursorX,
             cursorY: this.smoothCursorY,
-            deltaX: dxSwipe,
+            deltaX: dx,
             deltaY: 0,
             scaleDelta: 1,
             rotateDelta: 0,
             scrollDeltaY: 0,
             pinchRatio: pose0.pinchRatio,
             confidence: primary.score,
-            statusMessage: swipeKind === 'swipe_right' ? 'Swipe right recognized' : 'Swipe left recognized',
+            statusMessage: swipeGesture === 'swipe_left' ? 'Swipe left' : 'Swipe right',
             timestamp: nowTs,
           };
         }
@@ -810,26 +1187,29 @@ export class ArLandmarkGestureClassifier {
         ignoredReason: null,
         trackingActive: true,
         paused: false,
+        transformState: this.transformLocked ? 'locked' : 'idle',
+        transformLocked: this.transformLocked,
+        lockProgress: 0,
         hands: trackedHands,
         handCount: 1,
         cursorX: this.smoothCursorX,
         cursorY: this.smoothCursorY,
-        deltaX,
-        deltaY,
+        deltaX: 0,
+        deltaY: 0,
         scaleDelta: 1,
         rotateDelta: 0,
         scrollDeltaY: 0,
         pinchRatio: pose0.pinchRatio,
         confidence: primary.score,
-        statusMessage: 'Open palm — hand interaction mode active',
+        statusMessage: 'Open palm — swipe left/right or move cursor',
         timestamp: nowTs,
       };
     }
 
     this.swipeHistory = [];
 
-    // 1. Index Finger Pointing (AR cursor)
-    if (pose0.indexExtended && !pose0.middleExtended && !pose0.ringExtended && !pose0.pinkyExtended) {
+    // 7. Index Finger Pointing (navigation cursor)
+    if (pose0.indexExtended && !pose0.middleExtended) {
       return {
         gesture: 'point',
         acceptedGesture: this.lastAcceptedGesture,
@@ -837,18 +1217,21 @@ export class ArLandmarkGestureClassifier {
         ignoredReason: null,
         trackingActive: true,
         paused: false,
+        transformState: this.transformLocked ? 'locked' : 'idle',
+        transformLocked: this.transformLocked,
+        lockProgress: 0,
         hands: trackedHands,
         handCount: 1,
         cursorX: this.smoothCursorX,
         cursorY: this.smoothCursorY,
-        deltaX,
-        deltaY,
+        deltaX: rawDeltaX,
+        deltaY: rawDeltaY,
         scaleDelta: 1,
         rotateDelta: 0,
         scrollDeltaY: 0,
         pinchRatio: pose0.pinchRatio,
         confidence: primary.score,
-        statusMessage: 'Pointing — AR cursor tracking index fingertip',
+        statusMessage: 'Pointing — pinch thumb & index to select',
         timestamp: nowTs,
       };
     }
@@ -857,87 +1240,108 @@ export class ArLandmarkGestureClassifier {
       gesture: 'point',
       acceptedGesture: this.lastAcceptedGesture,
       acceptedAt: this.lastAcceptedAt,
-      ignoredReason: 'Neutral hand pose',
+      ignoredReason: null,
       trackingActive: true,
       paused: false,
+      transformState: this.transformLocked ? 'locked' : 'idle',
+      transformLocked: this.transformLocked,
+      lockProgress: 0,
       hands: trackedHands,
       handCount: 1,
       cursorX: this.smoothCursorX,
       cursorY: this.smoothCursorY,
-      deltaX,
-      deltaY,
+      deltaX: rawDeltaX,
+      deltaY: rawDeltaY,
       scaleDelta: 1,
       rotateDelta: 0,
       scrollDeltaY: 0,
       pinchRatio: pose0.pinchRatio,
       confidence: primary.score,
-      statusMessage: 'Hand detected — point, pinch, open palm, or close fist',
+      statusMessage: 'Hand tracked',
       timestamp: nowTs,
     };
   }
 }
 
-// Singleton MediaPipe HandLandmarker loader so navigating between AR stages reuses the loaded model
+// ---------------------------------------------------------------------------
+// MediaPipe HandLandmarker Singleton Loader
+// ---------------------------------------------------------------------------
+
 let sharedLandmarkerPromise: Promise<HandLandmarker> | null = null;
 let sharedLandmarkerInstance: HandLandmarker | null = null;
 
 const MEDIAPIPE_WASM_CANDIDATES = [
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm',
+  '/node_modules/@mediapipe/tasks-vision/wasm',
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm',
 ];
 
 const HAND_LANDMARKER_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
-export async function loadSharedHandLandmarker(): Promise<HandLandmarker> {
+export async function getSharedHandLandmarker(): Promise<HandLandmarker> {
   if (sharedLandmarkerInstance) return sharedLandmarkerInstance;
   if (sharedLandmarkerPromise) return sharedLandmarkerPromise;
 
   sharedLandmarkerPromise = (async () => {
-    let lastError: unknown = null;
+    let lastErr: unknown = null;
     for (const wasmBase of MEDIAPIPE_WASM_CANDIDATES) {
       try {
         const vision = await FilesetResolver.forVisionTasks(wasmBase);
-        for (const delegate of ['GPU', 'CPU'] as const) {
-          try {
-            const landmarker = await HandLandmarker.createFromOptions(vision, {
-              baseOptions: {
-                modelAssetPath: HAND_LANDMARKER_MODEL_URL,
-                delegate,
-              },
-              runningMode: 'VIDEO',
-              numHands: 2,
-              minHandDetectionConfidence: 0.55,
-              minHandPresenceConfidence: 0.5,
-              minTrackingConfidence: 0.5,
-            });
-            sharedLandmarkerInstance = landmarker;
-            return landmarker;
-          } catch (delegateErr) {
-            lastError = delegateErr;
-          }
+        try {
+          const gpu = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: HAND_LANDMARKER_MODEL_URL,
+              delegate: 'GPU',
+            },
+            runningMode: 'VIDEO',
+            numHands: 2,
+            minHandDetectionConfidence: 0.55,
+            minHandPresenceConfidence: 0.55,
+            minTrackingConfidence: 0.5,
+          });
+          sharedLandmarkerInstance = gpu;
+          return gpu;
+        } catch {
+          const cpu = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: HAND_LANDMARKER_MODEL_URL,
+              delegate: 'CPU',
+            },
+            runningMode: 'VIDEO',
+            numHands: 2,
+            minHandDetectionConfidence: 0.52,
+            minHandPresenceConfidence: 0.52,
+            minTrackingConfidence: 0.48,
+          });
+          sharedLandmarkerInstance = cpu;
+          return cpu;
         }
-      } catch (wasmErr) {
-        lastError = wasmErr;
+      } catch (err) {
+        lastErr = err;
       }
     }
     sharedLandmarkerPromise = null;
-    throw lastError instanceof Error
-      ? lastError
-      : new Error('Could not initialize MediaPipe Hand Landmarker in this browser.');
+    throw lastErr instanceof Error ? lastErr : new Error('Failed to load MediaPipe HandLandmarker.');
   })();
 
   return sharedLandmarkerPromise;
 }
 
-export function disposeSharedHandLandmarker(): void {
-  if (sharedLandmarkerInstance) {
-    try {
-      sharedLandmarkerInstance.close();
-    } catch {
-      // Ignore close error
+export function disposeSharedHandLandmarker() {
+  try {
+    sharedLandmarkerInstance?.close();
+  } catch {}
+  sharedLandmarkerInstance = null;
+  sharedLandmarkerPromise = null;
+}
+
+export function stopMediaStreamSafely(stream: MediaStream | null | undefined) {
+  if (!stream) return;
+  try {
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop();
+      } catch {}
     }
-    sharedLandmarkerInstance = null;
-    sharedLandmarkerPromise = null;
-  }
+  } catch {}
 }
