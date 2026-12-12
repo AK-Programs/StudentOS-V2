@@ -17,6 +17,7 @@
   "dependencies": {
     "@google/genai": "^2.4.0",
     "@lottiefiles/dotlottie-react": "^0.22.3",
+    "@mediapipe/tasks-vision": "^1.4.0",
     "@react-three/drei": "^9.120.4",
     "@react-three/fiber": "^8.17.10",
     "@react-three/postprocessing": "^2.16.3",

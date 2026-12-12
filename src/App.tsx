@@ -144,7 +144,6 @@ import { SyllabusStudyPlanner } from './components/SyllabusStudyPlanner';
 import { StudyHubDashboard } from './components/StudyHubDashboard';
 import { StudyHubTaskManager } from './components/StudyHubTaskManager';
 import { LearningTwinDashboard } from './components/learningTwin/LearningTwinDashboard';
-import { MindWorldWorkspace } from './components/mindworld/MindWorldWorkspace';
 import { VytronModal } from './components/whiteboard/vytron/VytronModal';
 import type { LearningTwinRouteTarget } from './lib/learningTwinService';
 import { OfficialTimetableViewer } from './components/OfficialTimetableViewer';
@@ -655,8 +654,20 @@ export default function App() {
 
   const [whatsNewUnreadCount, setWhatsNewUnreadCount] = useState<number>(0);
   const [dueCardsCount, setDueCardsCount] = useState<number>(0);
-  const [studyHubSubTab, setStudyHubSubTab] = useState<'dashboard' | 'tasks' | 'planner' | 'flashcards' | 'mindworld'>('dashboard');
-  const [mindWorldFocusNodeId, setMindWorldFocusNodeId] = useState<string | null>(null);
+  const [studyHubSubTab, setStudyHubSubTab] = useState<'dashboard' | 'tasks' | 'planner' | 'flashcards' | 'learning_twin'>(() => {
+    try {
+      const saved = localStorage.getItem('s_os_studyhub_subtab');
+      if (saved === 'dashboard' || saved === 'tasks' || saved === 'planner' || saved === 'flashcards' || saved === 'learning_twin') {
+        return saved;
+      }
+      if (localStorage.getItem('s_os_active_tab') === 'learning_twin') {
+        return 'learning_twin';
+      }
+    } catch {
+      // Ignore storage access failures
+    }
+    return 'dashboard';
+  });
   const [globalVytronLaunch, setGlobalVytronLaunch] = useState<{
     open: boolean;
     mode: 'landing' | 'hololab' | 'sandbox';
@@ -683,12 +694,14 @@ export default function App() {
       });
       return;
     }
+    if (target.tab === 'learning_twin') {
+      setStudyHubSubTab('learning_twin');
+      setActiveTab('study_hub');
+      return;
+    }
     if (target.tab === 'study_hub') {
-      if (target.mindWorldNodeId) {
-        setMindWorldFocusNodeId(target.mindWorldNodeId);
-      }
       if (
-        target.subTab === 'mindworld' ||
+        target.subTab === 'learning_twin' ||
         target.subTab === 'flashcards' ||
         target.subTab === 'tasks' ||
         target.subTab === 'planner' ||
@@ -703,9 +716,20 @@ export default function App() {
   };
 
   useEffect(() => {
+    try {
+      localStorage.setItem('s_os_studyhub_subtab', studyHubSubTab);
+    } catch (_) {}
+  }, [studyHubSubTab]);
+
+  useEffect(() => {
     if (activeTab === 'tasks') setStudyHubSubTab('tasks');
     else if (activeTab === 'planner') setStudyHubSubTab('planner');
     else if (activeTab === 'flashcards') setStudyHubSubTab('flashcards');
+    else if (activeTab === 'learning_twin') {
+      setStudyHubSubTab('learning_twin');
+      setActiveTab('study_hub');
+      return;
+    }
 
     try {
       localStorage.setItem('s_os_active_tab', activeTab);
@@ -8802,22 +8826,8 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                             </button>
                           )}
 
-                          {!presentationMode &&
-                            matchesFilter('Learning Twin Progress Strengths Goals', 'mastery insights timeline recommendations') && (
-                              <button
-                                type="button"
-                                data-testid="sidebar-learning-twin"
-                                onClick={() => handleTabSelect('learning_twin')}
-                                className={getSidebarBtnClass('learning_twin')}
-                                title="Learning Twin — Understand Your Progress. Discover Your Potential."
-                              >
-                                <Brain className="w-4 h-4 text-sky-400 shrink-0" />
-                                {sidebarOpen && <span className="truncate">Learning Twin</span>}
-                              </button>
-                            )}
-
                           {(!presentationMode || isTabAllowedInPresentation('study_hub')) &&
-                            matchesFilter('Study Hub Flashcards Tasks Planner', 'spaced repetition sm2 cards study center') && (
+                            matchesFilter('Study Hub Flashcards Tasks Planner Learning Twin', 'spaced repetition sm2 cards study center academic intelligence progress goals') && (
                               <div className="space-y-1">
                                 <button
                                   type="button"
@@ -8910,18 +8920,18 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                                       </button>
                                       <button
                                         type="button"
-                                        data-testid="sidebar-studyhub-mindworld"
+                                        data-testid="sidebar-studyhub-learning-twin"
                                         onClick={() => {
-                                          setStudyHubSubTab('mindworld');
+                                          setStudyHubSubTab('learning_twin');
                                           handleTabSelect('study_hub');
                                         }}
                                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
-                                          activeTab === 'study_hub' && studyHubSubTab === 'mindworld'
-                                            ? 'bg-indigo-600/25 text-indigo-200 font-semibold'
+                                          activeTab === 'study_hub' && studyHubSubTab === 'learning_twin'
+                                            ? 'bg-sky-600/25 text-sky-200 font-semibold'
                                             : 'text-slate-400 hover:text-white hover:bg-white/5'
                                         }`}
                                       >
-                                        <span className="truncate">MindWorld Universe</span>
+                                        <span className="truncate">Learning Twin</span>
                                       </button>
                                     </div>
                                   )}
@@ -10486,10 +10496,10 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                             description: 'Daily revision timetable and exam prep'
                           },
                           {
-                            id: 'mindworld',
-                            label: 'MindWorld Knowledge Universe',
-                            icon: '🧠',
-                            description: 'Explore how concepts, prerequisites, and subjects connect'
+                            id: 'learning_twin',
+                            label: 'Learning Twin',
+                            icon: '✨',
+                            description: 'Academic intelligence, strengths, subject trends & study goals'
                           }
                         ]}
                         selectedId={studyHubSubTab}
@@ -10510,8 +10520,8 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                           ? 'Study Center'
                           : studyHubSubTab === 'tasks'
                           ? 'Task Manager'
-                          : studyHubSubTab === 'mindworld'
-                          ? 'MindWorld'
+                          : studyHubSubTab === 'learning_twin'
+                          ? 'Learning Twin'
                           : 'Study Planner'}
                       </span>
                     </div>
@@ -10583,25 +10593,16 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                       />
                     </div>
                   )}
-                  {/* Sub-tab 4: MindWorld Knowledge Universe inside Study Hub */}
-                  {studyHubSubTab === 'mindworld' && currentUser && (
-                    <MindWorldWorkspace
+                  {/* Sub-tab 4: Learning Twin inside Study Hub */}
+                  {studyHubSubTab === 'learning_twin' && currentUser && (
+                    <LearningTwinDashboard
                       currentUser={currentUser}
-                      initialFocusNodeId={mindWorldFocusNodeId}
+                      tasks={tasks}
                       onBackToStudyHub={() => setStudyHubSubTab('dashboard')}
                       onNavigateTarget={handleLearningTwinNavigate}
                     />
                   )}
                 </div>
-              )}
-
-              {/* Tab: Learning Twin — Evidence-based Academic Companion */}
-              {activeTab === 'learning_twin' && currentUser && (
-                <LearningTwinDashboard
-                  currentUser={currentUser}
-                  tasks={tasks}
-                  onNavigateTarget={handleLearningTwinNavigate}
-                />
               )}
 
               {/* Tab: Personal Lecture Notes Workspace */}
@@ -15558,7 +15559,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
         </>
       )}
 
-      {/* Global VYTRON Launcher (HoloLab + AR World + Simulation Sandbox) for Learning Twin & MindWorld cross-navigation */}
+      {/* Global VYTRON Launcher (HoloLab + AR World + Simulation Sandbox) for Learning Twin cross-navigation */}
       <VytronModal
         isOpen={globalVytronLaunch.open}
         initialMode={globalVytronLaunch.mode}

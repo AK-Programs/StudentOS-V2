@@ -419,7 +419,7 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
               </div>
 
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Open your real authenticated Veylentra modules as floating, resizable spatial panels over your desk — with Learning Twin, MindWorld, Study Hub, gesture controls, and an AR virtual keyboard.
+                Open your real authenticated Veylentra modules as floating, resizable spatial panels over your live camera view — with Learning Twin, Study Hub, real-time hand gesture controls, and an AR virtual keyboard.
               </p>
 
               {/* Study Focus vs Full App Navigation */}
@@ -438,7 +438,7 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                     {spatialMode === 'study_focus' && <CheckCircle2 className="w-4 h-4 text-indigo-400" />}
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Launches MindWorld Knowledge Universe and Learning Twin side-by-side in floating spatial windows.
+                    Launches Learning Twin and Study Hub side-by-side in floating spatial windows over your camera feed.
                   </p>
                 </button>
 

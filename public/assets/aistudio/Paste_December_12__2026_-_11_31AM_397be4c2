@@ -1,0 +1,926 @@
+# VEYLENTRA — LEARNING TWIN UPGRADE + AR WORLD COMPLETE REPAIR
+
+## Primary objectives
+
+Perform TWO focused upgrades:
+
+1. Completely remove MindWorld from the current product scope.
+2. Upgrade Learning Twin and move it inside Study Hub.
+3. Repair and substantially upgrade AR World inside VYTRON → HoloLab.
+
+**IMPORTANT: The previous implementation of AR World is not working. Camera permission can be granted, but the camera feed is not visible and gestures do not work. Treat this as a real functional failure, not a UI improvement task.**
+
+Do not just redesign the interface. Find and fix the actual technical problems.
+
+Work as quickly and efficiently as possible. Inspect the existing implementation first, identify the root causes, and make targeted changes.
+
+Do not rebuild VYTRON, HoloLab, the entire Study Hub, or unrelated application modules.
+
+---
+
+# PART 1 — REMOVE MINDWORLD
+
+MindWorld is no longer a priority.
+
+Remove MindWorld from the current Veylentra user experience.
+
+Requirements:
+- Remove its entry from Study Hub.
+- Remove any sidebar or dashboard entries.
+- Remove its promotional cards, navigation links, and unfinished UI.
+- Remove unused MindWorld-specific routes and components where safe.
+- Remove unnecessary imports and dead code introduced exclusively for MindWorld.
+- Remove MindWorld-specific background requests and unnecessary API calls.
+- Do not leave broken navigation or empty placeholders.
+
+Do not delete existing student notes, saved mind maps, or shared academic records without first verifying their ownership and whether another existing feature uses them.
+
+Do not affect the existing Whiteboard mind-map functionality.
+
+Keep the application clean and free of references to an unfinished MindWorld feature.
+
+---
+
+# PART 2 — LEARNING TWIN UPGRADE
+
+## 1. Move Learning Twin into Study Hub
+
+Learning Twin must no longer appear as a separate main sidebar navigation item.
+
+Remove its standalone sidebar entry.
+
+Instead, integrate Learning Twin into the existing Study Hub.
+
+Requirements:
+- Add a polished Learning Twin entry/card within Study Hub.
+- Make it easy for students to discover.
+- Clicking it opens the full Learning Twin experience.
+- Preserve the existing Learning Twin route and backend functionality where possible.
+- Ensure browser refresh, direct navigation, and back navigation work.
+- Do not create duplicate Learning Twin pages.
+
+Study Hub should become the natural home for this academic intelligence experience.
+
+## 2. Completely upgrade Learning Twin UI/UX
+
+The current experience should be upgraded into a premium, modern, intelligent academic dashboard.
+
+It should feel like a sophisticated student intelligence system rather than a conventional school ERP report page.
+
+### Visual identity
+
+Create a polished interface using:
+- Rich but restrained gradients.
+- Layered cards.
+- Sophisticated typography.
+- Smooth transitions.
+- Animated data visualizations.
+- Interactive progress indicators.
+- Subtle glass and depth effects where appropriate.
+- Responsive layouts.
+- Beautiful empty states.
+- Clear information hierarchy.
+
+Avoid excessive neon, distracting animations, and unnecessary decoration.
+
+### Main dashboard
+
+Create a visually impressive Learning Twin overview containing:
+
+**A. Learning Overview**
+
+Display:
+- Student learning profile.
+- Subjects currently being studied.
+- Overall academic progress based on actual available evidence.
+- Recently studied topics.
+- Completed learning activities.
+- Current learning goals.
+- Recent achievements.
+
+**B. Knowledge Strengths**
+
+Show subjects and concepts where the student has demonstrated understanding.
+
+Each indicator must be based on actual academic evidence.
+
+Allow students to expand a subject to see the concepts supporting that progress.
+
+**C. Improvement Opportunities**
+
+Identify topics where additional revision or practice may be useful.
+
+Display:
+- Topic.
+- Subject and chapter.
+- Reason for the recommendation.
+- Supporting academic evidence.
+- Recommended learning material.
+- Suggested activity.
+
+Use encouraging language. Never label students as permanently weak or incapable.
+
+**D. Personalized Study Recommendations**
+
+Provide actionable recommendations.
+
+Examples:
+- Revise a particular concept.
+- Complete a pending assignment.
+- Practise a specific skill.
+- Review a prerequisite topic.
+- Open a related HoloLab learning experience.
+- Try an existing Simulation activity.
+
+Every recommendation must lead to a real existing Veylentra route or resource.
+
+Do not create fake navigation links.
+
+**E. Learning Timeline**
+
+Create a visual timeline of:
+- Learning milestones.
+- Completed lessons.
+- Assessments.
+- Study activities.
+- Achieved goals.
+- Academic progress over time.
+
+Include subject and date filters.
+
+**F. Learning Goals**
+
+Allow students to:
+- Create goals.
+- Set target dates.
+- Track progress.
+- Update goals.
+- Complete goals.
+- View previous goals.
+
+Persist goals using the existing authenticated backend and correct student ownership.
+
+**G. Subject Intelligence**
+
+Create attractive subject-level views.
+
+Each subject should show:
+- Demonstrated progress.
+- Topics completed.
+- Topics to revisit.
+- Assessment trends.
+- Suggested next activities.
+- Relevant learning resources.
+
+Use interactive charts rather than static decorative graphics.
+
+## 3. Improve the intelligence behind Learning Twin
+
+Do not let Learning Twin become a beautiful dashboard displaying meaningless numbers.
+
+Inspect existing academic data sources and integrate them properly.
+
+Use actual authorized data from:
+- Assignments.
+- Assessments.
+- Quizzes.
+- Learning resources.
+- Completed learning activities.
+- Existing academic records.
+- Study goals.
+
+Calculate numerical metrics from actual data using backend logic.
+
+Kreylis may assist with explanations, recommendations, and learning suggestions, but must not invent academic evidence.
+
+Each recommendation must have an understandable reason.
+
+If insufficient data exists, show a proper empty state such as:
+
+"Your Learning Twin is getting started. Complete learning activities and assessments to build your academic profile."
+
+Do not fabricate percentages or claim mastery without evidence.
+
+## 4. Kreylis integration
+
+Integrate Learning Twin with the existing Kreylis architecture.
+
+Kreylis should be able to:
+- Explain learning progress.
+- Explain why a topic is recommended.
+- Suggest revision activities.
+- Generate topic-specific practice.
+- Explain prerequisite relationships.
+- Recommend appropriate existing Veylentra resources.
+
+Use the existing server-side AI provider integration.
+
+Do not create another independent AI provider implementation.
+
+Do not expose provider keys in the frontend.
+
+## 5. Privacy and authorization
+
+- Students access their own Learning Twin.
+- Teachers and coordinators see information only according to existing role permissions.
+- Parent/Guardian access follows existing authorization rules.
+- Enforce student, school, tenant, grade, and section boundaries.
+- Do not expose private academic information through public URLs.
+- Never use fake student identities or hardcoded academic records.
+
+Verify backend authorization, not merely frontend visibility.
+
+---
+
+# PART 3 — AR WORLD: FIX THE ACTUAL CAMERA FAILURE
+
+## CRITICAL: CURRENT AR WORLD IS BROKEN
+
+The previous implementation has these failures:
+
+1. The student grants camera permission.
+2. The application still does not display the live camera feed.
+3. No visible virtual hand follows the real hand.
+4. Gestures are not recognized or do not trigger actions.
+5. The camera-based AR interaction is effectively unusable.
+
+Do not hide these failures with a redesigned interface.
+
+**First diagnose the existing implementation and repair the complete camera-to-rendering-to-hand-tracking-to-gesture pipeline.**
+
+Keep AR World inside:
+
+VYTRON → HoloLab → AR World.
+
+Do not create a separate application or top-level sidebar feature.
+
+## 1. Inspect and diagnose the complete camera pipeline
+
+Inspect:
+- AR World entry component.
+- Camera initialization logic.
+- `navigator.mediaDevices.getUserMedia`.
+- Video element creation and lifecycle.
+- Video playback.
+- Camera stream attachment.
+- Rendering and camera preview layers.
+- Hand-tracking initialization.
+- MediaPipe or existing tracking integration.
+- Canvas rendering.
+- Gesture recognition.
+- Device capability checks.
+- Browser permissions.
+- HTTPS requirements.
+- Component mount and unmount behavior.
+
+Find the actual reason the video is not visible.
+
+Possible areas to investigate:
+- Stream successfully obtained but never attached to the video element.
+- Missing or incorrectly assigned `srcObject`.
+- Video playback not started.
+- Missing `playsInline` or muted settings.
+- Incorrect video dimensions.
+- Video hidden behind the rendering canvas.
+- Incorrect positioning or stacking order.
+- Canvas covering the camera feed.
+- Camera initialization race conditions.
+- Hand tracker receiving an empty or invalid video frame.
+- Incorrect tracking initialization or model loading.
+- Frame processing not being called.
+- Rendering loop stopping unexpectedly.
+- React lifecycle cleanup stopping the camera too early.
+- Browser-specific camera limitations.
+
+These are investigation possibilities, not assumptions. Confirm the actual cause before changing code.
+
+## 2. Camera preview must visibly work
+
+After camera permission is granted, display the actual live camera feed immediately.
+
+Requirements:
+
+- Use the real camera stream.
+- Display it as the visible background of the AR viewport.
+- Keep the video element mounted and correctly attached.
+- Ensure the video has valid dimensions before initializing frame-based tracking.
+- Start playback correctly.
+- Use appropriate mobile video attributes, including inline playback.
+- Ensure the video is not hidden behind the canvas or other overlays.
+- Support front and rear camera selection where available.
+- Provide a camera-switch control where supported.
+- Handle permission denial and camera errors.
+- Handle devices without a camera.
+- Handle camera stream interruption.
+- Provide a retry control.
+
+The student must visibly see the live camera image.
+
+**Do not use a static image, simulated camera background, video placeholder, or prerecorded recording.**
+
+The camera preview must be live.
+
+## 3. Separate camera, tracking, and rendering states
+
+Create proper internal state management for:
+
+- Camera permission requested.
+- Camera permission granted.
+- Camera stream active.
+- Video ready.
+- Tracking model loading.
+- Tracking initialized.
+- Hand detected.
+- Gesture recognized.
+- Camera error.
+- Tracking error.
+- Session stopped.
+
+Show clear visual status indicators.
+
+For example:
+- Initializing camera.
+- Camera ready.
+- Loading hand tracking.
+- Show your hand to the camera.
+- Hand detected.
+- Tracking lost.
+- Reconnecting.
+
+Do not show "AR Ready" before the actual camera and tracking systems are ready.
+
+## 4. Fix camera lifecycle
+
+- Stop camera tracks when AR World closes.
+- Stop tracking loops when the component unmounts.
+- Dispose of tracking resources.
+- Prevent duplicate camera sessions.
+- Prevent multiple animation loops.
+- Clean up event listeners.
+- Handle browser tab visibility changes.
+- Recover gracefully if the camera stream is interrupted.
+
+Never keep the camera running silently after the student exits AR World.
+
+---
+
+# PART 4 — REAL-TIME VIRTUAL AR HAND
+
+This is a mandatory visual feature.
+
+When a student moves or points their actual hand in front of the camera, the application must display a virtual hand that follows the detected hand.
+
+The virtual hand must be visible directly over the live camera view.
+
+## 1. Hand tracking
+
+Use an appropriate real-time hand-tracking implementation.
+
+Preferred option:
+
+**Google MediaPipe Tasks Vision — Hand Landmarker**
+
+Documentation:
+https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker
+
+Use its actual live video detection capabilities.
+
+Track:
+- Hand position.
+- Palm position.
+- Wrist.
+- Finger joints.
+- Fingertips.
+- Thumb.
+- Index finger.
+- Hand orientation where available.
+- Left/right handedness.
+
+Support one hand reliably first. Add two-hand tracking if the device can handle it.
+
+Do not use arbitrary mouse coordinates or simulated hand movement.
+
+## 2. Display the virtual AR hand
+
+Render a visually attractive tracked hand overlay.
+
+The student should see:
+- A palm.
+- Thumb.
+- Index finger.
+- Middle finger.
+- Ring finger.
+- Little finger.
+- Finger joints.
+- Visible connections between joints.
+
+Use the actual tracked landmarks.
+
+When the student moves their hand:
+- The virtual hand follows.
+- When the student points, the virtual index finger points.
+- When the student opens their hand, the virtual hand opens.
+- When the student closes their hand, the virtual hand reflects that pose.
+- When the student performs a pinch, the virtual thumb and index finger move together.
+
+The virtual hand must not float independently or remain stuck at a fixed position.
+
+Use appropriate smoothing to reduce jitter without introducing excessive input delay.
+
+Mirror the hand display consistently with the camera preview.
+
+Ensure the coordinate mapping works correctly for different camera aspect ratios and orientations.
+
+## 3. Visual tracking feedback
+
+Show:
+- A subtle hand outline or skeleton.
+- A highlighted fingertip cursor.
+- Active gesture indication.
+- Tracking confidence or a simple tracking status.
+- A visual indication when a gesture is accepted.
+
+Allow students to toggle the detailed skeleton overlay.
+
+Use a polished visual style that fits VYTRON.
+
+---
+
+# PART 5 — IMPLEMENT WORKING GESTURES
+
+Gestures must be recognized from actual camera-tracked hand landmarks.
+
+Do not implement gesture buttons that merely imitate gesture recognition.
+
+Do not show a gesture as recognized unless the underlying hand-tracking data confirms it.
+
+## 1. Required gesture set
+
+Implement the following gestures:
+
+| Gesture | Actual action |
+|---|---|
+| Index finger pointing | Move the AR cursor |
+| Thumb + index pinch | Select or click |
+| Pinch and hold + move | Drag or reposition |
+| Open palm | Show hand interaction mode |
+| Closed fist | Pause or freeze the current manipulation |
+| Two-hand pinch and spread | Resize an object or spatial panel |
+| Two-hand movement | Rotate or reposition a selected object |
+| Horizontal swipe | Navigate between available panels or sections |
+| Two-finger/pinch hold | Scroll or move supported content, with clear recognition rules |
+| Designated pause gesture | Pause gesture interaction |
+
+Every listed gesture must have a working implementation and a test.
+
+Avoid overlapping gesture definitions.
+
+For example, a pinch used for selection must not also accidentally trigger resizing.
+
+Use temporal recognition, confidence thresholds, and release detection.
+
+## 2. Gesture recognition engine
+
+Implement a centralized gesture recognition layer.
+
+It should:
+- Receive real hand landmark data.
+- Determine hand poses.
+- Detect pinch distance.
+- Detect finger extension and folding.
+- Detect motion direction.
+- Track gesture duration.
+- Detect gesture release.
+- Smooth noisy movement.
+- Apply confidence thresholds.
+- Prevent repeated accidental triggers.
+- Handle hand tracking loss.
+
+Separate gesture recognition from UI action handling.
+
+This will allow the same gestures to control different AR modes.
+
+## 3. Gesture interaction in the live camera view
+
+Every gesture must operate directly within the actual camera view.
+
+Examples:
+
+**Pointing**
+The virtual fingertip becomes the cursor.
+
+**Pinching**
+The student pinches an actual virtual object or button.
+
+**Dragging**
+The student pinches and moves their hand to reposition the selected object.
+
+**Open palm**
+The system recognizes the pose and provides visible feedback.
+
+**Two-hand scaling**
+The distance between tracked hands controls object or panel size.
+
+**Two-hand movement**
+The system detects coordinated movement to manipulate an object.
+
+All interactions must be visible and responsive.
+
+Do not create a separate gesture demo that is disconnected from the actual AR environment.
+
+## 4. Avoid accidental gestures
+
+- Require a stable gesture for an appropriate short duration before triggering actions.
+- Add gesture cooldowns where necessary.
+- Distinguish a deliberate pinch from ordinary hand movement.
+- Prevent repeated clicks while a pinch remains held.
+- Use release events to complete drag and click actions correctly.
+- Show feedback when a gesture is ignored.
+- Allow gesture sensitivity to be adjusted.
+
+---
+
+# PART 6 — CONNECT GESTURES TO ACTUAL AR ACTIONS
+
+Gestures must control the actual experience.
+
+For 3D Learning:
+- Point to select a model or component.
+- Pinch to select.
+- Pinch and move to reposition.
+- Two-hand scaling to resize.
+- Two-hand movement to rotate.
+- Open the contextual learning panel using a recognized interaction.
+- Close or minimize panels using supported gestures.
+
+For 3D Veylentra, if already present:
+- Point to move the cursor.
+- Pinch to activate actual buttons.
+- Pinch and move to manipulate supported spatial panels.
+- Swipe to navigate.
+- Use supported scrolling gestures.
+- Interact with menus and links.
+- Support a virtual keyboard or another usable text-input method.
+- Submit supported forms through real application controls.
+
+Do not simulate successful navigation or form submissions.
+
+Gestures must invoke the same authorized actions as normal touch and mouse interaction.
+
+Keep standard controls available as alternatives.
+
+---
+
+# PART 7 — REBUILD THE AR ONBOARDING AND GESTURE GUIDE
+
+Before the first AR session, provide an attractive, interactive guide.
+
+## 1. AR introduction
+
+Explain:
+- What AR World does.
+- Why the camera is needed.
+- How hand tracking works.
+- What the student can interact with.
+- Which devices are supported.
+- How to stop the session.
+
+## 2. Gesture guide
+
+Create a visual gesture tutorial.
+
+Show each gesture with:
+- An animated hand illustration.
+- Correct finger positions.
+- Required movement.
+- The action it performs.
+- A practice activity.
+
+Do not rely on text alone.
+
+## 3. Live gesture calibration
+
+After the tutorial, enter a practice mode using the real camera.
+
+The student must be able to test:
+1. Pointing.
+2. Pinching.
+3. Dragging.
+4. Opening the palm.
+5. Closing the fist.
+6. Two-hand scaling, if two-hand tracking is supported.
+7. Swiping.
+8. Pausing and resuming interaction.
+
+Display a success indicator only when the actual gesture is detected.
+
+Allow the student to retry calibration.
+
+## 4. Persistent help
+
+Keep accessible controls for:
+- Gesture Guide.
+- AR Guide.
+- Recalibrate.
+- Pause tracking.
+- Resume tracking.
+- Exit AR.
+
+---
+
+# PART 8 — AR WORLD TECHNICAL REFERENCES AND LIBRARIES
+
+Inspect the existing project stack before choosing or installing dependencies.
+
+Use the following references to guide implementation.
+
+## A. Camera and hand tracking
+
+**MediaPipe Hand Landmarker**
+https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker
+
+Use for:
+- Live camera frame processing.
+- Hand detection.
+- 21 hand landmarks.
+- Left/right hand classification.
+- Gesture recognition inputs.
+
+GitHub reference:
+https://github.com/google-ai-edge/mediapipe
+
+Use browser-compatible packages and APIs that match the project's installed versions.
+
+## B. WebXR and AR
+
+**WebXR API reference**
+https://developer.mozilla.org/en-US/docs/Web/API/WebXR_Device_API
+
+**WebXR official samples**
+https://github.com/immersive-web/webxr-samples
+
+Use for:
+- AR capability detection.
+- Immersive AR sessions where supported.
+- Hand-input reference implementations.
+- Surface hit testing.
+- Anchors.
+- AR session lifecycle.
+
+WebXR availability is not universal.
+
+Do not make WebXR a hard dependency for all mobile devices.
+
+Where immersive WebXR is unavailable, use a compatible camera-background AR implementation with actual tracked hand overlays and 3D rendering.
+
+Do not call a normal 3D viewer full camera-based AR.
+
+## C. 3D rendering
+
+Use the existing rendering stack where possible.
+
+References:
+- https://github.com/mrdoob/three.js
+- https://github.com/pmndrs/react-three-fiber
+- https://github.com/pmndrs/drei
+
+Use actual 3D models and geometry.
+
+Do not introduce duplicate rendering engines.
+
+## D. AR hand implementation reference
+
+https://github.com/damiansire/web-ar-hand-tracking
+
+Inspect its architecture for:
+- Live camera input.
+- MediaPipe hand landmarks.
+- 3D hand visualization.
+- Browser-based rendering.
+
+Use it as a technical reference, not as a replacement for the Veylentra application.
+
+## E. Performance
+
+Where useful:
+- Process hand tracking in a Web Worker.
+- Avoid unnecessary React renders on every hand landmark update.
+- Keep high-frequency tracking data in refs or an appropriate lightweight state system.
+- Use a stable animation loop.
+- Reduce processing resolution on weaker devices.
+- Avoid running multiple inference loops.
+- Reuse models and tracking resources.
+
+---
+
+# PART 9 — LEARNING TWIN UI ANIMATION LIBRARIES
+
+Upgrade Learning Twin using selected animated React components.
+
+Inspect these resources:
+
+### 1. Magic UI
+https://github.com/magicuidesign/magicui
+
+Use suitable components for:
+- Animated backgrounds.
+- Dashboard introductions.
+- Subtle visual effects.
+- Progress and highlight sections.
+
+### 2. React Bits
+https://github.com/DavidHDev/react-bits
+
+Use suitable components for:
+- Animated cards.
+- Text effects.
+- Micro-interactions.
+- Background effects.
+- Interactive UI elements.
+
+### 3. Motion
+https://github.com/motiondivision/motion
+
+Use for:
+- Page transitions.
+- Layout animations.
+- Animated cards.
+- Spring-based interactions.
+- Expand and collapse transitions.
+- Interactive dashboard feedback.
+
+Do not install all libraries blindly.
+
+Inspect existing dependencies and versions.
+
+Prefer Motion as the main animation engine and selectively reuse components from Magic UI and React Bits.
+
+Avoid duplicated animation systems.
+
+Respect reduced-motion preferences.
+
+Animations must not interfere with charts, forms, scrolling, or accessibility.
+
+## UI agent skills
+
+Inspect and use relevant skills or implementation references:
+
+1. Three.js Skills:
+https://github.com/emiliodominguez/threejs-skills
+
+2. React Three Fiber Best Practices:
+https://github.com/emalorenzo/three-agent-skills/blob/main/skills/r3f-best-practices/SKILL.md
+
+3. Magic UI:
+https://github.com/magicuidesign/magicui
+
+4. WebXR Samples:
+https://github.com/immersive-web/webxr-samples
+
+Read the actual instructions before applying them.
+
+Check licenses, package compatibility, and API versions.
+
+Do not install unrelated dependencies or run unknown scripts blindly.
+
+---
+
+# PART 10 — CAMERA PRIVACY AND SECURITY
+
+This is mandatory.
+
+- Camera permission must be requested only after explicit student action.
+- Show a visible camera-active indicator.
+- Do not record or save camera footage.
+- Do not upload camera footage to the backend.
+- Prefer local hand tracking.
+- Do not use face identification.
+- Do not create biometric student profiles.
+- Stop camera tracks immediately when AR closes.
+- Do not keep the camera active in the background.
+- Do not store hand images.
+- Do not send raw camera frames to Kreylis.
+- Use clear permission and error explanations.
+
+All student interactions must remain within existing role and school permissions.
+
+---
+
+# PART 11 — TESTING: DO NOT CLAIM SUCCESS WITHOUT REAL VERIFICATION
+
+This is especially important for AR World.
+
+## A. Learning Twin tests
+
+Verify:
+- Learning Twin no longer appears as a main sidebar item.
+- Learning Twin is accessible inside Study Hub.
+- Dashboard loads real student data.
+- Progress calculations are correct.
+- Recommendations have supporting evidence.
+- Goals persist correctly.
+- Kreylis integration works.
+- Role restrictions are enforced.
+- Responsive UI works.
+- Animations do not interfere with functionality.
+
+## B. Camera tests
+
+Verify:
+- Camera permission is requested.
+- Camera permission is granted.
+- The live camera stream is obtained.
+- The video element receives the actual stream.
+- Video playback starts.
+- Live camera image is visible.
+- Video dimensions are valid.
+- Camera image is not covered by the canvas.
+- Hand tracking receives real video frames.
+- Camera switching works where supported.
+- Camera shutdown works.
+- Camera recovery works after interruption.
+
+A granted permission alone is NOT a passing test.
+
+## C. Virtual hand tests
+
+Verify:
+- Real hand detection occurs.
+- The virtual hand appears over the camera.
+- All tracked finger joints update.
+- Index pointing is visible.
+- Pinching is visible.
+- Open and closed hand poses are reflected.
+- Hand movement follows actual movement.
+- Mirroring and orientation are correct.
+- Tracking loss is handled.
+- Two-hand interaction works where supported.
+
+## D. Gesture tests
+
+Test every gesture individually.
+
+Verify that each:
+- Is detected from real landmarks.
+- Produces the intended visual feedback.
+- Triggers the correct actual action.
+- Does not accidentally trigger another gesture.
+- Works with reasonable lighting and normal hand movement.
+- Recovers after tracking is interrupted.
+
+## E. Device compatibility
+
+Test the actual deployed-equivalent experience on available devices.
+
+Record:
+- Device.
+- Browser.
+- OS.
+- Camera support.
+- Hand-tracking support.
+- AR support.
+- Gesture support.
+- Performance.
+
+Do not claim universal mobile support without testing.
+
+If a device does not support a required AR capability, explain the limitation and provide a working alternative.
+
+## F. Regression tests
+
+Verify:
+- VYTRON still works.
+- HoloLab still works.
+- Simulation Sandbox still works.
+- Time Travel still works.
+- Study Hub still works.
+- Whiteboard still works.
+- Byte still works.
+- Kreylis still works.
+- Phonon TTS still works.
+- Existing authentication and permissions remain intact.
+
+---
+
+# PART 12 — FINAL IMPLEMENTATION REPORT
+
+When finished, report:
+
+1. MindWorld elements removed.
+2. Learning Twin sidebar changes.
+3. Learning Twin Study Hub integration.
+4. Learning Twin UI/UX improvements.
+5. Actual Learning Twin data and AI integrations.
+6. Root cause of the previous AR camera failure.
+7. Exact camera repair implemented.
+8. How the live camera feed is displayed.
+9. How the virtual hand is rendered and tracked.
+10. Each gesture implemented and its actual action.
+11. Libraries and dependencies added or reused.
+12. Devices and browsers tested.
+13. Tests performed and their results.
+14. Remaining limitations.
+
+Separate fully working functionality from partially implemented functionality.
+
+**FINAL PRIORITY: Fix AR World functionality first, then complete the Learning Twin upgrade. A beautiful interface without a working camera, tracked virtual hand, and real gesture interactions is not an acceptable completion.**

@@ -58,7 +58,6 @@ export interface TopicMasterySummary {
   lastActivityAt: string;
   evidenceSummary: string;
   evidenceItems: LearningEvidenceItem[];
-  mindWorldNodeId?: string;
   holoLabModuleId?: string;
   simulationId?: string;
 }
@@ -66,7 +65,6 @@ export interface TopicMasterySummary {
 export interface LearningTwinRouteTarget {
   tab: string;
   subTab?: string;
-  mindWorldNodeId?: string;
   holoLabModuleId?: string;
   simulationId?: string;
 }
@@ -76,7 +74,7 @@ export interface LearningTwinRecommendation {
   title: string;
   subject: string;
   topic: string;
-  category: 'prerequisite' | 'practice' | 'revision' | 'pending_activity' | 'hololab' | 'mindworld' | 'simulation';
+  category: 'prerequisite' | 'practice' | 'revision' | 'pending_activity' | 'hololab' | 'simulation';
   explanation: string;
   evidenceBasis: string;
   actionLabel: string;
@@ -172,55 +170,6 @@ export interface LearningTwinAIInterpretation {
   nextQuestion: string;
 }
 
-const LOCAL_LT_CACHE_PREFIX = 'veylentra_learning_twin_summary_v1_';
-
-export interface MindWorldTwinSignals {
-  userId: string;
-  strengthNodeIds: string[];
-  needsPracticeNodeIds: string[];
-  recommendedNodeIds: string[];
-  updatedAt: string;
-}
-
-export function saveMindWorldTwinSignals(profile: LearningTwinProfile): void {
-  if (typeof window === 'undefined' || !profile.isSelfView || !profile.student.id) return;
-  try {
-    const signals: MindWorldTwinSignals = {
-      userId: profile.student.id,
-      strengthNodeIds: Array.from(
-        new Set(profile.strengths.map((s) => s.mindWorldNodeId).filter(Boolean) as string[])
-      ),
-      needsPracticeNodeIds: Array.from(
-        new Set(profile.topicsToImprove.map((t) => t.mindWorldNodeId).filter(Boolean) as string[])
-      ),
-      recommendedNodeIds: Array.from(
-        new Set(
-          profile.recommendations
-            .map((r) => r.routeTarget.mindWorldNodeId)
-            .filter(Boolean) as string[]
-        )
-      ),
-      updatedAt: profile.generatedAt,
-    };
-    window.sessionStorage.setItem(`${LOCAL_LT_CACHE_PREFIX}${profile.student.id}`, JSON.stringify(signals));
-  } catch {
-    // Ignore storage quota issues
-  }
-}
-
-export function getMindWorldTwinSignals(userId: string | undefined): MindWorldTwinSignals | null {
-  if (typeof window === 'undefined' || !userId) return null;
-  try {
-    const raw = window.sessionStorage.getItem(`${LOCAL_LT_CACHE_PREFIX}${userId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as MindWorldTwinSignals;
-    if (!parsed || parsed.userId !== userId) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
 async function gatherAuthorizedStudyHubEvidence(currentUser: UserProfile, tasks: Task[] = []) {
   const canonicalId = getCanonicalUserId(currentUser?.uid || currentUser?.email);
   const [decks, sessions] = await Promise.all([
@@ -294,7 +243,6 @@ export async function fetchLearningTwinProfile(params: {
     };
   }
   const profile = data.profile as LearningTwinProfile;
-  saveMindWorldTwinSignals(profile);
   return { ok: true, profile };
 }
 

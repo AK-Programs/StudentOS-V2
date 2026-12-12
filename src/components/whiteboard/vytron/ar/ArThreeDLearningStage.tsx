@@ -3,13 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Veylentra AR World — Option A: 3D Learning Stage
- * - Genuine live camera feed (<video>) + transparent Three.js WebGL overlay
- * - Reuses real VYTRON HoloLab 3D models via buildHoloLabScene()
- * - Surface placement reticle supporting 1 to 3 simultaneous placed models
- * - Full transform controls (move, rotate, resize, explode layers, raycast part inspect)
- * - On-device camera hand-gesture controls + always-available touch/mouse/keyboard fallback
- * - Movable & minimizable AR Learning Panel (part details, guided steps, quiz)
- * - Immediate MediaStream track termination and Three.js disposal on exit/unmount
+ * - Always-mounted live <video> camera preview (z-0) so granted streams display immediately
+ * - Transparent Three.js WebGL overlay (z-10) reusing real VYTRON HoloLab 3D scenes
+ * - Real-time MediaPipe 21-landmark Virtual AR Hand overlay (z-20)
+ * - All 10 hand gestures mapped to real 3D interactions + touch/mouse/keyboard controls
+ * - Movable & minimizable AR Learning Panel with part inspection, guided steps & quiz
+ * - Explicit pipeline status indicators, camera switcher, retry, skeleton toggle & instant track cleanup
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,8 +18,9 @@ import {
   ArrowLeft,
   BookOpen,
   Camera,
-  CheckCircle2,
   Compass,
+  Eye,
+  EyeOff,
   Hand,
   HelpCircle,
   Layers,
@@ -30,6 +30,7 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   ShieldCheck,
@@ -47,13 +48,10 @@ import {
 } from '../hololab/holoLabCatalog';
 import { buildHoloLabScene, type BuiltHoloLabScene } from '../hololab/holoLabSceneBuilders';
 import type { HoloLabModule, HoloLabSubjectId } from '../hololab/holoLabTypes';
-import {
-  detectSoftwareWebGL,
-  OnDeviceCameraGestureTracker,
-  requestArCameraStream,
-  stopMediaStreamSafely,
-  type ArGestureFrame,
-} from '../../../../lib/arCapabilityAndGestureEngine';
+import { detectSoftwareWebGL } from '../../../../lib/arCapabilityAndGestureEngine';
+import type { ArGestureSnapshot } from '../../../../lib/arHandTrackingEngine';
+import { useArCameraAndHandSession } from '../../../../hooks/useArCameraAndHandSession';
+import { ArVirtualHandOverlay } from './ArVirtualHandOverlay';
 
 interface PlacedArModel {
   instanceId: string;
@@ -75,20 +73,6 @@ interface ArThreeDLearningStageProps {
   onOpenGuide: (tab?: 'intro' | 'gestures' | 'practice' | 'compatibility') => void;
   onExitAr: () => void;
 }
-
-const DEFAULT_GESTURE_FRAME: ArGestureFrame = {
-  gesture: 'none',
-  trackingActive: false,
-  cursorX: 0.5,
-  cursorY: 0.5,
-  deltaX: 0,
-  deltaY: 0,
-  scaleDelta: 1,
-  rotateDelta: 0,
-  confidence: 0,
-  handCount: 0,
-  statusMessage: 'Move your hand into camera view or use touch/mouse controls.',
-};
 
 function disposeObjectTree(root: THREE.Object3D) {
   root.traverse((obj) => {
@@ -114,21 +98,15 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
   onOpenGuide,
   onExitAr,
 }) => {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const trackerRef = useRef<OnDeviceCameraGestureTracker | null>(null);
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const learningPanelScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const [cameraStatus, setCameraStatus] = useState<'idle' | 'starting' | 'active' | 'fallback'>(
-    useCamera ? 'starting' : 'fallback'
-  );
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [gesturesEnabled, setGesturesEnabled] = useState(useCamera);
   const [gesturesPaused, setGesturesPaused] = useState(false);
-  const [gestureFrame, setGestureFrame] = useState<ArGestureFrame>(DEFAULT_GESTURE_FRAME);
+  const [showHandSkeleton, setShowHandSkeleton] = useState(true);
+  const [frozenByFist, setFrozenByFist] = useState(false);
 
-  // Placed 3D models (1 to 3 simultaneous models on AR surface)
   const initialModule = useMemo(
     () => HOLOLAB_MODULES.find((m) => m.id === initialModuleId) || HOLOLAB_MODULES[0],
     [initialModuleId]
@@ -140,7 +118,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
       instanceId: 'ar-model-1',
       moduleId: initialModule.id,
       title: initialModule.title,
-      position: [0, -0.35, 0],
+      position: [0, -0.3, 0],
       rotationY: 0.25,
       rotationX: 0.12,
       scale: 0.85,
@@ -150,12 +128,10 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
   const [activeInstanceId, setActiveInstanceId] = useState<string>('ar-model-1');
   const [selectedPartId, setSelectedPartId] = useState<string | null>(initialModule.parts[0]?.id || null);
 
-  // Catalog drawer for adding / switching models inside AR
   const [showCatalogDrawer, setShowCatalogDrawer] = useState(false);
   const [catalogSubject, setCatalogSubject] = useState<HoloLabSubjectId>(initialModule.subject);
   const [catalogSearch, setCatalogSearch] = useState('');
 
-  // Movable, minimizable AR Learning Panel
   const [panelMinimized, setPanelMinimized] = useState(false);
   const [panelTab, setPanelTab] = useState<'part' | 'steps' | 'quiz'>('part');
   const [panelPos, setPanelPos] = useState<{ x: number; y: number }>({ x: 16, y: 76 });
@@ -169,20 +145,12 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
     origY: 76,
   });
 
-  // Live refs for Three.js animation loop without remounting WebGL
   const placedModelsRef = useRef<PlacedArModel[]>(placedModels);
   const activeInstanceIdRef = useRef<string>(activeInstanceId);
   const selectedPartIdRef = useRef<string | null>(selectedPartId);
   const placementModeRef = useRef<boolean>(placementMode);
   const builtMapRef = useRef<
-    Map<
-      string,
-      {
-        moduleId: string;
-        wrapper: THREE.Group;
-        built: BuiltHoloLabScene;
-      }
-    >
+    Map<string, { moduleId: string; wrapper: THREE.Group; built: BuiltHoloLabScene }>
   >(new Map());
   const sceneRef = useRef<THREE.Scene | null>(null);
   const camera3DRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -198,15 +166,12 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
   useEffect(() => {
     placedModelsRef.current = placedModels;
   }, [placedModels]);
-
   useEffect(() => {
     activeInstanceIdRef.current = activeInstanceId;
   }, [activeInstanceId]);
-
   useEffect(() => {
     selectedPartIdRef.current = selectedPartId;
   }, [selectedPartId]);
-
   useEffect(() => {
     placementModeRef.current = placementMode;
   }, [placementMode]);
@@ -235,113 +200,75 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
     []
   );
 
-  // Stop camera & gesture tracker safely
-  const shutdownCameraAndTracker = useCallback(() => {
-    trackerRef.current?.stop();
-    trackerRef.current = null;
-    stopMediaStreamSafely(streamRef.current);
-    streamRef.current = null;
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-  }, []);
-
-  const handleExit = useCallback(() => {
-    shutdownCameraAndTracker();
-    onExitAr();
-  }, [shutdownCameraAndTracker, onExitAr]);
-
-  // Initialize camera stream only when useCamera is true
-  useEffect(() => {
-    if (!useCamera) {
-      setCameraStatus('fallback');
-      setGesturesEnabled(false);
-      return;
-    }
-    let cancelled = false;
-    setCameraStatus('starting');
-    setCameraError(null);
-
-    requestArCameraStream(facingMode === 'environment').then((res) => {
-      if (cancelled) {
-        stopMediaStreamSafely(res.stream);
+  // Connect all 10 MediaPipe hand gestures to actual 3D Learning AR actions
+  const handleGestureFrame = useCallback(
+    (snap: ArGestureSnapshot) => {
+      if (snap.gesture === 'pause_toggle') {
+        setGesturesPaused(snap.paused);
         return;
       }
-      if (!res.ok || !res.stream) {
-        setCameraStatus('fallback');
-        setCameraError(res.error || 'Camera unavailable. Continuing in Standard 3D Mode.');
-        setGesturesEnabled(false);
+      if (!snap.trackingActive || snap.paused) return;
+
+      if (snap.gesture === 'closed_fist') {
+        setFrozenByFist(true);
         return;
       }
-      streamRef.current = res.stream;
-      setFacingMode(res.facingMode || 'environment');
-      if (videoRef.current) {
-        videoRef.current.srcObject = res.stream;
-        videoRef.current.play().catch(() => {});
-      }
-      setCameraStatus('active');
-    });
+      setFrozenByFist(false);
 
-    return () => {
-      cancelled = true;
-      shutdownCameraAndTracker();
-    };
-  }, [useCamera, facingMode, shutdownCameraAndTracker]);
-
-  // Run on-device camera gesture tracker when camera is active & gestures enabled
-  useEffect(() => {
-    if (cameraStatus !== 'active' || !gesturesEnabled || !videoRef.current) {
-      trackerRef.current?.stop();
-      trackerRef.current = null;
-      return;
-    }
-    const tracker = new OnDeviceCameraGestureTracker({
-      sensitivity: gestureSensitivity,
-      mirrorX: facingMode === 'user',
-    });
-    tracker.setPaused(gesturesPaused);
-    trackerRef.current = tracker;
-
-    tracker.start(videoRef.current, (frame) => {
-      setGestureFrame(frame);
-      if (frame.gesture === 'paused' || !frame.trackingActive) return;
-
-      if (frame.gesture === 'pinch_drag') {
+      if (snap.gesture === 'pinch_drag') {
         updateActiveModel((m) => ({
           ...m,
           position: [
-            Math.max(-3.2, Math.min(3.2, m.position[0] + frame.deltaX * 5.0)),
-            Math.max(-2.0, Math.min(2.2, m.position[1] - frame.deltaY * 4.2)),
+            Math.max(-3.2, Math.min(3.2, m.position[0] + snap.deltaX * 5.2)),
+            Math.max(-2.0, Math.min(2.2, m.position[1] - snap.deltaY * 4.4)),
             m.position[2],
           ],
         }));
-      } else if (frame.gesture === 'two_hand_scale') {
+      } else if (snap.gesture === 'two_hand_scale') {
         updateActiveModel((m) => ({
           ...m,
-          scale: Math.max(0.35, Math.min(2.1, m.scale * frame.scaleDelta)),
+          scale: Math.max(0.35, Math.min(2.2, m.scale * snap.scaleDelta)),
         }));
-      } else if (frame.gesture === 'two_hand_rotate') {
+      } else if (snap.gesture === 'two_hand_rotate') {
         updateActiveModel((m) => ({
           ...m,
-          rotationY: m.rotationY + frame.rotateDelta * 1.6,
+          rotationY: m.rotationY + snap.rotateDelta * 1.85 + snap.deltaX * 2.2,
+          rotationX: Math.max(-1.2, Math.min(1.2, m.rotationX + snap.deltaY * 1.6)),
         }));
-      } else if (frame.gesture === 'swipe_left' || frame.gesture === 'swipe_right') {
-        const dir = frame.gesture === 'swipe_right' ? 1 : -1;
+      } else if (snap.gesture === 'two_finger_scroll') {
+        if (learningPanelScrollRef.current && Math.abs(snap.scrollDeltaY) > 1) {
+          learningPanelScrollRef.current.scrollTop += snap.scrollDeltaY;
+        }
+      } else if (snap.gesture === 'swipe_left' || snap.gesture === 'swipe_right') {
+        const dir = snap.gesture === 'swipe_right' ? 1 : -1;
         setPlacedModels((prev) => {
           if (prev.length > 1) {
             const idx = prev.findIndex((p) => p.instanceId === activeInstanceIdRef.current);
             const next = prev[(idx + dir + prev.length) % prev.length];
             if (next) setActiveInstanceId(next.instanceId);
-          } else {
-            return prev.map((m) => ({ ...m, rotationY: m.rotationY + dir * 0.65 }));
+            return prev;
           }
-          return prev;
+          return prev.map((m) => ({ ...m, rotationY: m.rotationY + dir * 0.7 }));
         });
-      } else if (frame.gesture === 'pinch') {
-        // Raycast at spatial cursor to select a 3D part
+      } else if (snap.gesture === 'pinch') {
+        // First check if pinching over an interactive HUD button inside the stage
+        const container = stageContainerRef.current;
+        if (container) {
+          const rect = container.getBoundingClientRect();
+          const clientX = rect.left + snap.cursorX * rect.width;
+          const clientY = rect.top + snap.cursorY * rect.height;
+          const hitEl = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+          const clickable = hitEl?.closest?.('button, [role="button"], input') as HTMLElement | null;
+          if (clickable && container.contains(clickable)) {
+            clickable.click();
+            return;
+          }
+        }
+
+        // Otherwise raycast against all placed 3D HoloLab parts at the fingertip cursor
         const cam = camera3DRef.current;
         if (!cam) return;
-        const ndc = new THREE.Vector2(frame.cursorX * 2 - 1, -(frame.cursorY * 2 - 1));
+        const ndc = new THREE.Vector2(snap.cursorX * 2 - 1, -(snap.cursorY * 2 - 1));
         const raycaster = new THREE.Raycaster();
         raycaster.setFromCamera(ndc, cam);
         const meshes: THREE.Object3D[] = [];
@@ -351,41 +278,46 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
         const hits = raycaster.intersectObjects(meshes, false);
         for (const h of hits) {
           let cur: THREE.Object3D | null = h.object;
+          let foundPart: string | null = null;
+          let foundInst: string | null = null;
           while (cur) {
-            if (cur.userData?.partId) {
-              setSelectedPartId(String(cur.userData.partId));
-              setPanelMinimized(false);
-              setPanelTab('part');
-              return;
-            }
+            if (!foundPart && cur.userData?.partId) foundPart = String(cur.userData.partId);
+            if (!foundInst && cur.userData?.instanceId) foundInst = String(cur.userData.instanceId);
             cur = cur.parent;
+          }
+          if (foundInst) setActiveInstanceId(foundInst);
+          if (foundPart) {
+            setSelectedPartId(foundPart);
+            setPanelMinimized(false);
+            setPanelTab('part');
+            return;
           }
         }
       }
-    });
+    },
+    [updateActiveModel]
+  );
 
-    return () => {
-      tracker.stop();
-      trackerRef.current = null;
-    };
-  }, [cameraStatus, gesturesEnabled, facingMode, updateActiveModel]);
+  const session = useArCameraAndHandSession({
+    enabled: useCamera,
+    gesturesEnabled,
+    gesturesPaused,
+    sensitivity: gestureSensitivity,
+    initialFacing: 'user',
+    onGestureFrame: handleGestureFrame,
+  });
 
-  useEffect(() => {
-    trackerRef.current?.setSensitivity(gestureSensitivity);
-  }, [gestureSensitivity]);
+  const handleExit = useCallback(() => {
+    session.stopSession();
+    onExitAr();
+  }, [session, onExitAr]);
 
-  useEffect(() => {
-    trackerRef.current?.setPaused(gesturesPaused);
-  }, [gesturesPaused]);
-
-  // Synchronize placedModels array with Three.js scene wrappers
   const syncPlacedModelsToScene = useCallback(() => {
     const scene = sceneRef.current;
     if (!scene) return;
     const currentMap = builtMapRef.current;
     const keepIds = new Set(placedModelsRef.current.map((m) => m.instanceId));
 
-    // Remove deleted instances
     for (const [id, entry] of currentMap.entries()) {
       if (!keepIds.has(id)) {
         scene.remove(entry.wrapper);
@@ -394,7 +326,6 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
       }
     }
 
-    // Add or update existing instances
     placedModelsRef.current.forEach((pm) => {
       const existing = currentMap.get(pm.instanceId);
       if (existing && existing.moduleId === pm.moduleId) {
@@ -425,7 +356,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
     syncPlacedModelsToScene();
   }, [placedModels, syncPlacedModelsToScene]);
 
-  // Mount transparent-alpha Three.js renderer over camera video
+  // Transparent Three.js WebGL stage layered cleanly over <video> (z-10)
   useEffect(() => {
     const container = canvasMountRef.current;
     if (!container) return;
@@ -459,6 +390,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
+    renderer.domElement.style.background = 'transparent';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
@@ -475,7 +407,6 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
     rimLight.position.set(-5, 3, -5);
     scene.add(rimLight);
 
-    // Surface placement reticle ring
     const reticle = new THREE.Group();
     const outerRing = new THREE.Mesh(
       new THREE.RingGeometry(0.95, 1.08, 48),
@@ -494,7 +425,6 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
 
     syncPlacedModelsToScene();
 
-    // Pointer / touch interaction on 3D canvas
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
 
@@ -573,7 +503,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
       const factor = e.deltaY < 0 ? 1.07 : 0.93;
       updateActiveModel((m) => ({
         ...m,
-        scale: Math.max(0.35, Math.min(2.1, m.scale * factor)),
+        scale: Math.max(0.35, Math.min(2.2, m.scale * factor)),
       }));
     };
 
@@ -682,27 +612,24 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
     };
   }, [syncPlacedModelsToScene, updateActiveModel]);
 
-  // Keyboard accessibility controls for 3D transforms
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'ArrowLeft') updateActiveModel((m) => ({ ...m, rotationY: m.rotationY - 0.2 }));
       if (e.key === 'ArrowRight') updateActiveModel((m) => ({ ...m, rotationY: m.rotationY + 0.2 }));
-      if (e.key === '+' || e.key === '=') updateActiveModel((m) => ({ ...m, scale: Math.min(2.1, m.scale + 0.1) }));
+      if (e.key === '+' || e.key === '=') updateActiveModel((m) => ({ ...m, scale: Math.min(2.2, m.scale + 0.1) }));
       if (e.key === '-') updateActiveModel((m) => ({ ...m, scale: Math.max(0.35, m.scale - 0.1) }));
       if (e.key.toLowerCase() === 'r') {
-        updateActiveModel((m) => ({ ...m, position: [0, -0.35, 0], rotationX: 0.12, rotationY: 0.25, scale: 0.85, explode: 0 }));
+        updateActiveModel((m) => ({ ...m, position: [0, -0.3, 0], rotationX: 0.12, rotationY: 0.25, scale: 0.85, explode: 0 }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [updateActiveModel]);
 
-  // Place additional model (up to 3 simultaneous models)
   const handlePlaceNewModel = (modId: string) => {
     const modDef = HOLOLAB_MODULES.find((m) => m.id === modId) || HOLOLAB_MODULES[0];
     if (placedModels.length >= 3) {
-      // Replace active model when 3 are already placed
       updateActiveModel((m) => ({
         ...m,
         moduleId: modDef.id,
@@ -716,9 +643,9 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
       return;
     }
     const offsetPositions: Array<[number, number, number]> = [
-      [0, -0.35, 0],
-      [-2.1, -0.35, -0.4],
-      [2.1, -0.35, -0.4],
+      [0, -0.3, 0],
+      [-2.1, -0.3, -0.4],
+      [2.1, -0.3, -0.4],
     ];
     const nextIdx = placedModels.length;
     const newId = `ar-model-${Date.now()}`;
@@ -728,7 +655,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
         instanceId: newId,
         moduleId: modDef.id,
         title: modDef.title,
-        position: offsetPositions[nextIdx] || [0, -0.35, 0],
+        position: offsetPositions[nextIdx] || [0, -0.3, 0],
         rotationY: 0.2,
         rotationX: 0.1,
         scale: 0.72,
@@ -766,7 +693,6 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
     );
   }, [catalogSearch, catalogSubject, learningMode]);
 
-  // Drag handler for movable AR Learning Panel
   const startPanelDrag = (e: React.PointerEvent) => {
     panelDragRef.current = {
       dragging: true,
@@ -792,56 +718,48 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full bg-slate-950 overflow-hidden select-none text-slate-100">
-      {/* Background: Live Camera Video OR Standard 3D Spatial Backdrop */}
-      {cameraStatus === 'active' ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className={`absolute inset-0 w-full h-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
-        />
-      ) : (
+    <div
+      ref={(el) => {
+        stageContainerRef.current = el;
+        session.containerRef.current = el;
+      }}
+      className="relative w-full h-full bg-slate-950 overflow-hidden select-none text-slate-100"
+    >
+      {/* Layer 0: ALWAYS-MOUNTED Live Camera Video Preview */}
+      <video
+        ref={session.videoRef}
+        autoPlay
+        playsInline
+        muted
+        className={`absolute inset-0 w-full h-full object-cover z-0 transition-opacity duration-200 ${
+          session.isCameraLive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        } ${session.actualFacing === 'user' ? 'scale-x-[-1]' : ''}`}
+      />
+
+      {/* Fallback spatial backdrop ONLY when camera is off/unavailable */}
+      {!session.isCameraLive && (
         <div
-          className="absolute inset-0"
+          className="absolute inset-0 z-0"
           style={{
             background:
-              'radial-gradient(circle at 50% 35%, rgba(14, 165, 233, 0.14), rgba(2, 6, 23, 0.98) 72%)',
+              'radial-gradient(circle at 50% 35%, rgba(14, 165, 233, 0.16), rgba(2, 6, 23, 0.98) 72%)',
           }}
         />
       )}
 
-      {/* Transparent Three.js WebGL Overlay */}
-      <div ref={canvasMountRef} className="absolute inset-0 w-full h-full" />
+      {/* Layer 10: Transparent Three.js WebGL Overlay */}
+      <div ref={canvasMountRef} className="absolute inset-0 w-full h-full z-10" />
 
-      {/* On-Device Hand Gesture Spatial Cursor */}
-      {cameraStatus === 'active' && gesturesEnabled && gestureFrame.trackingActive && !gesturesPaused && (
-        <div
-          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 transition-transform duration-75"
-          style={{
-            left: `${gestureFrame.cursorX * 100}%`,
-            top: `${gestureFrame.cursorY * 100}%`,
-          }}
-        >
-          <div
-            className={`w-9 h-9 rounded-full border-2 flex items-center justify-center ${
-              gestureFrame.gesture === 'pinch' || gestureFrame.gesture === 'pinch_drag'
-                ? 'border-emerald-400 bg-emerald-500/25 scale-90'
-                : 'border-sky-400 bg-sky-500/15'
-            }`}
-          >
-            <div className="w-2 h-2 rounded-full bg-white" />
-          </div>
-          <div className="mt-1 px-2 py-0.5 rounded bg-slate-950/90 border border-slate-700 text-[10px] font-semibold text-sky-200 whitespace-nowrap text-center">
-            {gestureFrame.gesture.replace('_', ' ')}
-          </div>
-        </div>
-      )}
+      {/* Layer 20: Real-Time 21-Landmark Virtual AR Hand Canvas */}
+      <ArVirtualHandOverlay
+        snapshotRef={session.snapshotRef}
+        showSkeleton={showHandSkeleton}
+        active={session.isCameraLive && gesturesEnabled}
+      />
 
-      {/* Top AR HUD Bar (No backdrop-blur over WebGL) */}
-      <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        <div className="flex items-center gap-2 pointer-events-auto">
+      {/* Layer 30: Top AR HUD Bar */}
+      <div className="absolute top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div className="flex flex-wrap items-center gap-2 pointer-events-auto">
           <button
             type="button"
             onClick={handleExit}
@@ -851,32 +769,42 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
             <span>Exit AR</span>
           </button>
 
-          <div className="px-2.5 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 text-xs font-semibold text-slate-100 flex items-center gap-2">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>
-              {cameraStatus === 'active'
-                ? 'Camera Active · On-Device Only'
-                : cameraStatus === 'starting'
-                ? 'Requesting Camera...'
-                : 'Standard 3D Mode (Camera Off)'}
-            </span>
+          <div
+            data-testid="ar-camera-status"
+            className="px-2.5 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 text-xs font-semibold text-slate-100 flex items-center gap-2"
+          >
+            <ShieldCheck
+              className={`w-3.5 h-3.5 shrink-0 ${
+                session.phase === 'hand_detected'
+                  ? 'text-emerald-400'
+                  : session.phase === 'camera_error' || session.phase === 'tracking_error'
+                  ? 'text-amber-400'
+                  : 'text-sky-400'
+              }`}
+            />
+            <span>{session.statusLabel}</span>
+            {session.videoDimensions.width > 0 && (
+              <span className="hidden lg:inline text-[10px] font-mono text-slate-400">
+                ({session.videoDimensions.width}×{session.videoDimensions.height})
+              </span>
+            )}
           </div>
 
-          {cameraStatus === 'active' && (
+          {useCamera && (
             <button
               type="button"
-              onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
+              onClick={session.switchCamera}
               className="px-2.5 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 hover:border-sky-500 text-xs text-slate-200 flex items-center gap-1 cursor-pointer"
               title="Switch front/rear camera"
             >
               <Camera className="w-3.5 h-3.5 text-sky-400" />
-              <span className="hidden sm:inline">{facingMode === 'environment' ? 'Rear Cam' : 'Front Cam'}</span>
+              <span className="hidden sm:inline">{session.actualFacing === 'environment' ? 'Rear Cam' : 'Front Cam'}</span>
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 pointer-events-auto">
-          {cameraStatus === 'active' && (
+        <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+          {session.isCameraLive && (
             <>
               <button
                 type="button"
@@ -888,17 +816,28 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
                 }`}
               >
                 <Hand className="w-3.5 h-3.5" />
-                <span>{gesturesEnabled ? 'Gestures On' : 'Gestures Off'}</span>
+                <span>{gesturesEnabled ? 'Hand AR On' : 'Hand AR Off'}</span>
               </button>
               {gesturesEnabled && (
-                <button
-                  type="button"
-                  onClick={() => setGesturesPaused((p) => !p)}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1 cursor-pointer"
-                >
-                  {gesturesPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
-                  <span className="hidden sm:inline">{gesturesPaused ? 'Resume' : 'Pause'}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowHandSkeleton((s) => !s)}
+                    className="px-2 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 hover:border-sky-500 text-xs text-slate-200 flex items-center gap-1 cursor-pointer"
+                    title="Toggle Virtual Hand Skeleton"
+                  >
+                    {showHandSkeleton ? <Eye className="w-3.5 h-3.5 text-sky-400" /> : <EyeOff className="w-3.5 h-3.5 text-slate-400" />}
+                    <span className="hidden md:inline">Skeleton</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGesturesPaused((p) => !p)}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    {gesturesPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
+                    <span className="hidden sm:inline">{gesturesPaused ? 'Resume' : 'Pause'}</span>
+                  </button>
+                </>
               )}
             </>
           )}
@@ -914,35 +853,37 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
 
           <button
             type="button"
-            onClick={() => onOpenGuide('gestures')}
+            onClick={() => onOpenGuide('practice')}
             className="px-2.5 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 hover:border-sky-500 text-slate-200 text-xs font-semibold flex items-center gap-1 cursor-pointer"
           >
             <HelpCircle className="w-3.5 h-3.5 text-sky-400" />
-            <span className="hidden sm:inline">AR Guide</span>
+            <span className="hidden sm:inline">Calibrate / Guide</span>
           </button>
         </div>
       </div>
 
-      {/* Camera Fallback Notice */}
-      {cameraError && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 max-w-lg px-3.5 py-2 rounded-lg bg-amber-950/95 border border-amber-500/50 text-amber-200 text-xs flex items-center gap-2">
-          <span>{cameraError}</span>
-          <button
-            type="button"
-            onClick={() => setCameraError(null)}
-            className="p-0.5 text-amber-300 hover:text-white cursor-pointer"
-            aria-label="Dismiss camera notice"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+      {/* Camera / Tracking Error Banner with Retry */}
+      {session.errorMessage && (
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 max-w-xl px-3.5 py-2 rounded-lg bg-amber-950/95 border border-amber-500/50 text-amber-200 text-xs flex items-center gap-2.5">
+          <span>{session.errorMessage}</span>
+          {useCamera && (
+            <button
+              type="button"
+              onClick={session.retryCamera}
+              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Retry Camera</span>
+            </button>
+          )}
         </div>
       )}
 
       {/* Surface Placement Banner */}
-      {placementMode && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-slate-950/95 border border-sky-500/60 flex items-center gap-3 text-xs">
+      {placementMode && !session.errorMessage && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl bg-slate-950/95 border border-sky-500/60 flex items-center gap-3 text-xs">
           <Target className="w-4 h-4 text-sky-400 shrink-0" />
-          <span className="text-slate-200">Aim the reticle at a flat surface, then lock model placement.</span>
+          <span className="text-slate-200">Position the reticle or pinch-drag your 3D model, then lock placement.</span>
           <button
             type="button"
             onClick={() => setPlacementMode(false)}
@@ -955,7 +896,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
 
       {/* Movable & Minimizable AR Learning Panel */}
       <div
-        className="absolute z-20 w-[300px] sm:w-[330px] rounded-xl bg-slate-950/95 border border-slate-700 shadow-2xl overflow-hidden"
+        className="absolute z-30 w-[300px] sm:w-[330px] rounded-xl bg-slate-950/95 border border-slate-700 shadow-2xl overflow-hidden"
         style={{ left: `${panelPos.x}px`, top: `${panelPos.y}px` }}
       >
         <div
@@ -977,8 +918,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
         </div>
 
         {!panelMinimized && (
-          <div className="p-3 space-y-2.5 max-h-[55vh] overflow-y-auto text-xs">
-            {/* Placed Instances Switcher */}
+          <div ref={learningPanelScrollRef} className="p-3 space-y-2.5 max-h-[54vh] overflow-y-auto text-xs">
             {placedModels.length > 1 && (
               <div className="flex flex-wrap gap-1">
                 {placedModels.map((pm, idx) => (
@@ -1002,13 +942,11 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
               </div>
             )}
 
-            {/* Learning Objective */}
             <p className="text-[11px] text-slate-300 leading-relaxed bg-slate-900/90 border border-slate-800 rounded-lg p-2">
               <span className="font-semibold text-sky-300">Objective: </span>
               {activeModule.learningObjective}
             </p>
 
-            {/* Panel Sub-tabs */}
             <div className="grid grid-cols-3 gap-1 bg-slate-900 p-0.5 rounded-lg border border-slate-800">
               {(['part', 'steps', 'quiz'] as const).map((t) => (
                 <button
@@ -1139,9 +1077,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
                           );
                         })}
                       </div>
-                      {answered && (
-                        <p className="text-[11px] text-sky-300 pt-1">{q.explanation}</p>
-                      )}
+                      {answered && <p className="text-[11px] text-sky-300 pt-1">{q.explanation}</p>}
                     </div>
                   );
                 })}
@@ -1151,9 +1087,9 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
         )}
       </div>
 
-      {/* Model Selector Drawer (Add / Switch Models) */}
+      {/* Model Selector Drawer */}
       {showCatalogDrawer && (
-        <div className="absolute top-16 right-3 z-30 w-80 max-h-[70vh] rounded-xl bg-slate-950/95 border border-slate-700 shadow-2xl flex flex-col overflow-hidden">
+        <div className="absolute top-16 right-3 z-40 w-80 max-h-[70vh] rounded-xl bg-slate-950/95 border border-slate-700 shadow-2xl flex flex-col overflow-hidden">
           <div className="px-3.5 py-2.5 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
             <span className="text-xs font-bold text-white flex items-center gap-1.5">
               <BookOpen className="w-3.5 h-3.5 text-sky-400" />
@@ -1218,19 +1154,23 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
         </div>
       )}
 
-      {/* Bottom AR Transform & Gesture Status Bar */}
-      <div className="absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        {/* Gesture Status Pill */}
-        <div className="px-3 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 text-[11px] text-slate-300 flex items-center gap-2 pointer-events-auto">
+      {/* Bottom AR Transform & Hand Telemetry Bar */}
+      <div className="absolute bottom-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div className="px-3 py-1.5 rounded-lg bg-slate-950/95 border border-slate-700 text-[11px] text-slate-200 flex items-center gap-2 pointer-events-auto">
           <Hand className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-          <span className="max-w-[260px] truncate">
-            {cameraStatus === 'active' && gesturesEnabled
-              ? gesturesPaused
-                ? 'Gestures paused — touch/mouse active'
-                : gestureFrame.statusMessage
+          <span className="max-w-[300px] truncate">
+            {session.isCameraLive && gesturesEnabled
+              ? frozenByFist
+                ? 'Closed fist — manipulation frozen'
+                : session.hudSnapshot.statusMessage
               : 'Drag to rotate · Shift+Drag to move · Scroll to resize · Click part to inspect'}
           </span>
-          {cameraStatus === 'active' && gesturesEnabled && (
+          {session.hudSnapshot.trackingActive && (
+            <span className="text-[10px] font-mono text-emerald-400 shrink-0">
+              {session.hudSnapshot.handCount}H · {Math.round(session.hudSnapshot.confidence * 100)}%
+            </span>
+          )}
+          {session.isCameraLive && gesturesEnabled && (
             <label className="hidden md:flex items-center gap-1 text-[10px] text-slate-400 pl-2 border-l border-slate-700">
               <Sliders className="w-3 h-3" />
               <input
@@ -1247,7 +1187,6 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
           )}
         </div>
 
-        {/* Direct Touch/Mouse Transform Controls */}
         <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950/95 border border-slate-700 pointer-events-auto text-xs">
           <button
             type="button"
@@ -1275,7 +1214,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => updateActiveModel((m) => ({ ...m, scale: Math.min(2.1, m.scale + 0.12) }))}
+            onClick={() => updateActiveModel((m) => ({ ...m, scale: Math.min(2.2, m.scale + 0.12) }))}
             className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 cursor-pointer"
             title="Scale Up"
           >
@@ -1315,7 +1254,7 @@ export const ArThreeDLearningStage: React.FC<ArThreeDLearningStageProps> = ({
             onClick={() =>
               updateActiveModel((m) => ({
                 ...m,
-                position: [0, -0.35, 0],
+                position: [0, -0.3, 0],
                 rotationX: 0.12,
                 rotationY: 0.25,
                 scale: 0.85,

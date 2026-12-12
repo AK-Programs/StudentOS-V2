@@ -74,7 +74,6 @@ export interface TopicMasterySummary {
   lastActivityAt: string;
   evidenceSummary: string;
   evidenceItems: LearningEvidenceItem[];
-  mindWorldNodeId?: string;
   holoLabModuleId?: string;
   simulationId?: string;
 }
@@ -84,14 +83,13 @@ export interface LearningTwinRecommendation {
   title: string;
   subject: string;
   topic: string;
-  category: 'prerequisite' | 'practice' | 'revision' | 'pending_activity' | 'hololab' | 'mindworld' | 'simulation';
+  category: 'prerequisite' | 'practice' | 'revision' | 'pending_activity' | 'hololab' | 'simulation';
   explanation: string;
   evidenceBasis: string;
   actionLabel: string;
   routeTarget: {
     tab: string;
     subTab?: string;
-    mindWorldNodeId?: string;
     holoLabModuleId?: string;
     simulationId?: string;
   };
@@ -209,12 +207,11 @@ function saveFallbackGoalsStore() {
 
 loadFallbackGoalsStore();
 
-// Canonical real cross-links between academic topics and real MindWorld / HoloLab / Simulation IDs
+// Canonical real cross-links between academic topics and real HoloLab / Simulation IDs
 const TOPIC_RESOURCE_BRIDGES: Array<{
   keywords: string[];
   subject: string;
   chapter: string;
-  mindWorldNodeId: string;
   holoLabModuleId?: string;
   simulationId?: string;
   prerequisiteLabel?: string;
@@ -223,7 +220,6 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['algebra', 'equation', 'variable', 'linear', 'quadratic', 'polynomial'],
     subject: 'Mathematics',
     chapter: 'Algebraic Foundations',
-    mindWorldNodeId: 'math-equations',
     holoLabModuleId: 'math-surface-calculus',
     prerequisiteLabel: 'Fractions & Arithmetic Operations',
   },
@@ -231,7 +227,6 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['fraction', 'ratio', 'proportion', 'arithmetic', 'number'],
     subject: 'Mathematics',
     chapter: 'Number Systems & Fractions',
-    mindWorldNodeId: 'math-fractions',
     holoLabModuleId: 'math-platonic-solids',
     prerequisiteLabel: 'Arithmetic Fundamentals',
   },
@@ -239,14 +234,12 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['geometry', 'vector', 'solid', 'triangle', 'polyhedra', 'cube', 'sphere', 'graph'],
     subject: 'Mathematics',
     chapter: 'Geometry & Spatial Reasoning',
-    mindWorldNodeId: 'math-graphs',
     holoLabModuleId: 'math-3d-vectors',
   },
   {
     keywords: ['heart', 'circulatory', 'blood', 'cardiac', 'ventricle', 'atrium', 'anatomy'],
     subject: 'Biology',
     chapter: 'Human Circulatory System',
-    mindWorldNodeId: 'bio-circulatory',
     holoLabModuleId: 'bio-human-heart',
     simulationId: 'human-heart',
     prerequisiteLabel: 'Cell Organization & Tissues',
@@ -255,7 +248,6 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['cell', 'mitochondria', 'nucleus', 'organelle', 'photosynthesis', 'chloroplast', 'plant', 'xylem'],
     subject: 'Biology',
     chapter: 'Cellular Biology',
-    mindWorldNodeId: 'bio-cell',
     holoLabModuleId: 'bio-eukaryotic-cell',
     prerequisiteLabel: 'Biological Molecules',
   },
@@ -263,7 +255,6 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['dna', 'genetics', 'gene', 'chromosome', 'heredity', 'rna'],
     subject: 'Biology',
     chapter: 'Molecular Genetics',
-    mindWorldNodeId: 'bio-dna',
     holoLabModuleId: 'bio-dna-replication',
     prerequisiteLabel: 'Cell Nucleus & Chromatin',
   },
@@ -271,7 +262,6 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['molecule', 'bond', 'vsepr', 'covalent', 'atom', 'orbital', 'chemistry', 'chemical', 'crystal'],
     subject: 'Chemistry',
     chapter: 'Atomic Structure & Chemical Bonding',
-    mindWorldNodeId: 'chem-bonding',
     holoLabModuleId: 'chem-vsepr-molecules',
     prerequisiteLabel: 'Atomic Structure & Valence Electrons',
   },
@@ -279,7 +269,6 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['circuit', 'ohm', 'voltage', 'current', 'resistor', 'electricity', 'magnet', 'electromagnet'],
     subject: 'Physics',
     chapter: 'Electricity & Magnetism',
-    mindWorldNodeId: 'phys-circuits',
     holoLabModuleId: 'phys-dc-circuit',
     simulationId: 'electric-circuits',
     prerequisiteLabel: 'Electric Charge & Energy',
@@ -288,7 +277,6 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['force', 'motion', 'newton', 'kinematics', 'gravity', 'projectile', 'wave', 'optics', 'light'],
     subject: 'Physics',
     chapter: 'Mechanics & Waves',
-    mindWorldNodeId: 'phys-newtons-laws',
     holoLabModuleId: 'phys-wave-interference',
     simulationId: 'newtons-laws',
     prerequisiteLabel: 'Vectors & Units of Measurement',
@@ -297,7 +285,6 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['solar', 'planet', 'orbit', 'astronomy', 'space', 'star', 'black hole'],
     subject: 'Astronomy',
     chapter: 'Planetary & Stellar Systems',
-    mindWorldNodeId: 'astro-solar-system',
     holoLabModuleId: 'astro-solar-system',
     prerequisiteLabel: 'Universal Gravitation',
   },
@@ -305,14 +292,12 @@ const TOPIC_RESOURCE_BRIDGES: Array<{
     keywords: ['earth', 'volcano', 'tectonic', 'crust', 'mantle', 'geography', 'water cycle', 'geology'],
     subject: 'Geography & Earth Science',
     chapter: 'Earth Structure & Plate Tectonics',
-    mindWorldNodeId: 'earth-tectonics',
     holoLabModuleId: 'earth-volcano-plates',
   },
   {
     keywords: ['history', 'civilization', 'revolution', 'industrial', 'empire', 'treaty', 'constitution'],
     subject: 'History',
     chapter: 'Modern World & Civic Transitions',
-    mindWorldNodeId: 'hist-industrial-rev',
   },
 ];
 
@@ -497,7 +482,6 @@ export function buildLearningTwinProfile(params: {
       lastActivityAt: t.lastActivityAt,
       evidenceSummary,
       evidenceItems: t.items.slice(0, 5),
-      mindWorldNodeId: bridge?.mindWorldNodeId,
       holoLabModuleId: bridge?.holoLabModuleId,
       simulationId: bridge?.simulationId,
     };
@@ -515,13 +499,11 @@ export function buildLearningTwinProfile(params: {
           label: 'Review in Study Hub Flashcards',
           routeTarget: { tab: 'study_hub', subTab: 'flashcards' },
         },
+        {
+          label: 'Open Class Materials & Notes',
+          routeTarget: { tab: 'materials' },
+        },
       ];
-      if (bridge?.mindWorldNodeId) {
-        suggestedResources.push({
-          label: `Explore ${t.topicName} Prerequisites in MindWorld`,
-          routeTarget: { tab: 'study_hub', subTab: 'mindworld', mindWorldNodeId: bridge.mindWorldNodeId },
-        });
-      }
       if (bridge?.holoLabModuleId) {
         suggestedResources.push({
           label: 'Inspect 3D Model in VYTRON HoloLab',
@@ -551,7 +533,7 @@ export function buildLearningTwinProfile(params: {
 
   for (const item of topicsToImprove.slice(0, 3)) {
     const bridge = matchTopicBridge(`${item.topicName} ${item.chapter}`, item.subject);
-    if (bridge?.prerequisiteLabel && bridge.mindWorldNodeId) {
+    if (bridge?.prerequisiteLabel) {
       recommendations.push({
         id: `rec-prereq-${item.topicId}`,
         title: `Revisit ${bridge.prerequisiteLabel} before advancing ${item.topicName}`,
@@ -560,8 +542,8 @@ export function buildLearningTwinProfile(params: {
         category: 'prerequisite',
         explanation: `Recommended because your recent evidence in ${item.topicName} (${item.evidenceSummary}) suggests strengthening its core foundation first.`,
         evidenceBasis: item.evidenceSummary,
-        actionLabel: 'Open in MindWorld',
-        routeTarget: { tab: 'study_hub', subTab: 'mindworld', mindWorldNodeId: bridge.mindWorldNodeId },
+        actionLabel: 'Review Flashcards',
+        routeTarget: { tab: 'study_hub', subTab: 'flashcards' },
         priority: 'high',
       });
     }
@@ -576,6 +558,20 @@ export function buildLearningTwinProfile(params: {
         evidenceBasis: item.evidenceSummary,
         actionLabel: 'Launch HoloLab',
         routeTarget: { tab: 'vytron_hololab', holoLabModuleId: bridge.holoLabModuleId },
+        priority: 'medium',
+      });
+    }
+    if (bridge?.simulationId) {
+      recommendations.push({
+        id: `rec-sim-${item.topicId}`,
+        title: `Experiment with ${item.topicName} in Simulation Sandbox`,
+        subject: item.subject,
+        topic: item.topicName,
+        category: 'simulation',
+        explanation: `Testing live parameters in Simulation Sandbox reinforces conceptual understanding of ${item.topicName}.`,
+        evidenceBasis: item.evidenceSummary,
+        actionLabel: 'Open Simulation',
+        routeTarget: { tab: 'vytron_sandbox', simulationId: bridge.simulationId },
         priority: 'medium',
       });
     }
@@ -602,7 +598,7 @@ export function buildLearningTwinProfile(params: {
     });
   }
 
-  // Recommend MindWorld exploration connected to active goals or recent subjects
+  // Recommend structured revision connected to active goals
   const activeGoal = goals.find((g) => g.status === 'active');
   if (activeGoal) {
     const goalBridge = matchTopicBridge(`${activeGoal.title} ${activeGoal.chapter || ''}`, activeGoal.subject);
@@ -611,12 +607,12 @@ export function buildLearningTwinProfile(params: {
       title: `Advance your goal: ${activeGoal.title}`,
       subject: activeGoal.subject,
       topic: activeGoal.chapter || activeGoal.title,
-      category: goalBridge?.mindWorldNodeId ? 'mindworld' : 'revision',
+      category: goalBridge?.holoLabModuleId ? 'hololab' : 'revision',
       explanation: `Your active learning goal is currently at ${activeGoal.progressPct}% (${activeGoal.currentCount}/${activeGoal.targetCount}).`,
       evidenceBasis: `Student-created goal in ${activeGoal.subject}`,
-      actionLabel: goalBridge?.mindWorldNodeId ? 'Explore Concept Map' : 'Open Study Planner',
-      routeTarget: goalBridge?.mindWorldNodeId
-        ? { tab: 'study_hub', subTab: 'mindworld', mindWorldNodeId: goalBridge.mindWorldNodeId }
+      actionLabel: goalBridge?.holoLabModuleId ? 'Explore in HoloLab' : 'Open Study Planner',
+      routeTarget: goalBridge?.holoLabModuleId
+        ? { tab: 'vytron_hololab', holoLabModuleId: goalBridge.holoLabModuleId }
         : { tab: 'study_hub', subTab: 'planner' },
       priority: 'medium',
     });
@@ -1460,7 +1456,7 @@ export function registerLearningTwinRoutes(
               title: focusTopic ? `15-Minute Active Recall: ${focusTopic}` : topImprove ? `Guided Practice: ${topImprove.topicName}` : 'Core Concept Warm-Up',
               durationMinutes: 15,
               steps: [
-                'Open the concept in MindWorld to review its prerequisite connections.',
+                'Review your Study Hub flashcards and schedule a 15-minute revision block in Study Planner.',
                 'Write down two key definitions or formulas from memory before checking notes.',
                 'Complete one spaced-repetition review round in Study Hub Flashcards.',
               ],

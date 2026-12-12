@@ -3,12 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Veylentra AR World — Option B: 3D Veylentra Spatial Workstation
- * - Genuine first-party spatial rendering of real authenticated Veylentra modules
- *   (Learning Twin, MindWorld, Study Hub, and permitted route transitions)
- * - Reuses active authenticated session directly — zero duplicate login, zero iframes, zero URL tokens
- * - Repositionable, resizable, minimizable floating spatial panels over live camera feed
- * - On-device camera hand-gesture pointer (pinch click, pinch-drag, two-hand resize, horizontal swipe)
- * - Built-in AR Virtual Keyboard that dispatches real React-compatible input & submit events
+ * - Always-mounted live <video> camera background + real-time 21-landmark Virtual AR Hand
+ * - Mounts real authenticated Veylentra components (Learning Twin, Study Hub, and Spatial Launcher)
+ * - Uses active user session directly (zero duplicate login, zero MindWorld, zero iframes)
+ * - All MediaPipe hand gestures control real UI clicks, panel dragging, resizing, swiping & scrolling
+ * - Includes built-in AR Virtual Keyboard dispatching real React input & submit events
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -18,6 +17,8 @@ import {
   Brain,
   Camera,
   ExternalLink,
+  Eye,
+  EyeOff,
   Hand,
   HelpCircle,
   Keyboard,
@@ -25,26 +26,22 @@ import {
   Maximize2,
   Minimize2,
   Move,
-  Network,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import type { Task, UserProfile } from '../../../../types';
 import type { LearningTwinRouteTarget } from '../../../../lib/learningTwinService';
 import { LearningTwinDashboard } from '../../../learningTwin/LearningTwinDashboard';
-import { MindWorldWorkspace } from '../../../mindworld/MindWorldWorkspace';
 import { StudyHubDashboard } from '../../../StudyHubDashboard';
-import {
-  OnDeviceCameraGestureTracker,
-  requestArCameraStream,
-  stopMediaStreamSafely,
-  type ArGestureFrame,
-} from '../../../../lib/arCapabilityAndGestureEngine';
+import type { ArGestureSnapshot } from '../../../../lib/arHandTrackingEngine';
+import { useArCameraAndHandSession } from '../../../../hooks/useArCameraAndHandSession';
+import { ArVirtualHandOverlay } from './ArVirtualHandOverlay';
 
-type SpatialPanelKind = 'learning_twin' | 'mindworld' | 'study_hub' | 'launcher';
+type SpatialPanelKind = 'learning_twin' | 'study_hub' | 'launcher';
 
 interface SpatialPanelState {
   id: string;
@@ -77,20 +74,6 @@ const KEYBOARD_ROWS: string[][] = [
   ['z', 'x', 'c', 'v', 'b', 'n', 'm', '.', '?'],
 ];
 
-const DEFAULT_FRAME: ArGestureFrame = {
-  gesture: 'none',
-  trackingActive: false,
-  cursorX: 0.5,
-  cursorY: 0.5,
-  deltaX: 0,
-  deltaY: 0,
-  scaleDelta: 1,
-  rotateDelta: 0,
-  confidence: 0,
-  handCount: 0,
-  statusMessage: 'Use pinch to click panels, pinch-drag to move, or mouse/touch directly.',
-};
-
 function dispatchNativeInputValue(el: HTMLInputElement | HTMLTextAreaElement, nextVal: string) {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
@@ -114,20 +97,13 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
   onOpenGuide,
   onExitAr,
 }) => {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const trackerRef = useRef<OnDeviceCameraGestureTracker | null>(null);
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const lastFocusedInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const panelScrollRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  const [cameraStatus, setCameraStatus] = useState<'starting' | 'active' | 'fallback'>(
-    useCamera ? 'starting' : 'fallback'
-  );
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [gesturesEnabled, setGesturesEnabled] = useState(useCamera);
   const [gesturesPaused, setGesturesPaused] = useState(false);
-  const [gestureFrame, setGestureFrame] = useState<ArGestureFrame>(DEFAULT_FRAME);
-
+  const [showHandSkeleton, setShowHandSkeleton] = useState(true);
   const [showKeyboard, setShowKeyboard] = useState(false);
   const [shiftActive, setShiftActive] = useState(false);
 
@@ -135,21 +111,21 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
     if (spatialMode === 'study_focus') {
       return [
         {
-          id: 'panel-mindworld',
-          kind: 'mindworld',
-          title: 'MindWorld · Knowledge Universe',
+          id: 'panel-twin',
+          kind: 'learning_twin',
+          title: 'Learning Twin · Academic Intelligence',
           x: 24,
           y: 68,
-          width: 680,
+          width: 620,
           height: 500,
           minimized: false,
           zIndex: 12,
         },
         {
-          id: 'panel-twin',
-          kind: 'learning_twin',
-          title: 'Learning Twin',
-          x: 724,
+          id: 'panel-study',
+          kind: 'study_hub',
+          title: 'Study Hub Overview',
+          x: 664,
           y: 68,
           width: 460,
           height: 500,
@@ -162,7 +138,7 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
       {
         id: 'panel-launcher',
         kind: 'launcher',
-        title: 'Veylentra Spatial Workspace',
+        title: 'Veylentra Spatial Launcher',
         x: 24,
         y: 68,
         width: 340,
@@ -173,10 +149,10 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
       {
         id: 'panel-twin',
         kind: 'learning_twin',
-        title: 'Learning Twin',
+        title: 'Learning Twin · Academic Intelligence',
         x: 384,
         y: 68,
-        width: 520,
+        width: 540,
         height: 500,
         minimized: false,
         zIndex: 12,
@@ -185,7 +161,7 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
         id: 'panel-study',
         kind: 'study_hub',
         title: 'Study Hub Overview',
-        x: 924,
+        x: 944,
         y: 68,
         width: 360,
         height: 460,
@@ -202,7 +178,6 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
     focusedPanelIdRef.current = focusedPanelId;
   }, [focusedPanelId]);
 
-  // Track last focused text input inside spatial panels so AR Virtual Keyboard can type into it
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const target = e.target;
@@ -214,57 +189,6 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
     return () => document.removeEventListener('focusin', onFocusIn);
   }, []);
 
-  const shutdownCamera = useCallback(() => {
-    trackerRef.current?.stop();
-    trackerRef.current = null;
-    stopMediaStreamSafely(streamRef.current);
-    streamRef.current = null;
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-  }, []);
-
-  const handleExit = useCallback(() => {
-    shutdownCamera();
-    onExitAr();
-  }, [shutdownCamera, onExitAr]);
-
-  useEffect(() => {
-    if (!useCamera) {
-      setCameraStatus('fallback');
-      setGesturesEnabled(false);
-      return;
-    }
-    let cancelled = false;
-    setCameraStatus('starting');
-    setCameraError(null);
-
-    requestArCameraStream(facingMode === 'environment').then((res) => {
-      if (cancelled) {
-        stopMediaStreamSafely(res.stream);
-        return;
-      }
-      if (!res.ok || !res.stream) {
-        setCameraStatus('fallback');
-        setCameraError(res.error || 'Camera unavailable. Continuing in Spatial Mode without camera.');
-        setGesturesEnabled(false);
-        return;
-      }
-      streamRef.current = res.stream;
-      setFacingMode(res.facingMode || 'environment');
-      if (videoRef.current) {
-        videoRef.current.srcObject = res.stream;
-        videoRef.current.play().catch(() => {});
-      }
-      setCameraStatus('active');
-    });
-
-    return () => {
-      cancelled = true;
-      shutdownCamera();
-    };
-  }, [useCamera, facingMode, shutdownCamera]);
-
   const bringPanelToFront = useCallback((id: string) => {
     zCounterRef.current += 1;
     const nextZ = zCounterRef.current;
@@ -272,73 +196,81 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
     setPanels((prev) => prev.map((p) => (p.id === id ? { ...p, zIndex: nextZ } : p)));
   }, []);
 
-  // On-device gesture pointer over floating Veylentra spatial panels
-  useEffect(() => {
-    if (cameraStatus !== 'active' || !gesturesEnabled || !videoRef.current) {
-      trackerRef.current?.stop();
-      trackerRef.current = null;
-      return;
-    }
-    const tracker = new OnDeviceCameraGestureTracker({
-      sensitivity: gestureSensitivity,
-      mirrorX: facingMode === 'user',
-    });
-    tracker.setPaused(gesturesPaused);
-    trackerRef.current = tracker;
+  const handleGestureFrame = useCallback(
+    (snap: ArGestureSnapshot) => {
+      if (snap.gesture === 'pause_toggle') {
+        setGesturesPaused(snap.paused);
+        return;
+      }
+      if (!snap.trackingActive || snap.paused || snap.gesture === 'closed_fist') return;
 
-    tracker.start(videoRef.current, (frame) => {
-      setGestureFrame(frame);
-      if (frame.gesture === 'paused' || !frame.trackingActive) return;
-
-      if (frame.gesture === 'pinch') {
-        const px = Math.round(frame.cursorX * window.innerWidth);
-        const py = Math.round(frame.cursorY * window.innerHeight);
+      if (snap.gesture === 'pinch') {
+        const container = stageContainerRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        const px = Math.round(rect.left + snap.cursorX * rect.width);
+        const py = Math.round(rect.top + snap.cursorY * rect.height);
         const hit = document.elementFromPoint(px, py) as HTMLElement | null;
-        if (hit) {
+        if (hit && container.contains(hit)) {
           hit.focus?.();
           hit.click?.();
         }
-      } else if (frame.gesture === 'pinch_drag') {
+      } else if (snap.gesture === 'pinch_drag') {
         setPanels((prev) =>
           prev.map((p) =>
             p.id === focusedPanelIdRef.current
               ? {
                   ...p,
-                  x: Math.max(8, Math.min(window.innerWidth - 260, p.x + frame.deltaX * 650)),
-                  y: Math.max(58, Math.min(window.innerHeight - 120, p.y + frame.deltaY * 450)),
+                  x: Math.max(8, Math.min(window.innerWidth - 260, p.x + snap.deltaX * 680)),
+                  y: Math.max(58, Math.min(window.innerHeight - 120, p.y + snap.deltaY * 460)),
                 }
               : p
           )
         );
-      } else if (frame.gesture === 'two_hand_scale') {
+      } else if (snap.gesture === 'two_hand_scale') {
         setPanels((prev) =>
           prev.map((p) =>
             p.id === focusedPanelIdRef.current
               ? {
                   ...p,
-                  width: Math.max(300, Math.min(920, Math.round(p.width * frame.scaleDelta))),
-                  height: Math.max(280, Math.min(680, Math.round(p.height * frame.scaleDelta))),
+                  width: Math.max(300, Math.min(920, Math.round(p.width * snap.scaleDelta))),
+                  height: Math.max(280, Math.min(680, Math.round(p.height * snap.scaleDelta))),
                 }
               : p
           )
         );
-      } else if (frame.gesture === 'swipe_left' || frame.gesture === 'swipe_right') {
+      } else if (snap.gesture === 'two_finger_scroll') {
+        const scroller = panelScrollRefs.current.get(focusedPanelIdRef.current);
+        if (scroller && Math.abs(snap.scrollDeltaY) > 1) {
+          scroller.scrollTop += snap.scrollDeltaY;
+        }
+      } else if (snap.gesture === 'swipe_left' || snap.gesture === 'swipe_right') {
         setPanels((prev) => {
           if (prev.length < 2) return prev;
           const idx = prev.findIndex((p) => p.id === focusedPanelIdRef.current);
-          const dir = frame.gesture === 'swipe_right' ? 1 : -1;
+          const dir = snap.gesture === 'swipe_right' ? 1 : -1;
           const next = prev[(idx + dir + prev.length) % prev.length];
           if (next) bringPanelToFront(next.id);
           return prev;
         });
       }
-    });
+    },
+    [bringPanelToFront]
+  );
 
-    return () => {
-      tracker.stop();
-      trackerRef.current = null;
-    };
-  }, [cameraStatus, gesturesEnabled, facingMode, gestureSensitivity, gesturesPaused, bringPanelToFront]);
+  const session = useArCameraAndHandSession({
+    enabled: useCamera,
+    gesturesEnabled,
+    gesturesPaused,
+    sensitivity: gestureSensitivity,
+    initialFacing: 'user',
+    onGestureFrame: handleGestureFrame,
+  });
+
+  const handleExit = useCallback(() => {
+    session.stopSession();
+    onExitAr();
+  }, [session, onExitAr]);
 
   const openOrFocusPanel = (kind: SpatialPanelKind, title: string) => {
     const existing = panels.find((p) => p.kind === kind);
@@ -362,7 +294,7 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
         title,
         x: Math.min(260, 40 + prev.length * 36),
         y: Math.min(180, 72 + prev.length * 24),
-        width: kind === 'mindworld' ? 680 : 500,
+        width: 540,
         height: 490,
         minimized: false,
         zIndex: zCounterRef.current,
@@ -454,34 +386,38 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
   };
 
   const handleNavigateRoute = (target: LearningTwinRouteTarget) => {
-    if (target.tab === 'study_hub' && target.subTab === 'mindworld') {
-      openOrFocusPanel('mindworld', 'MindWorld · Knowledge Universe');
-      return;
-    }
-    if (target.tab === 'learning_twin') {
-      openOrFocusPanel('learning_twin', 'Learning Twin');
+    if (target.tab === 'learning_twin' || (target.tab === 'study_hub' && target.subTab === 'learning_twin')) {
+      openOrFocusPanel('learning_twin', 'Learning Twin · Academic Intelligence');
       return;
     }
     if (onNavigateVeylentraTab) {
-      shutdownCamera();
+      session.stopSession();
       onNavigateVeylentraTab(target);
     }
   };
 
   return (
-    <div className="relative w-full h-full bg-slate-950 overflow-hidden text-slate-100">
-      {/* Live Camera Feed or Clean Spatial Backdrop */}
-      {cameraStatus === 'active' ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className={`absolute inset-0 w-full h-full object-cover ${facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
-        />
-      ) : (
+    <div
+      ref={(el) => {
+        stageContainerRef.current = el;
+        session.containerRef.current = el;
+      }}
+      className="relative w-full h-full bg-slate-950 overflow-hidden text-slate-100"
+    >
+      {/* Layer 0: ALWAYS-MOUNTED Live Camera Video Preview */}
+      <video
+        ref={session.videoRef}
+        autoPlay
+        playsInline
+        muted
+        className={`absolute inset-0 w-full h-full object-cover z-0 transition-opacity duration-200 ${
+          session.isCameraLive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        } ${session.actualFacing === 'user' ? 'scale-x-[-1]' : ''}`}
+      />
+
+      {!session.isCameraLive && (
         <div
-          className="absolute inset-0"
+          className="absolute inset-0 z-0"
           style={{
             background:
               'radial-gradient(circle at 25% 20%, rgba(56, 189, 248, 0.14), transparent 50%), radial-gradient(circle at 80% 75%, rgba(99, 102, 241, 0.16), transparent 52%), #020617',
@@ -490,26 +426,11 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
       )}
 
       {/* Subtle tint for high contrast of floating Veylentra panels over camera */}
-      <div className="absolute inset-0 bg-slate-950/35 pointer-events-none" />
-
-      {/* On-Device Spatial Hand Pointer */}
-      {cameraStatus === 'active' && gesturesEnabled && gestureFrame.trackingActive && !gesturesPaused && (
-        <div
-          className="pointer-events-none fixed z-[90] -translate-x-1/2 -translate-y-1/2"
-          style={{
-            left: `${gestureFrame.cursorX * 100}%`,
-            top: `${gestureFrame.cursorY * 100}%`,
-          }}
-        >
-          <div className="w-8 h-8 rounded-full border-2 border-sky-400 bg-sky-500/20 flex items-center justify-center">
-            <div className="w-2 h-2 rounded-full bg-white" />
-          </div>
-        </div>
-      )}
+      <div className="absolute inset-0 bg-slate-950/25 pointer-events-none z-[5]" />
 
       {/* Top Spatial Toolbar */}
       <div className="relative z-40 px-3 py-2.5 bg-slate-950/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleExit}
@@ -521,14 +442,12 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
 
           <div className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>
-              {cameraStatus === 'active' ? '3D Veylentra · Camera Active' : '3D Veylentra · Spatial Mode'}
-            </span>
+            <span>{session.statusLabel}</span>
           </div>
 
           {currentUser && (
-            <span className="hidden md:inline-block text-[11px] text-slate-400">
-              Signed in as <strong className="text-slate-200">{currentUser.name}</strong> ({effectiveRole || currentUser.role})
+            <span className="hidden xl:inline-block text-[11px] text-slate-400">
+              {currentUser.name} ({effectiveRole || currentUser.role})
             </span>
           )}
         </div>
@@ -536,19 +455,11 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => openOrFocusPanel('learning_twin', 'Learning Twin')}
+            onClick={() => openOrFocusPanel('learning_twin', 'Learning Twin · Academic Intelligence')}
             className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1 cursor-pointer"
           >
             <Brain className="w-3.5 h-3.5 text-sky-400" />
             <span>Learning Twin</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openOrFocusPanel('mindworld', 'MindWorld · Knowledge Universe')}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1 cursor-pointer"
-          >
-            <Network className="w-3.5 h-3.5 text-indigo-400" />
-            <span>MindWorld</span>
           </button>
           <button
             type="button"
@@ -572,16 +483,19 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
             <span>AR Keyboard</span>
           </button>
 
-          {cameraStatus === 'active' && (
+          {useCamera && (
+            <button
+              type="button"
+              onClick={session.switchCamera}
+              className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 cursor-pointer"
+              title="Switch camera"
+            >
+              <Camera className="w-3.5 h-3.5 text-sky-400" />
+            </button>
+          )}
+
+          {session.isCameraLive && (
             <>
-              <button
-                type="button"
-                onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
-                className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 cursor-pointer"
-                title="Switch camera"
-              >
-                <Camera className="w-3.5 h-3.5 text-sky-400" />
-              </button>
               <button
                 type="button"
                 onClick={() => setGesturesEnabled((v) => !v)}
@@ -592,40 +506,57 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
                 <Hand className="w-3.5 h-3.5" />
               </button>
               {gesturesEnabled && (
-                <button
-                  type="button"
-                  onClick={() => setGesturesPaused((p) => !p)}
-                  className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 cursor-pointer"
-                  title={gesturesPaused ? 'Resume gestures' : 'Pause gestures'}
-                >
-                  {gesturesPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowHandSkeleton((s) => !s)}
+                    className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 cursor-pointer"
+                    title="Toggle hand skeleton"
+                  >
+                    {showHandSkeleton ? <Eye className="w-3.5 h-3.5 text-sky-400" /> : <EyeOff className="w-3.5 h-3.5 text-slate-400" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGesturesPaused((p) => !p)}
+                    className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 cursor-pointer"
+                    title={gesturesPaused ? 'Resume gestures' : 'Pause gestures'}
+                  >
+                    {gesturesPaused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5 text-amber-400" />}
+                  </button>
+                </>
               )}
             </>
           )}
 
           <button
             type="button"
-            onClick={() => onOpenGuide('gestures')}
+            onClick={() => onOpenGuide('practice')}
             className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 hover:border-sky-500 cursor-pointer"
-            title="AR Guide"
+            title="Calibrate & AR Guide"
           >
             <HelpCircle className="w-3.5 h-3.5 text-sky-400" />
           </button>
         </div>
       </div>
 
-      {cameraError && (
+      {session.errorMessage && (
         <div className="relative z-40 mx-auto mt-2 max-w-lg px-3 py-1.5 rounded-lg bg-amber-950/95 border border-amber-500/50 text-amber-200 text-xs flex items-center justify-between gap-2">
-          <span>{cameraError}</span>
-          <button type="button" onClick={() => setCameraError(null)} className="cursor-pointer">
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <span>{session.errorMessage}</span>
+          {useCamera && (
+            <button
+              type="button"
+              onClick={session.retryCamera}
+              className="px-2.5 py-1 rounded bg-amber-600 text-white font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Retry</span>
+            </button>
+          )}
         </div>
       )}
 
       {/* Floating First-Party Spatial Panels */}
-      <div className="relative w-full h-[calc(100%-52px)] overflow-hidden">
+      <div className="relative z-10 w-full h-[calc(100%-52px)] overflow-hidden">
         {panels.map((panel) => (
           <div
             key={panel.id}
@@ -637,11 +568,10 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
               height: panel.minimized ? 'auto' : `${panel.height}px`,
               zIndex: panel.zIndex,
             }}
-            className={`absolute rounded-2xl bg-slate-950/92 border shadow-2xl flex flex-col overflow-hidden ${
+            className={`absolute rounded-2xl bg-slate-950/90 border shadow-2xl flex flex-col overflow-hidden ${
               focusedPanelId === panel.id ? 'border-sky-400/70' : 'border-slate-700/90'
             }`}
           >
-            {/* Panel Drag Header */}
             <div
               onPointerDown={(e) => startPanelMove(panel, e)}
               className="px-3.5 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2 cursor-grab active:cursor-grabbing shrink-0"
@@ -679,7 +609,13 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
             </div>
 
             {!panel.minimized && (
-              <div className="flex-1 overflow-auto p-3 relative">
+              <div
+                ref={(el) => {
+                  if (el) panelScrollRefs.current.set(panel.id, el);
+                  else panelScrollRefs.current.delete(panel.id);
+                }}
+                className="flex-1 overflow-auto p-3 relative"
+              >
                 {!currentUser ? (
                   <div className="p-6 text-center text-xs text-slate-400">
                     Active Veylentra account session required to render personalized spatial workspace.
@@ -689,13 +625,6 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
                     currentUser={currentUser}
                     tasks={tasks}
                     compact={true}
-                    onNavigateTarget={handleNavigateRoute}
-                  />
-                ) : panel.kind === 'mindworld' ? (
-                  <MindWorldWorkspace
-                    currentUser={currentUser}
-                    compact={true}
-                    onBackToStudyHub={() => openOrFocusPanel('study_hub', 'Study Hub Overview')}
                     onNavigateTarget={handleNavigateRoute}
                   />
                 ) : panel.kind === 'study_hub' ? (
@@ -713,7 +642,7 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
                     <div className="grid grid-cols-1 gap-2">
                       <button
                         type="button"
-                        onClick={() => openOrFocusPanel('learning_twin', 'Learning Twin')}
+                        onClick={() => openOrFocusPanel('learning_twin', 'Learning Twin · Academic Intelligence')}
                         className="p-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-sky-500/60 text-left flex items-center justify-between cursor-pointer"
                       >
                         <div>
@@ -728,21 +657,6 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
 
                       <button
                         type="button"
-                        onClick={() => openOrFocusPanel('mindworld', 'MindWorld · Knowledge Universe')}
-                        className="p-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-indigo-500/60 text-left flex items-center justify-between cursor-pointer"
-                      >
-                        <div>
-                          <div className="font-bold text-white flex items-center gap-1.5">
-                            <Network className="w-4 h-4 text-indigo-400" />
-                            MindWorld Knowledge Map
-                          </div>
-                          <div className="text-[11px] text-slate-400">Interactive concept network & saved paths</div>
-                        </div>
-                        <Plus className="w-4 h-4 text-indigo-400" />
-                      </button>
-
-                      <button
-                        type="button"
                         onClick={() => openOrFocusPanel('study_hub', 'Study Hub Overview')}
                         className="p-3 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/60 text-left flex items-center justify-between cursor-pointer"
                       >
@@ -751,7 +665,7 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
                             <BookOpen className="w-4 h-4 text-emerald-400" />
                             Study Hub Panel
                           </div>
-                          <div className="text-[11px] text-slate-400">Tasks, decks & study sessions</div>
+                          <div className="text-[11px] text-slate-400">Tasks, flashcards & study sessions</div>
                         </div>
                         <Plus className="w-4 h-4 text-emerald-400" />
                       </button>
@@ -787,7 +701,6 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
                   </div>
                 )}
 
-                {/* Bottom-right resize grip */}
                 <div
                   onPointerDown={(e) => startPanelResize(panel, e)}
                   title="Drag to resize panel"
@@ -799,6 +712,15 @@ export const ArSpatialVeylentraStage: React.FC<ArSpatialVeylentraStageProps> = (
             )}
           </div>
         ))}
+      </div>
+
+      {/* Real-Time Virtual AR Hand Canvas floating ABOVE panels (pointer-events-none) */}
+      <div className="pointer-events-none fixed inset-0 z-[75]">
+        <ArVirtualHandOverlay
+          snapshotRef={session.snapshotRef}
+          showSkeleton={showHandSkeleton}
+          active={session.isCameraLive && gesturesEnabled}
+        />
       </div>
 
       {/* AR Virtual Keyboard */}
