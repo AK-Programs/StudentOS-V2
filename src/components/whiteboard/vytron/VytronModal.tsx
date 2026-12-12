@@ -20,10 +20,20 @@ import { VytronCyberParticles } from './ui/VytronCyberParticles';
 import { VytronSpotlightCard } from './ui/VytronSpotlightCard';
 import { VytronActivityPulse } from './ui/VytronHoloReticle';
 
+import type { Task, UserProfile } from '../../../types';
+import type { LearningTwinRouteTarget } from '../../../lib/learningTwinService';
+
 interface VytronModalProps {
   isOpen: boolean;
   onClose: () => void;
   onInsertSnapshotToBoard?: (title: string, imageDataUrl: string) => void;
+  initialMode?: 'landing' | 'hololab' | 'sandbox';
+  initialHoloLabModuleId?: string;
+  initialOpenArWorld?: boolean;
+  currentUser?: UserProfile | null;
+  effectiveRole?: string;
+  tasks?: Task[];
+  onNavigateVeylentraTab?: (target: LearningTwinRouteTarget) => void;
 }
 
 type VytronMode = 'landing' | 'hololab' | 'sandbox';
@@ -32,9 +42,22 @@ export const VytronModal: React.FC<VytronModalProps> = ({
   isOpen,
   onClose,
   onInsertSnapshotToBoard,
+  initialMode = 'landing',
+  initialHoloLabModuleId,
+  initialOpenArWorld = false,
+  currentUser,
+  effectiveRole,
+  tasks,
+  onNavigateVeylentraTab,
 }) => {
-  const [mode, setMode] = useState<VytronMode>('landing');
+  const [mode, setMode] = useState<VytronMode>(initialMode);
   const shouldReduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+    }
+  }, [isOpen, initialMode]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -266,6 +289,12 @@ export const VytronModal: React.FC<VytronModalProps> = ({
             onBackToVytron={() => setMode('landing')}
             onClose={onClose}
             onInsertSnapshotToBoard={onInsertSnapshotToBoard}
+            initialModuleId={initialHoloLabModuleId}
+            initialOpenArWorld={initialOpenArWorld}
+            currentUser={currentUser}
+            effectiveRole={effectiveRole}
+            tasks={tasks}
+            onNavigateVeylentraTab={onNavigateVeylentraTab}
           />
         )}
 

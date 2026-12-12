@@ -15,7 +15,8 @@ import {
   Plus,
   ChevronRight,
   Clock,
-  CheckCircle2
+  CheckCircle2,
+  Network
 } from 'lucide-react';
 import { UserProfile, FlashcardDeck, Task } from '../types';
 import { fetchSupabaseDecks, getCanonicalUserId } from '../lib/flashcardStorage';
@@ -183,6 +184,38 @@ export const StudyHubDashboard: React.FC<StudyHubDashboardProps> = ({
             ) : null}
           </div>
         </div>
+      </div>
+
+      {/* MindWorld Knowledge Universe Gateway inside Study Hub */}
+      <div className="bento-card rounded-2xl p-4 sm:p-5 border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-indigo-500/15 border border-indigo-400/40 flex items-center justify-center shrink-0 text-indigo-300">
+            <Network className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-[11px] font-semibold text-indigo-300 uppercase tracking-wider">
+              Interactive Knowledge Universe
+            </div>
+            <h3 className="text-base sm:text-lg font-bold text-white">
+              MindWorld — Explore How Knowledge Connects.
+            </h3>
+            <p className="text-xs text-slate-400 leading-relaxed max-w-2xl">
+              Navigate prerequisites, formulas, real-world connections, saved concept paths, and Whiteboard mind maps across your subjects.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          data-testid="studyhub-open-mindworld"
+          onClick={() => {
+            soundService.playClick();
+            onNavigateTab('study_hub', 'mindworld');
+          }}
+          className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+        >
+          <span>Open MindWorld</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
       </div>
 
       {/* Main Two-Column Grid */}

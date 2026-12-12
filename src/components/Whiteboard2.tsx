@@ -5678,6 +5678,7 @@ export const Whiteboard2 = ({ onClose, currentUser }: any) => {
         <VytronModal
           isOpen={simulationLabOpen}
           onClose={() => setSimulationLabOpen(false)}
+          currentUser={currentUser}
           onInsertSnapshotToBoard={(simTitle, dataUrl) => {
             const img = new Image();
             img.src = dataUrl;

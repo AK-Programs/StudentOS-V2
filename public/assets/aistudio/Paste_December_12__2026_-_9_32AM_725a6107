@@ -1,0 +1,1072 @@
+VEYLENTRA — LEARNING TWIN + MINDWORLD + AR WORLD
+
+Master Feature Implementation Prompt
+
+Implement three major feature upgrades in Veylentra:
+
+1. Learning Twin — an intelligent, evidence-based student learning profile.
+2. MindWorld — an interactive knowledge universe inside Study Hub.
+3. AR World — an advanced augmented reality experience inside VYTRON → HoloLab.
+
+These are three separate but interconnected features.
+
+IMPORTANT: VYTRON is already implemented and working. Do not rebuild VYTRON. Extend its existing HoloLab experience to introduce AR World.
+
+Work efficiently and as quickly as possible. Inspect the existing codebase before making changes. Reuse working components, existing backend services, existing AI infrastructure, authentication, database schemas, and design systems wherever appropriate.
+
+Do not create visual-only prototypes. Implement functional features with working backend integration, persistence where required, error handling, and tests.
+
+Do not sacrifice existing functionality to achieve the new features.
+
+---
+
+PART 1 — LEARNING TWIN
+
+1. Concept
+
+Introduce a new feature called:
+
+Learning Twin
+
+Tagline: Understand Your Progress. Discover Your Potential.
+
+Learning Twin should become each student's intelligent academic companion and learning profile.
+
+It should build an evolving picture of the student's academic progress using legitimate educational information already available in Veylentra.
+
+It must help students understand:
+
+- What they have learned.
+- Which subjects and topics they understand well.
+- Which topics need more practice.
+- Which prerequisites they should revisit.
+- How their understanding changes over time.
+- What they should study next.
+- Which learning activities might help them improve.
+
+This is not simply another analytics dashboard. It should be a useful, personalized learning intelligence system.
+
+2. Learning Twin dashboard
+
+Create a polished, futuristic but clear dashboard.
+
+Include the following sections:
+
+A. My Learning Profile
+
+Show:
+
+- Subjects being studied.
+- Current learning goals.
+- Completed learning activities.
+- Topic-wise learning progress.
+- Recently studied topics.
+- Academic milestones.
+- Progress over time.
+
+B. Knowledge Strengths
+
+Identify topics where the student has demonstrated understanding through actual evidence, such as:
+
+- Assessment results.
+- Completed assignments.
+- Quiz performance.
+- Completed lessons.
+- Successfully completed learning activities.
+
+Show the supporting evidence behind an identified strength.
+
+Do not declare a topic mastered merely because a student opened a lesson.
+
+C. Topics to Improve
+
+Identify areas where additional practice may be useful.
+
+For each suggested topic, show:
+
+- Topic name.
+- Related subject and chapter.
+- Why additional practice is recommended.
+- The available evidence.
+- Suggested learning resources.
+- Recommended practice activity.
+
+Avoid negative labels such as weak student, poor learner, or permanently low ability.
+
+Learning Twin must communicate that understanding develops over time.
+
+D. Personalized Learning Recommendations
+
+Generate useful recommendations based on the student's actual academic context.
+
+Examples:
+
+- Revisit a prerequisite before starting a difficult chapter.
+- Practise a specific mathematics concept.
+- Review a science lesson.
+- Complete a pending learning activity.
+- Try a relevant VYTRON HoloLab experience.
+- Explore a related MindWorld knowledge map.
+
+Recommendations should link to real existing Veylentra pages, activities, and learning resources.
+
+Do not generate links to nonexistent routes or resources.
+
+E. Learning Timeline
+
+Show a visual timeline of learning development:
+
+- Completed topics.
+- Assessments.
+- Learning milestones.
+- Study activities.
+- Improvement in assessed understanding.
+- Recently achieved goals.
+
+Allow filtering by subject and time period.
+
+F. Learning Goals
+
+Allow students to create academic goals.
+
+Examples:
+
+- Improve understanding of algebra.
+- Complete a particular science chapter.
+- Revise a history unit.
+- Finish a specific number of learning activities.
+
+Allow students to track, update, and complete their goals.
+
+G. Progress Insights
+
+Display understandable progress visualizations, including:
+
+- Subject progress.
+- Topic-level progress.
+- Assessment trends.
+- Completion trends.
+- Learning goal progress.
+
+Use clear charts and avoid unsupported precision.
+
+3. Intelligence and AI integration
+
+Integrate Learning Twin with the existing Veylentra AI architecture and Kreylis where appropriate.
+
+Use existing authorized server-side AI integration. Do not expose provider API keys or create a separate AI provider implementation unnecessarily.
+
+AI should help:
+
+- Interpret academic progress.
+- Identify possible knowledge gaps.
+- Explain recommendations.
+- Suggest relevant resources.
+- Generate personalized revision activities.
+- Explain how a recommendation was reached.
+
+However, calculations such as assessment averages, completion rates, and progress values must use actual data and backend calculations rather than invented AI estimates.
+
+Make recommendations explainable.
+
+Display a reason such as:
+
+"This topic is recommended for revision because your recent assessments show that some questions involving fractions were challenging."
+
+Never invent assessment results, grades, completed assignments, or student activities.
+
+If insufficient data exists, clearly say that more learning evidence is needed.
+
+4. Permissions and privacy
+
+- Students should access their own Learning Twin.
+- Teachers and coordinators may see student or class insights only where existing role permissions explicitly allow it.
+- Guardians may only see information permitted by the existing parent/guardian access policy.
+- Administrators should not automatically receive unrestricted access to private student learning details.
+- Never allow one student to access another student's personal Learning Twin.
+- Respect school, tenant, class, section, and student ownership boundaries.
+- Do not expose sensitive academic information through public URLs or client-side query parameters.
+- Do not use surveillance, personality profiling, medical inference, or unsupported claims about a student's intelligence or ability.
+- Do not create permanent student labels.
+- Explain what data is used to produce insights.
+
+Use existing Veylentra authentication and authorization.
+
+Learning Twin must not silently collect additional sensitive information.
+
+---
+
+PART 2 — MINDWORLD
+
+1. Placement and concept
+
+Introduce MindWorld inside the existing Study Hub.
+
+Do not create a separate top-level application or replace the existing Study Hub.
+
+MindWorld should turn academic knowledge into an interactive universe of connected concepts.
+
+Tagline:
+
+MindWorld — Explore How Knowledge Connects.
+
+It should evolve beyond ordinary rectangular mind-map nodes connected by thin arrows.
+
+Students should be able to explore a subject, chapter, topic, concept, related idea, and prerequisite as an interconnected knowledge environment.
+
+2. MindWorld main interface
+
+Inside Study Hub, introduce a MindWorld entry point.
+
+When opened, show a visually rich knowledge exploration workspace.
+
+Include:
+
+- A search field for subjects, chapters, topics, and concepts.
+- Subject selection.
+- Chapter and topic navigation.
+- Interactive concept visualization.
+- Knowledge relationship exploration.
+- Filters for subject, chapter, topic, and relationship.
+- Zoom, pan, and focus controls.
+- A reset-view control.
+- A clear path back to Study Hub.
+
+The interface must work well on desktop, tablet, and mobile.
+
+3. Interactive knowledge universe
+
+Represent knowledge as a network of connected concepts.
+
+Use varied, attractive visual node styles:
+
+- Circles.
+- Rounded nodes.
+- Hexagons.
+- More distinctive shapes where appropriate.
+
+Use meaningful connector styles:
+
+- Directional arrows.
+- Curved links.
+- Dependency connections.
+- Relationship lines.
+- Highlighted paths.
+
+Avoid excessive visual clutter.
+
+The design should feel modern, sophisticated, and exploratory.
+
+Use readable colours, meaningful visual hierarchy, and clear relationship indicators.
+
+Node categories
+
+Support nodes such as:
+
+- Subject.
+- Chapter.
+- Topic.
+- Subtopic.
+- Concept.
+- Formula.
+- Definition.
+- Important historical event.
+- Related concept.
+- Prerequisite concept.
+- Learning resource.
+- Assessment.
+
+Different node types should have recognizable visual styles.
+
+4. Concept exploration
+
+Clicking or selecting a concept should open an information panel.
+
+Show:
+
+- Concept title.
+- Subject and chapter.
+- Explanation.
+- Important definitions.
+- Related formulas where relevant.
+- Prerequisite concepts.
+- Related concepts.
+- Existing learning resources.
+- Relevant assignments or activities where authorized.
+- Related HoloLab or Simulation experiences where available.
+
+Students should be able to navigate from one concept to another without losing their current position in MindWorld.
+
+Provide a highlighted path showing how one concept connects to another.
+
+5. Knowledge relationships
+
+MindWorld must support meaningful relationships, including:
+
+- Prerequisite of.
+- Depends on.
+- Related to.
+- Part of.
+- Example of.
+- Applied in.
+- Leads to.
+
+Clearly distinguish relationship types visually.
+
+For example, a student exploring algebra could see connections between:
+
+- Arithmetic.
+- Fractions.
+- Variables.
+- Algebraic expressions.
+- Equations.
+- Graphs.
+
+In science, concepts should connect to their relevant subjects and prerequisites.
+
+Use the school's actual curriculum and available educational resources as the main sources of truth.
+
+Do not fabricate syllabus structure or create incorrect concept relationships.
+
+AI-suggested relationships must be identifiable as suggestions until verified.
+
+6. AI-powered MindWorld
+
+Integrate with existing Kreylis capabilities where appropriate.
+
+Provide actions such as:
+
+- Explain this concept.
+- Why are these two concepts connected?
+- Show prerequisite concepts.
+- Find related topics.
+- Generate a concept exploration path.
+- Summarize this knowledge area.
+- Suggest related practice activities.
+
+AI explanations must be grounded in available curriculum and approved learning material.
+
+Do not invent textbook references or claim an unverified relationship is officially part of the syllabus.
+
+7. Saved knowledge spaces
+
+Allow students to save:
+
+- Favourite concepts.
+- Learning paths.
+- Personal knowledge maps.
+- Important connections.
+- Notes associated with concepts.
+
+Use existing mind-map functionality and data where practical.
+
+Do not unnecessarily duplicate the existing mind-map engine.
+
+Provide a migration or reuse strategy if existing mind maps can be represented in the new MindWorld structure.
+
+Preserve existing mind-map data.
+
+8. Learning Twin integration
+
+Connect MindWorld with Learning Twin.
+
+Examples:
+
+- Topics needing revision can be highlighted in MindWorld.
+- Strongly demonstrated concepts can receive a progress indicator.
+- Recommended learning paths can be opened directly from Learning Twin.
+- Students can explore prerequisites for a concept recommended for revision.
+
+Do not expose Learning Twin information to unauthorized users.
+
+---
+
+PART 3 — AR WORLD INSIDE VYTRON HOLOLAB
+
+This is an important upgrade.
+
+AR World must be implemented inside the existing VYTRON → HoloLab experience.
+
+Do not add AR World as a separate top-level feature in Veylentra.
+
+Do not replace the existing HoloLab experience.
+
+Add an AR World entry or experience card inside HoloLab.
+
+Tagline:
+
+AR World — Bring Learning Into Your World.
+
+The goal is to let students experience interactive educational 3D objects through their device camera and also interact with the real Veylentra application through an AR spatial interface.
+
+There must be two major experiences inside AR World.
+
+---
+
+1. AR World welcome and mode selection
+
+When students open AR World, show a dedicated welcome screen before activating the camera.
+
+Let the student choose between TWO experiences:
+
+OPTION A — 3D Learning
+
+Description:
+
+"Bring interactive 3D learning models into your real surroundings."
+
+This mode is for exploring educational models through the camera.
+
+Students can:
+
+- Place 3D objects in their surroundings.
+- Rotate models.
+- Resize models.
+- Move models.
+- Inspect parts.
+- Open educational explanations.
+- Complete interactive learning activities.
+
+Support both curriculum-based learning and general educational exploration.
+
+OPTION B — 3D Veylentra
+
+Description:
+
+"Bring the Veylentra platform into an interactive spatial environment."
+
+This mode must display the genuine Veylentra website and application interface, using the student's existing authenticated account.
+
+It is NOT a fake dashboard or an imitation of Veylentra.
+
+Students should be able to access the actual features and permitted routes available to their logged-in account.
+
+Both experiences must be visually distinct and clearly explained before starting.
+
+2. Study mode and general exploration
+
+Give students the ability to choose what they want to explore.
+
+For 3D Learning, provide:
+
+Study Mode
+
+- Choose subject.
+- Choose chapter.
+- Choose topic.
+- Browse available educational 3D models.
+- Explore models relevant to their curriculum.
+- Launch associated guided activities.
+
+General Exploration
+
+- Explore general educational models.
+- Discover science and technology objects.
+- Explore anatomy, space, geography, engineering, mathematics, and other supported subjects.
+- Search for a concept or object.
+- Explore available models without being restricted to the current chapter.
+
+For 3D Veylentra, students can choose to use the spatial platform for study-related activities or general permitted application navigation.
+
+The mode and content selection must remain clear and easy to change.
+
+Do not present unavailable content as though it exists.
+
+---
+
+PART 4 — 3D LEARNING AR EXPERIENCE
+
+1. Genuine camera-based AR
+
+When a student selects 3D Learning, launch an actual augmented-reality experience.
+
+Requirements:
+
+- Request camera permission only after the student explicitly starts AR.
+- Display the real camera feed as the AR background.
+- Render genuine 3D educational models over the camera view.
+- Allow object placement on detected surfaces where supported.
+- Allow positioning, rotation, and scaling.
+- Support object selection and inspection.
+- Display contextual educational information.
+- Provide controls for removing and resetting placed objects.
+- Support multiple objects where device performance permits.
+
+Models must have real 3D geometry.
+
+Do not create a fake AR interface consisting only of a camera image with flat graphics layered over it.
+
+2. AR learning interactions
+
+Students should be able to:
+
+- Place a model in their surroundings.
+- Walk around the model where physically safe.
+- Inspect different sides.
+- Zoom or resize.
+- Rotate.
+- Select components.
+- Separate model layers.
+- Open explanations.
+- Complete educational challenges.
+
+Examples:
+
+Biology
+
+- Place a human heart model.
+- Inspect chambers and major structures.
+- Select anatomical components.
+- Explore the circulatory system.
+
+Chemistry
+
+- Place molecular models.
+- Inspect atoms and bonds.
+- Rotate molecules.
+- Explore molecular geometry.
+
+Physics
+
+- Explore electric circuits and magnetic fields.
+- Inspect mechanical structures.
+- Explore relevant interactive models.
+
+Astronomy
+
+- Place planetary models.
+- Inspect their structures.
+- Explore planetary relationships.
+
+Geography
+
+- Explore Earth layers, volcanoes, geological structures, and landforms.
+
+Mathematics
+
+- Explore cubes, pyramids, spheres, polyhedra, and other spatial concepts.
+
+Use appropriate models and activities from the HoloLab infrastructure wherever possible.
+
+Do not create an entirely separate model library without checking what is already available.
+
+3. Model learning panel
+
+When a student selects an object or component, display an AR-compatible learning panel.
+
+It should include:
+
+- Name.
+- Explanation.
+- Labels.
+- Important characteristics.
+- Learning objective.
+- Guided exploration instructions.
+- Related concepts.
+- Short knowledge-check questions where appropriate.
+
+The learning panel must not unnecessarily cover the important model.
+
+Allow the student to move, minimize, or reposition the panel.
+
+---
+
+PART 5 — 3D VEYLENTRA SPATIAL APPLICATION
+
+This is a major requirement.
+
+When students select 3D Veylentra, AR World should present the real Veylentra platform in a spatial, camera-based interface.
+
+1. Display the actual authenticated application
+
+Requirements:
+
+- Use the student's existing logged-in Veylentra session.
+- Do not ask for a second login unnecessarily.
+- Show the real application interface.
+- Respect the student's existing role and permissions.
+- Use the existing authentication and authorization architecture.
+- Maintain the real application routing and backend integrations.
+- Preserve the existing user account and school/tenant context.
+
+Do NOT:
+
+- Create a fake Veylentra dashboard.
+- Hardcode example data.
+- Create duplicate authentication.
+- Put authentication tokens in URLs.
+- Bypass API authorization.
+- Give the AR interface access to features the student cannot normally access.
+- Create a parallel implementation of every existing feature.
+
+The actual accessible Veylentra website should be presented in spatial panels or an appropriate immersive application interface.
+
+2. All permitted Veylentra features must remain functional
+
+The student must be able to use the real application through the AR spatial interface.
+
+Support the actual functionality of permitted routes, including where applicable:
+
+- Dashboard.
+- Study Hub.
+- Assignments.
+- Learning resources.
+- Whiteboard.
+- VYTRON.
+- HoloLab.
+- Simulation.
+- MindWorld.
+- Learning Twin.
+- Other existing student-accessible features.
+
+Do not merely show screenshots or nonfunctional replicas.
+
+Actual data loading, navigation, authorized backend requests, forms, and available actions must continue to work.
+
+Use the existing application components and authenticated session.
+
+Where a feature has compatibility limitations inside a spatial panel, provide a clear, working transition to its standard application view instead of pretending that it works.
+
+If iframe restrictions, same-origin policies, authentication requirements, or browser security headers prevent embedding the application, do not disable those protections or work around them insecurely.
+
+Use a safe first-party integration that mounts the actual authorized application views within the spatial interface, or another architecture compatible with the existing authentication and routing model.
+
+3. Spatial application layout
+
+The interface should feel like interacting with a futuristic spatial workstation.
+
+Possible interface elements:
+
+- Floating Veylentra application panels.
+- Dashboard panel.
+- Navigation panel.
+- Content panel.
+- Optional supporting information panel.
+- A repositionable floating menu.
+- Expand, minimize, close, and reset controls.
+
+The student should be able to open, close, move, resize, and interact with panels.
+
+Do not overload the camera view.
+
+Keep text readable and interactive controls sufficiently large.
+
+---
+
+PART 6 — GESTURE CONTROL SYSTEM
+
+AR World must have genuine gesture-based interaction.
+
+Gesture interaction should work in both:
+
+- 3D Learning.
+- 3D Veylentra.
+
+Use device-supported hand tracking and appropriate AR or camera interaction technologies.
+
+First inspect which APIs and libraries are supported by the existing application stack and target devices.
+
+Prefer supported native WebXR hand-input capabilities where available. Where the platform requires another safe and compatible hand-tracking approach, evaluate and implement it carefully.
+
+Do not claim that gesture tracking works on every browser or device without testing.
+
+1. Default gesture vocabulary
+
+Implement an intuitive, consistent gesture system.
+
+The following are desired interaction mappings:
+
+Gesture| Action
+Thumb and index finger pinch| Select or click
+Pinch and hold, then move| Drag or reposition
+Open palm| Show or activate the interaction cursor
+Two-hand pinch and spread| Resize or scale an object or panel
+Two-hand movement| Rotate an object or move a spatial panel
+Horizontal hand swipe| Navigate between available sections or panels
+Designated pause gesture| Temporarily pause gesture recognition
+
+For any gesture that is unreliable or ambiguous, use a more dependable alternative.
+
+Avoid accidental clicks, accidental navigation, and unintended destructive actions.
+
+Require confirmation for important or destructive actions where appropriate.
+
+2. Gesture calibration
+
+Before beginning an AR session:
+
+- Explain the camera and hand-tracking requirements.
+- Explain which gestures are supported.
+- Allow students to test each gesture.
+- Provide visual recognition feedback.
+- Calibrate hand position and comfortable interaction distance.
+- Let students change gesture sensitivity where supported.
+- Allow students to repeat the practice.
+
+Do not launch directly into an unexplained gesture-controlled interface.
+
+3. Gesture interaction feedback
+
+When a gesture is detected:
+
+- Show a clear cursor or selection indicator.
+- Highlight the selected control or object.
+- Display feedback when a gesture is recognized.
+- Provide an indication when tracking is lost.
+- Help the student understand how to recover.
+
+Do not make the user guess whether a gesture was recognized.
+
+4. Gesture support in 3D Veylentra
+
+Gestures must support normal application interaction, not just moving floating cards.
+
+Provide working gesture support for:
+
+- Clicking buttons and links.
+- Selecting menu items.
+- Scrolling pages.
+- Navigating between routes.
+- Opening and closing dialogs.
+- Selecting inputs.
+- Entering text through an appropriate virtual keyboard or supported alternative.
+- Dragging and interacting with supported content.
+- Resizing and repositioning panels.
+- Submitting forms.
+
+For text entry, provide an AR-compatible keyboard or an appropriate accessible input mechanism. Do not assume a pinch gesture alone can enter arbitrary text.
+
+For browser-native operations that cannot be safely completed using hand gestures, provide an understandable fallback control or transition to the regular application.
+
+Do not compromise the actual application functionality.
+
+5. Standard controls must remain available
+
+Gesture interaction must be an additional input method, not the only input method.
+
+Provide:
+
+- Touch controls.
+- Mouse controls where applicable.
+- Keyboard alternatives where applicable.
+- Clear exit and pause controls.
+
+This is necessary for accessibility, comfort, and devices without hand tracking.
+
+---
+
+PART 7 — AR ONBOARDING AND USER GUIDE
+
+Before the first AR session, display a proper AR onboarding experience.
+
+This is mandatory.
+
+Do not assume students already understand AR or gestures.
+
+1. AR introduction
+
+Explain:
+
+- What AR World does.
+- How the camera is used.
+- What the student can explore.
+- Differences between 3D Learning and 3D Veylentra.
+- Which devices and browsers are supported.
+- Which permissions are needed.
+- How to exit AR safely.
+
+2. Visual gesture guide
+
+Create an interactive gesture guide with visual demonstrations.
+
+Show each gesture with:
+
+- A clear illustration or animation.
+- The actual hand position.
+- The movement required.
+- What the gesture does.
+- A short practice activity.
+
+The gesture guide should visually demonstrate each action rather than relying only on text.
+
+3. Guided practice
+
+Before entering the full environment, launch a small practice area.
+
+Ask the student to:
+
+- Perform a selection gesture.
+- Move a test object.
+- Resize an object.
+- Rotate an object.
+- Pause gesture tracking.
+- Resume gesture tracking.
+
+Give clear visual feedback when the gesture is correctly recognized.
+
+4. Reopening the guide
+
+Always provide a visible option to reopen:
+
+- AR Guide.
+- Gesture Guide.
+- Controls and Shortcuts.
+- Device Compatibility information.
+
+Allow students to skip the introduction after completing it once, but never remove access to the guides.
+
+---
+
+PART 8 — PRIVACY, PERMISSIONS AND DEVICE COMPATIBILITY
+
+AR uses a camera and potentially hand tracking. Handle this responsibly.
+
+Camera and hand-tracking privacy
+
+- Request camera permission only after an explicit user action.
+- Explain why camera access is required.
+- Never activate the camera silently.
+- Never continue camera capture after exiting AR World.
+- Stop all camera media tracks when the session ends.
+- Release tracking resources and rendering loops.
+- Do not save or upload camera footage.
+- Prefer on-device hand tracking.
+- Do not identify students through biometric recognition.
+- Do not retain hand imagery as a student profile.
+- If processing outside the device is necessary, disclose it and obtain the required consent before proceeding.
+
+Keep the camera indicator and exit controls visible.
+
+Device compatibility
+
+Inspect real browser and device support.
+
+Implement capability detection for:
+
+- Camera access.
+- WebXR AR support.
+- Hand tracking.
+- Surface detection.
+- Device motion capabilities where relevant.
+
+Do not pretend that every smartphone supports the same AR APIs.
+
+Provide appropriate fallbacks:
+
+- Supported devices: genuine AR experience.
+- Unsupported devices: explain the limitation and offer a normal interactive 3D experience.
+- Missing hand tracking: provide touch, mouse, keyboard, or supported alternative controls.
+
+Do not label a non-AR 3D viewer as actual camera-based AR.
+
+Prioritize smooth performance on supported mobile devices.
+
+---
+
+PART 9 — DESIGN AND EXPERIENCE QUALITY
+
+All three features must fit Veylentra's existing design language.
+
+However, they should have distinct identities.
+
+Learning Twin
+
+A premium, clean intelligence dashboard. Use data visualization, progress timelines, subject cards, and clear recommendations.
+
+MindWorld
+
+An immersive knowledge-exploration workspace. Use connected shapes, attractive relationship paths, rich node interactions, and smooth navigation.
+
+AR World
+
+A futuristic augmented reality experience. Use camera-based spatial rendering, clear floating controls, gesture feedback, and polished onboarding.
+
+Avoid:
+
+- Excessive glowing effects.
+- Unreadable futuristic typography.
+- Random animations.
+- Overloaded dashboards.
+- Decorative controls that do nothing.
+- Fake data.
+- Nonfunctional placeholder panels.
+
+Use smooth animations, meaningful interaction feedback, loading indicators, empty states, and error recovery.
+
+Respect reduced-motion settings.
+
+---
+
+PART 10 — SHARED INTEGRATION
+
+These features should complement each other.
+
+Learning Twin ↔ MindWorld
+
+Learning Twin can highlight concepts that need revision in MindWorld. MindWorld can show a student's progress indicators where authorized.
+
+MindWorld ↔ HoloLab
+
+A concept can link to a relevant HoloLab model or learning experience.
+
+MindWorld ↔ Simulation
+
+A concept can link to a relevant experiment or simulation when one exists.
+
+Learning Twin ↔ VYTRON
+
+Learning Twin can recommend appropriate HoloLab or Simulation activities based on available academic evidence.
+
+AR World ↔ HoloLab
+
+AR World should reuse compatible HoloLab models and educational metadata. Do not create unnecessary duplicate 3D assets.
+
+AR World ↔ Veylentra
+
+3D Veylentra must use the actual authenticated application and existing user permissions.
+
+Do not create circular dependencies between these features.
+
+Use shared data and reusable services where it makes architectural sense.
+
+---
+
+PART 11 — DEVELOPMENT ORDER AND EFFICIENCY
+
+Build in separate, verifiable phases.
+
+Phase 1 — Codebase inspection
+
+Inspect:
+
+- Existing Study Hub architecture.
+- Existing mind-map implementation.
+- Student dashboard and academic data models.
+- Assessment and assignment data.
+- Existing Kreylis integration.
+- Existing authentication and role permissions.
+- Existing VYTRON and HoloLab architecture.
+- Existing 3D rendering and asset-loading infrastructure.
+- Current routing and database conventions.
+
+Identify reusable components before adding new ones.
+
+Phase 2 — Learning Twin
+
+Implement the backend data aggregation and authorization first, then the dashboard, explainable recommendations, and goal tracking.
+
+Verify that the information belongs to the logged-in student.
+
+Phase 3 — MindWorld
+
+Integrate it into Study Hub.
+
+Reuse existing mind-map functionality and build the interactive knowledge network.
+
+Connect approved curriculum and resources.
+
+Phase 4 — AR World
+
+Extend the existing HoloLab.
+
+Implement onboarding, capability detection, 3D Learning AR, 3D Veylentra, and gesture interaction.
+
+Verify actual device compatibility before claiming AR or gesture functionality works.
+
+Phase 5 — Integration and testing
+
+Connect all three features through existing authorized services.
+
+Test individually and together.
+
+Do not postpone all testing until the end.
+
+---
+
+PART 12 — TESTING AND ACCEPTANCE CRITERIA
+
+Learning Twin
+
+- Correct student data is loaded.
+- Unauthorized users cannot access another student's information.
+- Academic calculations use actual backend data.
+- Recommendations have explainable evidence.
+- Insufficient data is handled correctly.
+- Goals and preferences persist correctly.
+- Existing role restrictions are respected.
+
+MindWorld
+
+- Available subjects and curriculum are represented correctly.
+- Concept nodes and relationships render correctly.
+- Search and filters work.
+- Nodes can be selected and explored.
+- Relationship paths work.
+- Existing mind maps remain intact.
+- Saved maps and favourites persist correctly.
+- AI suggestions are distinguishable from verified curriculum relationships.
+- Mobile and desktop interaction work.
+
+AR World — 3D Learning
+
+- Camera permission is requested only after explicit activation.
+- A genuine camera feed is displayed.
+- Actual 3D models appear in the camera environment.
+- Placement and interaction work on supported devices.
+- Learning panels display correct information.
+- Gesture interaction is verified, not simulated.
+- Touch and alternative controls remain available.
+- Camera and tracking resources stop when AR closes.
+
+AR World — 3D Veylentra
+
+- Uses the existing authenticated account.
+- No second login is unnecessarily required.
+- Real Veylentra pages and data are displayed.
+- Actual authorized features work.
+- Forms and navigation remain functional.
+- Gestures perform real application interactions.
+- Role and tenant access restrictions cannot be bypassed.
+- Unsupported browser operations have safe fallbacks.
+- No fake replicas or hardcoded dashboard data are used.
+
+General regression tests
+
+- VYTRON remains functional.
+- HoloLab remains functional.
+- Simulation Sandbox remains functional.
+- Time Travel remains functional.
+- Study Hub remains functional.
+- Existing mind maps remain available.
+- Byte and Kreylis remain functional.
+- Phonon TTS remains functional.
+- Whiteboard and other application modules are not broken.
+- No duplicate authentication or unnecessary AI provider implementations are introduced.
+
+---
+
+PART 13 — FINAL REPORT
+
+When finished, provide a clear implementation report containing:
+
+1. Files created.
+2. Files modified.
+3. Learning Twin functionality implemented.
+4. MindWorld functionality implemented.
+5. AR World functionality implemented.
+6. Gesture types actually working.
+7. Tested devices and browsers.
+8. Backend, database, and migration changes.
+9. Tests performed and their results.
+10. Known limitations and incomplete functionality.
+
+Do not claim a feature works merely because its interface exists.
+
+Distinguish between:
+
+- Fully implemented and tested.
+- Implemented but not tested on every platform.
+- Partially implemented.
+- Not supported by the current device or browser.
+
+Final instructions: Work efficiently, reuse existing infrastructure, preserve Veylentra's current functionality, and prioritize genuine working features over impressive-looking mockups. Do not expose private student data, authentication secrets, or AI provider credentials. Do not make unrelated changes or deploy without explicit authorization.

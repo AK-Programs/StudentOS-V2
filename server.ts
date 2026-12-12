@@ -80,6 +80,8 @@ import {
   redeemAiVoucherAsync,
   updateRoleLimitsAsync,
 } from './server/aiQuotaService';
+import { registerLearningTwinRoutes } from './server/learningTwinModule';
+import { registerMindWorldRoutes } from './server/mindWorldModule';
 
 dotenv.config();
 
@@ -7824,6 +7826,22 @@ registerEngagementSystemRoutes(app, {
   getVerifiedUserFromRequest: resolveFeatureAndWinterActor,
   broadcastToAllWs,
   getGamificationStore: () => memoryGamificationStore,
+});
+
+registerLearningTwinRoutes(app, {
+  resolveActor: resolveFeatureAndWinterActor,
+  getSupabaseServerConfig: () => {
+    const cfg = getSupabaseServerConfig();
+    return { url: cfg.url, key: cfg.key || '' };
+  },
+});
+
+registerMindWorldRoutes(app, {
+  resolveActor: resolveFeatureAndWinterActor,
+  getSupabaseServerConfig: () => {
+    const cfg = getSupabaseServerConfig();
+    return { url: cfg.url, key: cfg.key || '' };
+  },
 });
 
 async function startServer() {

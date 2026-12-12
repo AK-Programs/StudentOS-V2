@@ -8,12 +8,13 @@
  * - Built-in Pedagogical Flow: Objective, Intro, Step-by-step Walkthrough, Part Inspection, Challenge, Quiz, Summary
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
   Atom,
   BookOpen,
+  Box,
   Calculator,
   CheckCircle2,
   Compass,
@@ -47,11 +48,20 @@ import {
 import { VytronActivityPulse } from '../ui/VytronHoloReticle';
 import type { HoloLabSubjectId } from './holoLabTypes';
 import { HoloLabViewport } from './HoloLabViewport';
+import { ArWorldWorkspace } from '../ar/ArWorldWorkspace';
+import type { Task, UserProfile } from '../../../../types';
+import type { LearningTwinRouteTarget } from '../../../../lib/learningTwinService';
 
 interface HoloLabWorkspaceProps {
   onBackToVytron: () => void;
   onClose: () => void;
   onInsertSnapshotToBoard?: (title: string, imageDataUrl: string) => void;
+  initialModuleId?: string;
+  initialOpenArWorld?: boolean;
+  currentUser?: UserProfile | null;
+  effectiveRole?: string;
+  tasks?: Task[];
+  onNavigateVeylentraTab?: (target: LearningTwinRouteTarget) => void;
 }
 
 const SUBJECT_ICON_MAP: Record<HoloLabSubjectId, React.ReactNode> = {
@@ -69,10 +79,35 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
   onBackToVytron,
   onClose,
   onInsertSnapshotToBoard,
+  initialModuleId,
+  initialOpenArWorld = false,
+  currentUser,
+  effectiveRole,
+  tasks,
+  onNavigateVeylentraTab,
 }) => {
-  const [activeSubject, setActiveSubject] = useState<HoloLabSubjectId>('biology');
+  const initialFoundModule = useMemo(
+    () => (initialModuleId ? HOLOLAB_MODULES.find((m) => m.id === initialModuleId) : undefined) || HOLOLAB_MODULES[0],
+    [initialModuleId]
+  );
+  const [showArWorld, setShowArWorld] = useState<boolean>(initialOpenArWorld);
+  const [activeSubject, setActiveSubject] = useState<HoloLabSubjectId>(initialFoundModule.subject);
   const subjectModules = useMemo(() => getHoloLabModulesBySubject(activeSubject), [activeSubject]);
-  const [activeModuleId, setActiveModuleId] = useState<string>(HOLOLAB_MODULES[0].id);
+  const [activeModuleId, setActiveModuleId] = useState<string>(initialFoundModule.id);
+
+  useEffect(() => {
+    if (initialModuleId) {
+      const found = HOLOLAB_MODULES.find((m) => m.id === initialModuleId);
+      if (found) {
+        setActiveSubject(found.subject);
+        setActiveModuleId(found.id);
+      }
+    }
+  }, [initialModuleId]);
+
+  useEffect(() => {
+    setShowArWorld(Boolean(initialOpenArWorld));
+  }, [initialOpenArWorld]);
 
   const activeModule = useMemo(() => {
     return (
@@ -167,6 +202,20 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
     0
   );
 
+  if (showArWorld) {
+    return (
+      <ArWorldWorkspace
+        initialModuleId={activeModule.id}
+        currentUser={currentUser}
+        effectiveRole={effectiveRole}
+        tasks={tasks}
+        onNavigateVeylentraTab={onNavigateVeylentraTab}
+        onBackToHoloLab={() => setShowArWorld(false)}
+        onClose={onClose}
+      />
+    );
+  }
+
   return (
     <div className="w-full h-full flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
       {/* Top Bar */}
@@ -217,6 +266,17 @@ export const HoloLabWorkspace: React.FC<HoloLabWorkspaceProps> = ({
               <span>Free Explore</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            data-testid="hololab-open-ar-world"
+            onClick={() => setShowArWorld(true)}
+            className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+            title="Launch AR World inside HoloLab"
+          >
+            <Box className="w-3.5 h-3.5" />
+            <span>AR World</span>
+          </button>
 
           <button
             type="button"

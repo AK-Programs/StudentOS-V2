@@ -24,7 +24,7 @@ import { MOTION_EASE, MOTION_DURATION, useReducedMotionPreference } from '../lib
 
 export interface DashboardTopBarProps {
   activeTab: string;
-  studyHubSubTab: 'dashboard' | 'tasks' | 'planner' | 'flashcards';
+  studyHubSubTab: 'dashboard' | 'tasks' | 'planner' | 'flashcards' | 'mindworld';
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   effectiveRole?: string;
@@ -65,11 +65,13 @@ const STAFF_BROADCAST_ROLES = new Set(['super_admin', 'admin', 'teacher', 'coord
 
 export function getActiveTabTitle(
   activeTab: string,
-  studyHubSubTab: 'dashboard' | 'tasks' | 'planner' | 'flashcards'
+  studyHubSubTab: 'dashboard' | 'tasks' | 'planner' | 'flashcards' | 'mindworld'
 ): string {
   switch (activeTab) {
     case 'dashboard':
       return 'My Dashboard';
+    case 'learning_twin':
+      return 'Learning Twin';
     case 'about':
       return 'About Veylentra';
     case 'meet':
@@ -78,6 +80,7 @@ export function getActiveTabTitle(
     case 'tasks':
     case 'planner':
     case 'flashcards':
+      if (studyHubSubTab === 'mindworld') return 'MindWorld · Knowledge Universe';
       if (studyHubSubTab === 'tasks') return 'Tasks & Focus Objectives';
       if (studyHubSubTab === 'planner') return 'Study Schedule Planner';
       return 'Study Center & Flashcards';
