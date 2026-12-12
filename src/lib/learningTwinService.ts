@@ -1,3 +1,19 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Client service for Veylentra Learning Twin
+ * Communicates with authenticated /api/learning-twin/* endpoints
+ * and aggregates real authorized Study Hub evidence (tasks, flashcards, planner sessions)
+ * without ever fabricating scores or exposing credentials in URLs.
+ */
+
+import type { Task, UserProfile } from '../types';
+import { getClientAuthHeaders } from './authSession';
+import { fetchSupabaseDecks, getCanonicalUserId, getStoredCards } from './flashcardStorage';
+import { isCardDue } from './sm2Algorithm';
+import { SyllabusTimetableService } from './syllabusTimetableService';
+
 export interface LearningGoal {
   id: string;
   userId: string;
@@ -16,8 +32,64 @@ export interface LearningGoal {
   updatedAt: string;
 }
 
+export interface LearningEvidenceItem {
+  id: string;
+  kind: 'assessment' | 'assignment' | 'flashcards' | 'study_session' | 'task' | 'goal_milestone';
+  subject: string;
+  chapter?: string;
+  topic: string;
+  title: string;
+  scorePct?: number;
+  rawScore?: string;
+  completed?: boolean;
+  timestamp: string;
+  sourceLabel: string;
+}
+
+export interface TopicMasterySummary {
+  topicId: string;
+  topicName: string;
+  subject: string;
+  chapter: string;
+  evidenceCount: number;
+  assessedAveragePct: number | null;
+  completionRatePct: number | null;
+  status: 'strength' | 'developing' | 'needs_practice' | 'insufficient_data';
+  lastActivityAt: string;
+  evidenceSummary: string;
+  evidenceItems: LearningEvidenceItem[];
+  holoLabModuleId?: string;
+  simulationId?: string;
+}
+
+export interface LearningTwinRouteTarget {
+  tab: string;
+  subTab?: string;
+  holoLabModuleId?: string;
+  simulationId?: string;
+}
+
+export interface LearningTwinRecommendation {
+  id: string;
+  title: string;
+  subject: string;
+  topic: string;
+  category: 'prerequisite' | 'practice' | 'revision' | 'pending_activity' | 'hololab' | 'simulation';
+  explanation: string;
+  evidenceBasis: string;
+  actionLabel: string;
+  routeTarget: LearningTwinRouteTarget;
+  priority: 'high' | 'medium' | 'normal';
+}
+
 export interface LearningTwinProfile {
-  student: { id: string; name: string; grade: string; section: string; role: string };
+  student: {
+    id: string;
+    name: string;
+    grade: string;
+    section: string;
+    role: string;
+  };
   viewerRole: string;
   isSelfView: boolean;
   hasSufficientData: boolean;
@@ -41,13 +113,42 @@ export interface LearningTwinProfile {
     topicsCount: number;
     lastStudiedAt: string | null;
   }>;
-  strengths: any[];
-  topicsToImprove: any[];
-  recommendations: any[];
-  timeline: any[];
-  assessmentTrend: any[];
-  recentlyStudied: any[];
-  milestones: any[];
+  strengths: TopicMasterySummary[];
+  topicsToImprove: Array<
+    TopicMasterySummary & {
+      whyRecommended: string;
+      suggestedResources: Array<{ label: string; routeTarget: LearningTwinRouteTarget }>;
+      recommendedPractice: string;
+    }
+  >;
+  recommendations: LearningTwinRecommendation[];
+  timeline: Array<{
+    id: string;
+    date: string;
+    subject: string;
+    category: 'completed_topic' | 'assessment' | 'milestone' | 'study_activity' | 'improvement' | 'goal_achieved';
+    title: string;
+    detail: string;
+    scorePct?: number;
+  }>;
+  assessmentTrend: Array<{
+    date: string;
+    label: string;
+    subject: string;
+    scorePct: number;
+  }>;
+  recentlyStudied: Array<{
+    topic: string;
+    subject: string;
+    timestamp: string;
+    sourceLabel: string;
+  }>;
+  milestones: Array<{
+    id: string;
+    title: string;
+    detail: string;
+    achievedAt: string;
+  }>;
   goals: LearningGoal[];
   privacyTransparency: {
     dataSourcesUsed: string[];
@@ -57,143 +158,185 @@ export interface LearningTwinProfile {
   generatedAt: string;
 }
 
-export interface LearningTwinRouteTarget {
-  tab: string;
-  subTab?: string;
-  subject?: string;
-  moduleId?: string;
-  openVytron?: boolean;
-  openHoloLab?: boolean;
-  openArWorld?: boolean;
-}
-
 export interface LearningTwinAIInterpretation {
   aiPowered: boolean;
   interpretation: string;
   whyRecommended: string;
-  revisionActivity: { title: string; durationMinutes: number; steps: string[] };
+  revisionActivity: {
+    title: string;
+    durationMinutes: number;
+    steps: string[];
+  };
   nextQuestion: string;
 }
 
-export async function fetchLearningTwinProfile(params: any): Promise<{ ok: boolean; profile?: LearningTwinProfile; error?: string }> {
+async function gatherAuthorizedStudyHubEvidence(currentUser: UserProfile, tasks: Task[] = []) {
+  const canonicalId = getCanonicalUserId(currentUser?.uid || currentUser?.email);
+  const [decks, sessions] = await Promise.all([
+    fetchSupabaseDecks(canonicalId).catch(() => []),
+    SyllabusTimetableService.getStudySessions(canonicalId).catch(() => []),
+  ]);
+
+  const storedCards = getStoredCards();
+  const flashcardDecks = decks.map((deck) => {
+    const deckCards = storedCards.filter((c) => c.deckId === deck.id);
+    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
+    const cardCount = Math.max(deck.cardCount || 0, deckCards.length);
+    const masteredCount = Math.max(0, cardCount - dueCount);
+    return {
+      id: deck.id,
+      title: deck.title,
+      subject: deck.subject || 'General Studies',
+      cardCount,
+      dueCount,
+      masteredCount,
+      lastReviewedAt: deck.updatedAt || deck.createdAt || new Date().toISOString(),
+    };
+  });
+
   return {
-    ok: true,
-    profile: {
-      student: { id: params.currentUser?.uid || 'u1', name: params.currentUser?.name || 'Aarav', grade: 'Grade 9', section: 'B', role: 'student' },
-      viewerRole: 'student',
-      isSelfView: true,
-      hasSufficientData: true,
-      insufficientDataNotice: null,
-      summary: {
-        subjectsStudiedCount: 3,
-        activeGoalsCount: 2,
-        completedGoalsCount: 1,
-        completedActivitiesCount: 14,
-        assessedCount: 5,
-        overallAssessmentAveragePct: 84,
-        strengthsCount: 3,
-        topicsToImproveCount: 2,
-      },
-      subjects: [
-        { subject: 'Mathematics', assessmentAveragePct: 88, completedActivities: 6, totalActivities: 8, completionRatePct: 75, topicsCount: 4, lastStudiedAt: new Date().toISOString() },
-        { subject: 'Biology', assessmentAveragePct: 92, completedActivities: 5, totalActivities: 6, completionRatePct: 83, topicsCount: 3, lastStudiedAt: new Date().toISOString() },
-        { subject: 'Physics', assessmentAveragePct: 72, completedActivities: 3, totalActivities: 5, completionRatePct: 60, topicsCount: 2, lastStudiedAt: new Date().toISOString() }
-      ],
-      strengths: [
-        { topicId: 't1', topicName: 'Cell Structure & Organelles', subject: 'Biology', chapter: 'Cells', evidenceSummary: '92% across 2 assessments', evidenceItems: [] },
-        { topicId: 't2', topicName: 'Linear Equations', subject: 'Mathematics', chapter: 'Algebra', evidenceSummary: '88% test score', evidenceItems: [] }
-      ],
-      topicsToImprove: [
-        { topicId: 't3', topicName: 'Electromagnetic Induction', subject: 'Physics', chapter: 'Magnetism', whyRecommended: 'Review recommended to solidify concept mastery.', evidenceSummary: '72% practice quiz', suggestedResources: [], recommendedPractice: 'Review flashcards and solve 2 practice problems.' }
-      ],
-      recommendations: [
-        { id: 'r1', title: 'Revise Electromagnetic Induction', subject: 'Physics', topic: 'Electromagnetic Induction', category: 'revision', explanation: 'Solidify understanding with targeted flashcards.', evidenceBasis: '72% practice score', actionLabel: 'Review Flashcards', routeTarget: { tab: 'study_hub', subTab: 'flashcards' }, priority: 'high' }
-      ],
-      timeline: [
-        { id: 'e1', date: new Date().toISOString(), subject: 'Biology', category: 'assessment', title: 'Cell Quiz', detail: 'Scored 92%', scorePct: 92 }
-      ],
-      assessmentTrend: [
-        { date: '2026-12-08', label: 'Quiz 1', subject: 'Mathematics', scorePct: 80 },
-        { date: '2026-12-10', label: 'Quiz 2', subject: 'Biology', scorePct: 92 }
-      ],
-      recentlyStudied: [
-        { topic: 'Cell Organelles', subject: 'Biology', timestamp: new Date().toISOString(), sourceLabel: 'Flashcards' }
-      ],
-      milestones: [
-        { id: 'm1', title: 'First 5 Quizzes Completed', detail: 'Demonstrated consistent study habit.', achievedAt: new Date().toISOString() }
-      ],
-      goals: [
-        { id: 'g1', userId: 'u1', schoolId: 's1', title: 'Master Linear Equations', subject: 'Mathematics', targetType: 'mastery', targetCount: 5, currentCount: 3, progressPct: 60, status: 'active', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
-      ],
-      privacyTransparency: {
-        dataSourcesUsed: ['Gradebook assessments', 'Flashcard review decks', 'Study planner sessions'],
-        excludedData: ['Private chat logs', 'Browsing history outside Veylentra'],
-        accessPolicySummary: 'Your Learning Twin is private to you and accessible only by you within Veylentra.'
-      },
-      generatedAt: new Date().toISOString()
-    }
+    tasks: tasks.slice(0, 40).map((t) => ({
+      id: t.id,
+      title: t.title,
+      subject: (t as any).subject || 'General Studies',
+      completed: Boolean(t.completed),
+      dueDate: t.dueDate,
+      updatedAt: (t as any).updatedAt || t.dueDate || new Date().toISOString(),
+    })),
+    flashcardDecks,
+    studySessions: sessions.slice(0, 30).map((s) => ({
+      id: s.id,
+      subject: s.subject || 'General Studies',
+      topic: s.topic || s.chapter || `${s.subject} Study Session`,
+      status: s.status || 'pending',
+      durationMinutes: s.durationMinutes || 30,
+      date: s.scheduledDate || s.createdAt || new Date().toISOString(),
+    })),
   };
 }
 
-export async function createLearningGoal(input: any): Promise<{ ok: boolean; goal?: LearningGoal; error?: string }> {
-  return {
-    ok: true,
-    goal: {
-      id: `goal-${Date.now()}`,
-      userId: 'u1',
-      schoolId: 's1',
-      title: input.title,
-      subject: input.subject,
-      chapter: input.chapter,
-      targetType: input.targetType,
-      targetCount: input.targetCount,
-      currentCount: 0,
-      progressPct: 0,
-      status: 'active',
-      dueDate: input.dueDate,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    }
-  };
+export async function fetchLearningTwinProfile(params: {
+  currentUser: UserProfile;
+  tasks?: Task[];
+  targetStudentId?: string;
+}): Promise<{ ok: boolean; profile?: LearningTwinProfile; error?: string; status?: number }> {
+  const { currentUser, tasks = [], targetStudentId } = params;
+  const isSelf = !targetStudentId || targetStudentId === currentUser.uid;
+  const clientEvidence = isSelf ? await gatherAuthorizedStudyHubEvidence(currentUser, tasks) : undefined;
+
+  const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+  const resp = await fetch('/api/learning-twin/profile', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      studentId: targetStudentId || currentUser.uid,
+      clientEvidence,
+    }),
+  });
+
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data?.success) {
+    return {
+      ok: false,
+      status: resp.status,
+      error: data?.error || `Could not load Learning Twin (HTTP ${resp.status}).`,
+    };
+  }
+  const profile = data.profile as LearningTwinProfile;
+  return { ok: true, profile };
 }
 
-export async function updateLearningGoal(goalId: string, patch: any): Promise<{ ok: boolean; goal?: LearningGoal }> {
-  return {
-    ok: true,
-    goal: {
-      id: goalId,
-      userId: 'u1',
-      schoolId: 's1',
-      title: 'Updated Goal',
-      subject: 'Mathematics',
-      targetType: 'mastery',
-      targetCount: 5,
-      currentCount: patch.currentCount ?? 3,
-      progressPct: 60,
-      status: patch.status ?? 'active',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    }
-  };
+export async function createLearningGoal(input: {
+  title: string;
+  subject: string;
+  chapter?: string;
+  targetType: LearningGoal['targetType'];
+  targetCount: number;
+  dueDate?: string;
+  notes?: string;
+}): Promise<{ ok: boolean; goal?: LearningGoal; error?: string }> {
+  const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+  const resp = await fetch('/api/learning-twin/goals', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(input),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data?.success) {
+    return { ok: false, error: data?.error || 'Could not create learning goal.' };
+  }
+  return { ok: true, goal: data.goal };
 }
 
-export async function deleteLearningGoal(goalId: string): Promise<{ ok: boolean }> {
+export async function updateLearningGoal(
+  goalId: string,
+  patch: Partial<Pick<LearningGoal, 'title' | 'subject' | 'chapter' | 'currentCount' | 'targetCount' | 'status' | 'notes'>>
+): Promise<{ ok: boolean; goal?: LearningGoal; error?: string }> {
+  const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+  const resp = await fetch(`/api/learning-twin/goals/${encodeURIComponent(goalId)}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(patch),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data?.success) {
+    return { ok: false, error: data?.error || 'Could not update learning goal.' };
+  }
+  return { ok: true, goal: data.goal };
+}
+
+export async function deleteLearningGoal(goalId: string): Promise<{ ok: boolean; error?: string }> {
+  const headers = await getClientAuthHeaders();
+  const resp = await fetch(`/api/learning-twin/goals/${encodeURIComponent(goalId)}`, {
+    method: 'DELETE',
+    headers,
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data?.success) {
+    return { ok: false, error: data?.error || 'Could not remove learning goal.' };
+  }
   return { ok: true };
 }
 
-export async function requestKreylisLearningInterpretation(_profile: any, focusTopic?: string): Promise<{ ok: boolean; data?: LearningTwinAIInterpretation }> {
+export async function requestKreylisLearningInterpretation(
+  profile: LearningTwinProfile,
+  focusTopic?: string
+): Promise<{ ok: boolean; data?: LearningTwinAIInterpretation; error?: string }> {
+  const headers = await getClientAuthHeaders({ 'Content-Type': 'application/json' });
+  const resp = await fetch('/api/learning-twin/ai-interpret', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      focusTopic,
+      profileSummary: {
+        hasSufficientData: profile.hasSufficientData,
+        summary: profile.summary,
+        subjects: profile.subjects.slice(0, 8),
+        strengths: profile.strengths.slice(0, 5).map((s) => ({
+          topicName: s.topicName,
+          subject: s.subject,
+          assessedAveragePct: s.assessedAveragePct,
+          evidenceSummary: s.evidenceSummary,
+        })),
+        topicsToImprove: profile.topicsToImprove.slice(0, 5).map((t) => ({
+          topicName: t.topicName,
+          subject: t.subject,
+          assessedAveragePct: t.assessedAveragePct,
+          evidenceSummary: t.evidenceSummary,
+        })),
+        activeGoals: profile.goals.filter((g) => g.status === 'active').slice(0, 5),
+      },
+    }),
+  });
+  const payload = await resp.json().catch(() => null);
+  if (!resp.ok || !payload?.success) {
+    return { ok: false, error: payload?.error || 'Could not generate Kreylis interpretation.' };
+  }
   return {
     ok: true,
     data: {
-      aiPowered: true,
-      interpretation: `Kreylis AI Study Coach: Your academic trajectory in ${focusTopic || 'general studies'} is strong. Focus on targeted revision for complex sub-topics to achieve complete mastery.`,
-      whyRecommended: 'Based on assessment scores and study planner frequency.',
-      revisionActivity: {
-        title: 'Targeted 15-Minute Concept Review',
-        durationMinutes: 15,
-        steps: ['Review core definitions', 'Solve 3 practice problems', 'Self-assess confidence']
-      },
-      nextQuestion: 'What is the primary mechanism behind this concept?'
-    }
+      aiPowered: Boolean(payload.aiPowered),
+      ...payload.result,
+    },
   };
 }

@@ -150,28 +150,18 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
   }
 
   if (stage.kind === '3d_veylentra') {
-    const resolvedUser: UserProfile = currentUser || {
-      uid: 'guest-student',
-      name: 'Aarav Sharma',
-      email: 'aarav@veylentra.edu',
-      role: (effectiveRole as UserProfile['role']) || 'student',
-      grade: 'Grade 9',
-      section: 'B',
-      schoolId: 'school-1',
-    };
     return (
       <div className="w-full h-full relative">
         <ArSpatialVeylentraStage
-          currentUser={resolvedUser}
-          onExit={() => setStage({ kind: 'welcome' })}
-          onSwitchToThreeDLearning={() =>
-            setStage({
-              kind: '3d_learning',
-              moduleId: selectedModuleId,
-              learningMode,
-              useCamera: stage.useCamera,
-            })
-          }
+          spatialMode={stage.spatialMode}
+          useCamera={stage.useCamera}
+          currentUser={currentUser || null}
+          effectiveRole={effectiveRole}
+          tasks={tasks}
+          gestureSensitivity={gestureSensitivity}
+          onNavigateVeylentraTab={onNavigateVeylentraTab}
+          onOpenGuide={openGuide}
+          onExitAr={() => setStage({ kind: 'welcome' })}
         />
         <ArOnboardingModal
           isOpen={showOnboarding}
@@ -384,7 +374,6 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
             <div className="pt-3 border-t border-slate-800 flex flex-col sm:flex-row gap-2">
               <button
                 type="button"
-                data-testid="launch-3d-ar-btn"
                 onClick={() =>
                   setStage({
                     kind: '3d_learning',
@@ -401,7 +390,6 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
               </button>
               <button
                 type="button"
-                data-testid="launch-3d-standard-btn"
                 onClick={() =>
                   setStage({
                     kind: '3d_learning',
@@ -417,7 +405,7 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
             </div>
           </div>
 
-          {/* Option B — Full Interactive Veylentra Website in AR */}
+          {/* Option B — 3D Veylentra */}
           <div className="rounded-2xl bg-slate-900 border border-indigo-500/35 p-5 sm:p-6 flex flex-col justify-between gap-5">
             <div className="space-y-4">
               <div className="flex items-center gap-3">
@@ -426,12 +414,12 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                 </div>
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">Option B</div>
-                  <h3 className="text-lg font-bold text-white">Full Veylentra Website in AR</h3>
+                  <h3 className="text-lg font-bold text-white">3D Veylentra Spatial Workspace</h3>
                 </div>
               </div>
 
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Open the complete, live interactive Veylentra website inside AR over your camera feed — click buttons, navigate pages, scroll long content, and type into inputs with the AR Virtual Keyboard and Hand Focus Mode.
+                Open your real authenticated Veylentra modules as floating, resizable spatial panels over your live camera view — with Learning Twin, Study Hub, real-time hand gesture controls, and an AR virtual keyboard.
               </p>
 
               {/* Study Focus vs Full App Navigation */}
@@ -446,11 +434,11 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold">Full Website + AR Virtual Keyboard</span>
+                    <span className="text-xs font-bold">Study Focus Layout</span>
                     {spatialMode === 'study_focus' && <CheckCircle2 className="w-4 h-4 text-indigo-400" />}
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Opens the live interactive Veylentra website with automatic input focus detection, pinch clicking, scroll gestures, and Background Hand Focus Mode.
+                    Launches Learning Twin and Study Hub side-by-side in floating spatial windows over your camera feed.
                   </p>
                 </button>
 
@@ -464,11 +452,11 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold">Full Website Presentation Spatial Mode</span>
+                    <span className="text-xs font-bold">Full App Spatial Navigation</span>
                     {spatialMode === 'full_app' && <CheckCircle2 className="w-4 h-4 text-indigo-400" />}
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Full-height movable/resizable live website frame with Two-Hand Transform Lock and Workspace Presets.
+                    Opens the Spatial Launcher, Learning Twin, and Study Hub with one-tap transitions to your permitted Veylentra sections.
                   </p>
                 </button>
               </div>
@@ -478,7 +466,7 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                 <p>
                   {currentUser
                     ? `Uses your existing authenticated session (${currentUser.name} · ${effectiveRole || currentUser.role}). No duplicate login required.`
-                    : 'Uses active student session with full tenant isolation.'}
+                    : 'Sign in to Veylentra to load personalized panels.'}
                 </p>
               </div>
             </div>
@@ -486,7 +474,6 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
             <div className="pt-3 border-t border-slate-800 flex flex-col sm:flex-row gap-2">
               <button
                 type="button"
-                data-testid="launch-website-ar-btn"
                 onClick={() =>
                   setStage({
                     kind: '3d_veylentra',
@@ -497,12 +484,11 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                 className="flex-1 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Camera className="w-4 h-4" />
-                <span>Launch Website AR</span>
+                <span>Start Spatial AR Session</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                data-testid="launch-website-no-cam-btn"
                 onClick={() =>
                   setStage({
                     kind: '3d_veylentra',

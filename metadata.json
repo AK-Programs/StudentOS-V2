@@ -1,10 +1,10 @@
 {
-  "name": "Veylentra AI Academic Platform",
-  "description": "Advanced AI-powered academic learning ecosystem featuring Byte & Kreylis AI agents, Study Hub with evidence-based Learning Twin, HoloLab, and AR World gesture tracking.",
-  "requestPermissions": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  "name": "Veylentra",
+  "description": "The ultimate collaborative student dashboard and classroom learning suite with interactive smartboards, real-time feedback portals, peer chats, and AI Teacher systems.",
+  "requestFramePermissions": [
+    "microphone"
   ],
-  "capabilities": [
+  "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }

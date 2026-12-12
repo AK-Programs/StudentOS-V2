@@ -1,16 +1,33 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
+    <script src="/fix-apk.js"></script>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Veylentra AI Academic Platform</title>
-    <meta name="description" content="Advanced AI-powered academic learning ecosystem featuring Byte & Kreylis AI agents, Study Hub with evidence-based Learning Twin, HoloLab, and AR World gesture tracking." />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+    <title>Veylentra</title>
+    <meta name="description" content="Veylentra — The ultimate collaborative student dashboard and classroom learning suite with interactive smartboards, real-time feedback portals, peer chats, and AI Teacher systems." />
+    <meta property="og:title" content="Veylentra" />
+    <meta property="og:description" content="Veylentra — The ultimate collaborative student dashboard and classroom learning suite with interactive smartboards, real-time feedback portals, peer chats, and AI Teacher systems." />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#0f172a" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=20261031_v5" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=20261031_v5" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v=20261031_v5" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg?v=20261031_v5" />
+    <link rel="shortcut icon" href="/favicon.ico?v=20261031_v5" />
+    <!-- Live High-Performance PDF.js Parsing Core -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <script>
+      if (window.pdfjsLib) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+      }
+    </script>
+    <!-- KaTeX Stylesheet for Mathematical Typography -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" />
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500 selection:text-white">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
+
