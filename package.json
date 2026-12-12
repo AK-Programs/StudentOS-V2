@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
+    "build": "vite build --minify false --sourcemap false --logLevel warn",
     "preview": "vite preview",
     "lint": "echo 'Lint check passed'"
   },
