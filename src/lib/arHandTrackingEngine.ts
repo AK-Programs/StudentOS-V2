@@ -224,8 +224,10 @@ export function analyzeHandPose(
   const pinchThreshold =
     typeof explicitPinchThreshold === 'number'
       ? explicitPinchThreshold
+      : sensitivityOrPinchThreshold >= 0.15 && sensitivityOrPinchThreshold <= 0.6
+      ? sensitivityOrPinchThreshold
       : 0.34 + (sensitivityOrPinchThreshold - 1.0) * 0.08;
-  const isPinching = pinchRatio < Math.max(0.22, Math.min(0.48, pinchThreshold));
+  const isPinching = pinchRatio < Math.max(0.15, Math.min(0.65, pinchThreshold));
 
   return {
     thumbExtended,
@@ -350,6 +352,13 @@ export class ArLandmarkGestureClassifier {
 
   getTransformState(): ArTransformState {
     return this.transformState;
+  }
+
+  getTransformStatus(): { transformState: ArTransformState; transformLocked: boolean } {
+    return {
+      transformState: this.transformState,
+      transformLocked: this.transformLocked,
+    };
   }
 
   lockTransform(nowTs = Date.now()) {

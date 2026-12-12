@@ -174,16 +174,22 @@ function runUpgradeTests() {
 
   // UI explicit lock/unlock API
   classifier.lockTransform();
-  assert.equal(classifier.getTransformState().transformLocked, true);
+  assert.equal(classifier.isTransformLocked(), true);
+  assert.equal(classifier.getTransformStatus().transformLocked, true);
+  assert.equal(classifier.getTransformState(), 'locked');
   classifier.unlockTransform();
-  assert.equal(classifier.getTransformState().transformLocked, false);
+  assert.equal(classifier.isTransformLocked(), false);
+  assert.equal(classifier.getTransformStatus().transformLocked, false);
+  assert.equal(classifier.getTransformState(), 'idle');
 
   // 2. Calibration threshold test
-  const borderlinePinch = buildSyntheticHand({ cx: 0.5, cy: 0.5, index: true, thumb: true });
-  const strictPose = analyzeHandPose(borderlinePinch, 0.24);
-  const relaxedPose = analyzeHandPose(borderlinePinch, 0.99);
-  assert.equal(strictPose.isPinching, false);
-  assert.equal(relaxedPose.isPinching, true);
+  const borderlinePinch = buildSyntheticHand({ cx: 0.5, cy: 0.5, pinch: true });
+  // Move thumb tip slightly away so pinchRatio is ~0.30 (palmSize is 0.9 * s = 0.126; pinchDist = 0.038)
+  borderlinePinch[4] = { x: borderlinePinch[8].x - 0.038, y: borderlinePinch[8].y, z: 0 };
+  const strictPose = analyzeHandPose(borderlinePinch, 1.0, 0.24);
+  const relaxedPose = analyzeHandPose(borderlinePinch, 1.0, 0.40);
+  assert.equal(strictPose.isPinching, false, 'Strict 0.24 threshold should reject ~0.30 pinch ratio');
+  assert.equal(relaxedPose.isPinching, true, 'Relaxed 0.40 threshold should accept ~0.30 pinch ratio');
 
   // 3. Background Segmentation mode resolution
   assert.equal(
@@ -237,7 +243,12 @@ function runUpgradeTests() {
   assert.equal(phone.tier, 'phone');
   assert.equal(phone.isPhone, true);
 
-  const tabletPortrait = computeArViewportMetrics({ width: 768, height: 1024 });
+  const tabletPortrait = computeArViewportMetrics({
+    width: 768,
+    height: 1024,
+    hardwareConcurrency: 8,
+    deviceMemory: 8,
+  });
   assert.equal(tabletPortrait.tier, 'tablet_portrait');
   assert.equal(tabletPortrait.isTablet, true);
   assert.equal(tabletPortrait.dprCap, 1.5);
