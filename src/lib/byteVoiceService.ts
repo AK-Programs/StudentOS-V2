@@ -11,6 +11,7 @@
 import {
   agentVoiceService,
   parseMoodAndCleanText,
+  normalizePhononVoiceId,
   ENGLISH_VOICE_CATALOG,
   type AgentVoiceMood,
   type PhononVoiceId,
@@ -66,11 +67,11 @@ export interface ByteSpeakOptions {
 export const VOICE_CATALOG: VoiceMeta[] = ENGLISH_VOICE_CATALOG.map((v) => ({
   id: v.id,
   name: v.name,
-  locale: 'en-US',
+  locale: v.accent === 'British' ? 'en-GB' : 'en-US',
   gender: v.gender === 'male' ? 'Male' : 'Female',
-  displayName: `${v.name} (${v.description})`,
+  displayName: `${v.name} (${v.gender === 'male' ? 'Male' : 'Female'} · ${v.accent})`,
   language: 'en',
-  accent: 'Natural English',
+  accent: v.accent,
   recommendedRole: v.mood,
   sampleText: 'Welcome to your focused learning workspace.',
 }));
@@ -182,16 +183,15 @@ class ByteVoiceServiceWrapper {
       agentVoiceService.setMuted(partial.muted);
     }
     if (partial.voiceId) {
-      const valid = ENGLISH_VOICE_CATALOG.some((v) => v.id === partial.voiceId) || partial.voiceId === 'auto';
-      if (valid) {
-        agentVoiceService.setUserVoice('byte', partial.voiceId as any);
+      const normalized = partial.voiceId === 'auto' ? 'auto' : normalizePhononVoiceId(partial.voiceId);
+      if (normalized) {
+        agentVoiceService.setUserVoice('byte', normalized);
       }
     }
   }
 
   public async previewVoice(voiceId?: string, _speed?: number): Promise<boolean> {
-    const valid = ENGLISH_VOICE_CATALOG.find((v) => v.id === voiceId);
-    const target = valid ? valid.id : 'default';
+    const target = normalizePhononVoiceId(voiceId) || 'Easton';
     return this.speak('Hello! I am Byte, ready to help with your study schedule.', {
       voiceId: target,
     });
@@ -252,9 +252,7 @@ class ByteVoiceServiceWrapper {
     this.emotionSubscribers.forEach((fn) => fn(emotion));
     options?.onEmotionChange?.(emotion);
 
-    const isValidPhononVoice =
-      options?.voiceId && ENGLISH_VOICE_CATALOG.some((v) => v.id === options.voiceId);
-    const voiceOverride = isValidPhononVoice ? (options!.voiceId as PhononVoiceId) : undefined;
+    const voiceOverride = normalizePhononVoiceId(options?.voiceId) || undefined;
 
     return agentVoiceService.speak(rawText, {
       agent: 'byte',

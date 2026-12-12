@@ -162,10 +162,9 @@ export const DashboardGamificationCard: React.FC<{
   currentUser: UserProfile;
   onOpenFullHub?: () => void;
 }> = ({ currentUser, onOpenFullHub }) => {
-  const [profile, setProfile] = useState<StudentGamificationStats>(() =>
-    getLocalGamificationProfile(currentUser)
-  );
-  const { overview: engagementOverview } = useEngagementOverview(currentUser);
+  const [profile, setProfile] = useState<StudentGamificationStats | null>(null);
+  const [loadedUid, setLoadedUid] = useState<string | null>(null);
+  const { overview: engagementOverview, loading: engagementLoading } = useEngagementOverview(currentUser);
   const streakInfo = useMemo(
     () => getStreakDisplayInfo(engagementOverview, currentUser),
     [engagementOverview, currentUser]
@@ -178,43 +177,61 @@ export const DashboardGamificationCard: React.FC<{
     totalSchool: 10
   });
   const [showFullModal, setShowFullModal] = useState(false);
-
-  const refreshData = async () => {
-    const p = await loadAuthoritativeGamificationProfile(currentUser);
-    setProfile(p);
-    const lb = await fetchGamificationLeaderboard(currentUser);
-    const sIdx = lb.findIndex(item => item.userId === p.userId);
-    const classLb = lb.filter(
-      item =>
-        (item.grade || '').toLowerCase() === (p.grade || '').toLowerCase()
-    );
-    const cIdx = classLb.findIndex(item => item.userId === p.userId);
-    setRankInfo({
-      classRank: cIdx >= 0 ? cIdx + 1 : 1,
-      schoolRank: sIdx >= 0 ? sIdx + 1 : 1,
-      totalSchool: lb.length
-    });
-  };
+  const isAccountSwitching = !profile || loadedUid !== currentUser?.uid;
+  const isStatsLoading = isAccountSwitching || (engagementLoading && !engagementOverview);
 
   useEffect(() => {
-    // 1. First load authoritative Supabase XP
-    loadAuthoritativeGamificationProfile(currentUser).then(p => {
+    let cancelled = false;
+    const activeUid = currentUser?.uid || '';
+    setProfile(null);
+    setLoadedUid(null);
+
+    const refreshForActiveUser = async () => {
+      const p = await loadAuthoritativeGamificationProfile(currentUser);
+      if (cancelled) return;
       setProfile(p);
+      setLoadedUid(activeUid);
+      const lb = await fetchGamificationLeaderboard(currentUser);
+      if (cancelled) return;
+      const sIdx = lb.findIndex(item => item.userId === p.userId);
+      const classLb = lb.filter(
+        item =>
+          (item.grade || '').toLowerCase() === (p.grade || '').toLowerCase()
+      );
+      const cIdx = classLb.findIndex(item => item.userId === p.userId);
+      setRankInfo({
+        classRank: cIdx >= 0 ? cIdx + 1 : 1,
+        schoolRank: sIdx >= 0 ? sIdx + 1 : 1,
+        totalSchool: lb.length
+      });
+    };
+
+    // 1. First load authoritative Supabase XP for the active user
+    loadAuthoritativeGamificationProfile(currentUser).then(p => {
+      if (cancelled) return;
+      setProfile(p);
+      setLoadedUid(activeUid);
       // 2. Award daily check-in XP once per day
       awardStudentXP(currentUser, 'daily_login', { silent: false }).then(() => {
-        refreshData();
+        if (!cancelled) void refreshForActiveUser();
       });
     });
 
-    const handleUpdate = () => refreshData();
+    const handleUpdate = () => {
+      if (!cancelled) void refreshForActiveUser();
+    };
     window.addEventListener('studentos-gamification-updated', handleUpdate);
-    return () => window.removeEventListener('studentos-gamification-updated', handleUpdate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('studentos-gamification-updated', handleUpdate);
+    };
   }, [currentUser?.uid]);
 
-  const levelInfo = useMemo(() => calculateLevelInfo(profile.xp), [profile.xp]);
+  const effectiveProfile = profile ?? getLocalGamificationProfile(currentUser);
+  const levelInfo = useMemo(() => calculateLevelInfo(effectiveProfile.xp), [effectiveProfile.xp]);
   const earnedBadgesList = useMemo(
-    () => GAMIFICATION_BADGES.filter(b => Boolean(profile.earnedBadges[b.id])),
-    [profile.earnedBadges]
+    () => GAMIFICATION_BADGES.filter(b => Boolean(effectiveProfile.earnedBadges[b.id])),
+    [effectiveProfile.earnedBadges]
   );
 
   const handleOpenHub = () => {
@@ -251,7 +268,7 @@ export const DashboardGamificationCard: React.FC<{
                   </h3>
                 </div>
                 <span className="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 font-black text-xs shrink-0">
-                  {profile.xp.toLocaleString()} XP
+                  {isStatsLoading ? '...' : `${effectiveProfile.xp.toLocaleString()} XP`}
                 </span>
               </div>
 
@@ -259,7 +276,7 @@ export const DashboardGamificationCard: React.FC<{
               <div className="w-full h-2.5 bg-slate-950/90 rounded-full overflow-hidden border border-white/10 p-0.5">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-500 to-indigo-500 transition-all duration-700"
-                  style={{ width: `${levelInfo.progressPercent}%` }}
+                  style={{ width: `${isStatsLoading ? 0 : levelInfo.progressPercent}%` }}
                 />
               </div>
 
@@ -284,19 +301,27 @@ export const DashboardGamificationCard: React.FC<{
                 Study Streak
               </span>
               <div className="flex items-baseline gap-1.5 mt-1">
-                <span className="text-lg sm:text-xl font-black text-orange-400">
-                  🔥 {serverCurrentStreak}
-                </span>
-                <span className="text-[11px] font-bold text-slate-300">
-                  {serverCurrentStreak === 1 ? 'Day' : 'Days'}
-                </span>
+                {isStatsLoading ? (
+                  <span className="inline-block w-12 h-5 rounded bg-slate-800 animate-pulse" />
+                ) : (
+                  <>
+                    <span className="text-lg sm:text-xl font-black text-orange-400">
+                      🔥 {serverCurrentStreak}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-300">
+                      {serverCurrentStreak === 1 ? 'Day' : 'Days'}
+                    </span>
+                  </>
+                )}
               </div>
               <span className="text-[10px] text-slate-400 mt-0.5 leading-tight">
-                {streakInfo.missedYesterday
-                  ? streakInfo.warningText
-                  : serverCurrentStreak === 0 && streakInfo.reasonWhenZero
-                    ? streakInfo.reasonWhenZero
-                    : `Best: ${serverLongestStreak}d`}
+                {isStatsLoading
+                  ? 'Loading...'
+                  : streakInfo.missedYesterday
+                    ? streakInfo.warningText
+                    : serverCurrentStreak === 0 && streakInfo.reasonWhenZero
+                      ? streakInfo.reasonWhenZero
+                      : `Best: ${serverLongestStreak}d`}
               </span>
             </div>
 
@@ -310,7 +335,7 @@ export const DashboardGamificationCard: React.FC<{
                   #{rankInfo.classRank}
                 </span>
                 <span className="text-[10px] text-slate-400 font-semibold truncate">
-                  in {profile.grade || 'Class'}
+                  in {effectiveProfile.grade || 'Class'}
                 </span>
               </div>
               <span className="text-[10px] text-emerald-400 font-semibold mt-0.5">
@@ -383,7 +408,7 @@ export const DashboardGamificationCard: React.FC<{
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <StudentGamificationHub currentUser={currentUser} />
+            <StudentGamificationHub key={currentUser.uid} currentUser={currentUser} />
           </div>
         </div>
       )}
@@ -402,13 +427,17 @@ export const StudentGamificationHub: React.FC<{
   const [profile, setProfile] = useState<StudentGamificationStats>(() =>
     getLocalGamificationProfile(currentUser)
   );
-  const { overview: engagementOverview } = useEngagementOverview(currentUser);
+  const [loadedUid, setLoadedUid] = useState<string | null>(null);
+  const activeUidRef = React.useRef<string>(currentUser?.uid || '');
+  activeUidRef.current = currentUser?.uid || '';
+  const { overview: engagementOverview, loading: engagementLoading } = useEngagementOverview(currentUser);
   const streakInfo = useMemo(
     () => getStreakDisplayInfo(engagementOverview, currentUser),
     [engagementOverview, currentUser]
   );
-  const serverCurrentStreak = streakInfo.currentStreak;
-  const serverLongestStreak = streakInfo.longestStreak;
+  const isAccountLoading = loadedUid !== (currentUser?.uid || '') || (engagementLoading && !engagementOverview);
+  const serverCurrentStreak = isAccountLoading ? 0 : streakInfo.currentStreak;
+  const serverLongestStreak = isAccountLoading ? 0 : streakInfo.longestStreak;
   const [leaderboard, setLeaderboard] = useState<StudentGamificationStats[]>([]);
   const [winterBadges, setWinterBadges] = useState<WinterBadgeItem[]>([]);
   const [winterBanners, setWinterBanners] = useState<WinterProfileBanner[]>([]);
@@ -427,6 +456,7 @@ export const StudentGamificationHub: React.FC<{
       : 'student');
 
   const loadData = async () => {
+    const requestUid = currentUser?.uid || '';
     const localProf = getLocalGamificationProfile(currentUser);
     setProfile(localProf);
     const [authProf, lb, wStatus] = await Promise.all([
@@ -434,7 +464,9 @@ export const StudentGamificationHub: React.FC<{
       fetchGamificationLeaderboard(currentUser).catch(() => []),
       fetchWinterStatus(currentUser).catch(() => null),
     ]);
+    if (activeUidRef.current !== requestUid) return;
     if (authProf) setProfile(authProf);
+    setLoadedUid(requestUid);
     if (Array.isArray(lb)) setLeaderboard(lb);
     if (wStatus?.badges) setWinterBadges(wStatus.badges);
     if (wStatus?.banners) setWinterBanners(wStatus.banners);
@@ -470,6 +502,13 @@ export const StudentGamificationHub: React.FC<{
   };
 
   useEffect(() => {
+    setLoadedUid(null);
+    setLeaderboard([]);
+    setWinterBadges([]);
+    setWinterBanners([]);
+    setWinterBorders([]);
+    setWinterState(null);
+    setWinterCookies(0);
     loadData();
     const handleUpdate = () => loadData();
     window.addEventListener('studentos-gamification-updated', handleUpdate);
@@ -482,7 +521,8 @@ export const StudentGamificationHub: React.FC<{
     };
   }, [currentUser?.uid]);
 
-  const levelInfo = useMemo(() => calculateLevelInfo(profile.xp), [profile.xp]);
+  const effectiveXp = isAccountLoading ? 0 : profile.xp;
+  const levelInfo = useMemo(() => calculateLevelInfo(effectiveXp), [effectiveXp]);
 
   const filteredLeaderboard = useMemo(() => {
     if (scope === 'school') return leaderboard;

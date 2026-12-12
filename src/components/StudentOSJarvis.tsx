@@ -34,6 +34,7 @@ import {
   FolderOpen,
   Bell,
   GraduationCap,
+  Square,
 } from 'lucide-react';
 import { GlassyVideoCarousel, EducationalVideoItem } from './ui/GlassyVideoCarousel';
 import { VeylentraIcon } from './ui/VeylentraIcon';
@@ -63,7 +64,7 @@ import { byteVoiceService } from '../lib/byteVoiceService';
 import { EmotionAvatarCanvas } from './byte/EmotionAvatarCanvas';
 import { resolveEmotionForLine, type EmotionMood } from '../lib/emotionEngine';
 import { useAgentVoice, VoiceUpgradePromptCard, AgentVoiceSelector } from '../hooks/useAgentVoice';
-import { parseMoodAndCleanText } from '../lib/agentVoiceService';
+import { agentVoiceService, parseMoodAndCleanText } from '../lib/agentVoiceService';
 
 interface StudentOSJarvisProps {
   onClose: () => void;
@@ -360,6 +361,20 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
   const toggleListening = () => {
     agentVoice.toggleListening();
   };
+
+  const stopReadAloud = () => {
+    agentVoiceService.stop();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setIsOrionSpeaking(false);
+  };
+
+  const isAudioPlaying = isOrionSpeaking || agentVoice.isSpeaking;
 
   const speakFeedback = (text: string) => {
     const { mood, cleanText } = parseMoodAndCleanText(text);
@@ -1420,10 +1435,23 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
                         onClick={() => speakFeedback(jarvisFeedback)}
                       />
                     </div>
-                    <div className="space-y-1 min-w-0">
-                      <p className="text-xs font-medium uppercase tracking-wider text-indigo-300">
-                        Role-Verified Agent Workspace · {activeOrionEmotion.label}
-                      </p>
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-medium uppercase tracking-wider text-indigo-300">
+                          Role-Verified Agent Workspace · {activeOrionEmotion.label}
+                        </p>
+                        {isAudioPlaying && (
+                          <button
+                            type="button"
+                            onClick={stopReadAloud}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                            title="Stop read-aloud"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>Stop</span>
+                          </button>
+                        )}
+                      </div>
                       <p className="text-sm text-slate-200 leading-relaxed">{jarvisFeedback}</p>
                     </div>
                   </div>
@@ -1601,10 +1629,21 @@ export const StudentOSJarvis: React.FC<StudentOSJarvisProps> = ({
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
+                            {isAudioPlaying && (
+                              <button
+                                type="button"
+                                onClick={stopReadAloud}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold transition-colors cursor-pointer"
+                                title="Stop read-aloud"
+                              >
+                                <Square className="w-3 h-3 fill-current" />
+                                <span>Stop</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => speakFeedback(turn.finalResponse)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
                               title="Read aloud"
                             >
                               <Volume2 className="w-3.5 h-3.5" />

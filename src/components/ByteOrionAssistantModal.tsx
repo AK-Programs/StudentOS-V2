@@ -25,11 +25,13 @@ import {
   Loader2,
   Check,
   Clock,
-  ShieldCheck
+  ShieldCheck,
+  Square
 } from 'lucide-react';
 import { EmotionAvatarCanvas } from './byte/EmotionAvatarCanvas';
 import { soundService } from '../lib/soundService';
 import { byteVoiceService } from '../lib/byteVoiceService';
+import { agentVoiceService } from '../lib/agentVoiceService';
 import { resolveEmotionForLine, type EmotionMood } from '../lib/emotionEngine';
 import {
   ByteReminderItem,
@@ -141,7 +143,30 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
     return answerByteQueryLocally(byteQueryInput, visibleReminders);
   }, [byteQueryInput, byteLocalSummary, visibleReminders]);
 
-  const isVoicePlaying = Boolean(voiceStatusBanner);
+  const [isVoicePlaying, setIsVoicePlaying] = useState<boolean>(() =>
+    agentVoiceService.getIsSpeaking()
+  );
+
+  useEffect(() => {
+    const unsub = agentVoiceService.subscribe(() => {
+      setIsVoicePlaying(agentVoiceService.getIsSpeaking());
+    });
+    return unsub;
+  }, []);
+
+  const handleStopReadAloud = () => {
+    agentVoiceService.stop();
+    byteVoiceService.stop();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    setVoiceStatusBanner(null);
+    setIsVoicePlaying(false);
+  };
   const byteEmotionProfile = useMemo(() => {
     const sampleLine =
       byteMatchedResult.summary ||
@@ -626,8 +651,19 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
               )}
 
               {byteMatchedResult.summary && (
-                <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-xs text-cyan-100 leading-relaxed">
-                  {byteMatchedResult.summary}
+                <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-xs text-cyan-100 leading-relaxed flex items-start justify-between gap-2">
+                  <span>{byteMatchedResult.summary}</span>
+                  {isVoicePlaying && (
+                    <button
+                      type="button"
+                      onClick={handleStopReadAloud}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+                      title="Stop read-aloud"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop</span>
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -863,6 +899,17 @@ export const ByteOrionAssistantModal: React.FC<ByteOrionAssistantModalProps> = (
                       <span>Orion Response {orionProviderMeta ? `(${orionProviderMeta})` : ''}</span>
                     </span>
                     <div className="flex items-center gap-2">
+                      {isVoicePlaying && (
+                        <button
+                          type="button"
+                          onClick={handleStopReadAloud}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                          title="Stop read-aloud"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>Stop</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => safeSpeak(orionResponse.slice(0, 220), 'tutor')}

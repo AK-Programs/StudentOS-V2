@@ -431,7 +431,7 @@ export const AgentVoiceSelector: React.FC<{
       ? null
       : ENGLISH_VOICE_CATALOG.find((v) => v.id === userVoice) || null;
   const selectedLabel = selectedVoiceMeta
-    ? `${selectedVoiceMeta.name}${selectedVoiceMeta.gender === 'male' ? ' (Male)' : ''}`
+    ? `${selectedVoiceMeta.name} (${selectedVoiceMeta.gender === 'male' ? 'Male' : 'Female'})`
     : 'Auto (Mood-Adaptive)';
 
   const isOn = aiVoiceState === 'on' || aiVoiceState === 'downloading' || isHdEnabled;
@@ -505,11 +505,9 @@ export const AgentVoiceSelector: React.FC<{
               <div className="min-w-0">
                 <div className="font-medium flex items-center gap-1.5">
                   <span>{voice.name}</span>
-                  {voice.gender !== 'neutral' && (
-                    <span className="text-[10px] opacity-80">
-                      ({voice.gender === 'male' ? 'Male' : 'Female'} · {voice.accent})
-                    </span>
-                  )}
+                  <span className="text-[10px] opacity-80">
+                    ({voice.gender === 'male' ? 'Male' : 'Female'} · {voice.accent})
+                  </span>
                 </div>
                 <div className="text-[10px] opacity-75 truncate">{voice.description}</div>
               </div>

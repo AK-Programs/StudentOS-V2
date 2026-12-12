@@ -24,10 +24,12 @@ import {
   ArrowRight,
   Check,
   Clock,
-  Mic
+  Mic,
+  Square
 } from 'lucide-react';
 import { soundService } from '../../lib/soundService';
 import { byteVoiceService } from '../../lib/byteVoiceService';
+import { agentVoiceService } from '../../lib/agentVoiceService';
 import {
   useAgentVoice,
   VoiceUpgradePromptCard,
@@ -531,6 +533,27 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
                         No pending deadlines or urgent alerts right now.
                       </p>
                     </>
+                  )}
+                  {(agentVoice.isSpeaking || currentMood === 'speaking') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        agentVoiceService.stop();
+                        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                          try {
+                            window.speechSynthesis.cancel();
+                          } catch {
+                            // ignore
+                          }
+                        }
+                        setCurrentMood('idle');
+                      }}
+                      className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                      title="Stop read-aloud"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop</span>
+                    </button>
                   )}
                 </div>
               </div>

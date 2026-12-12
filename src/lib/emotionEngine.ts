@@ -5,7 +5,7 @@
  * StudentOS Emotion Engine
  * Classifies text mood from any Byte / Kreylis line and resolves:
  * - Rive state machine trigger (`idle`, `wave`, `speaking`, `celebration`, `confused`, `warning`)
- * - English mood-adaptive voices (`easton`, `zoey`, `harper`, `freya`, `azelma`, `maeve`, `default`)
+ * - English mood-adaptive voices (`Easton`, `Zoey`, `Russell`, `Trevor`, `Alfie`, `Spencer`, `Pippa`, `Edwin`, `Freya`)
  * - Visual color palette, glow aura, and motion profile for Byte & Kreylis
  */
 
@@ -68,18 +68,18 @@ export interface DetectEmotionOptions {
 }
 
 export const MOOD_VOICE_MAP: Record<EmotionMood, { voiceId: string; speed: number }> = {
-  calm: { voiceId: 'easton', speed: 0.95 },
-  excited: { voiceId: 'zoey', speed: 1.05 },
-  serious: { voiceId: 'azelma', speed: 0.92 },
-  encouraging: { voiceId: 'harper', speed: 1.0 },
-  curious: { voiceId: 'freya', speed: 1.0 },
-  alert: { voiceId: 'maeve', speed: 1.1 },
-  greeting: { voiceId: 'easton', speed: 1.0 },
-  praise: { voiceId: 'zoey', speed: 1.05 },
-  reminder: { voiceId: 'easton', speed: 0.95 },
-  warning: { voiceId: 'maeve', speed: 1.0 },
-  stuck: { voiceId: 'freya', speed: 0.95 },
-  celebration: { voiceId: 'zoey', speed: 1.05 },
+  calm: { voiceId: 'Easton', speed: 0.95 },
+  excited: { voiceId: 'Zoey', speed: 1.05 },
+  serious: { voiceId: 'Russell', speed: 0.92 },
+  encouraging: { voiceId: 'Trevor', speed: 1.0 },
+  curious: { voiceId: 'Alfie', speed: 1.0 },
+  alert: { voiceId: 'Spencer', speed: 1.05 },
+  greeting: { voiceId: 'Easton', speed: 1.0 },
+  praise: { voiceId: 'Pippa', speed: 1.05 },
+  reminder: { voiceId: 'Edwin', speed: 0.95 },
+  warning: { voiceId: 'Spencer', speed: 1.0 },
+  stuck: { voiceId: 'Freya', speed: 0.95 },
+  celebration: { voiceId: 'Zoey', speed: 1.05 },
 };
 
 const MOOD_META: Record<

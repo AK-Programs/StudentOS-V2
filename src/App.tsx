@@ -514,7 +514,10 @@ export default function App() {
 
   useEffect(() => {
     const uid = currentUser?.uid;
-    const serverStreak = engagementOverview?.streak;
+    const serverStreak =
+      engagementOverview && (!engagementOverview.userId || engagementOverview.userId === uid)
+        ? engagementOverview.streak
+        : undefined;
     if (!uid || !serverStreak) return;
     writeCachedStreakSnapshot(uid, {
       currentStreak: serverStreak.currentStreak,
@@ -6684,8 +6687,14 @@ Date: ${new Date().toLocaleDateString()}
   const handleToggleSpeakMessage = (text: string, msgKey: string) => {
     if (speakingMsgIdx === msgKey) {
       byteVoiceService.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
       setSpeakingMsgIdx(null);
-      showNotification('Audio output paused.');
       return;
     }
 
@@ -9799,22 +9808,33 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-base font-bold font-mono tabular-nums text-white">
-                              <NumberTicker
-                                value={dashboardStreakInfo.currentStreak}
-                                suffix=" Days"
-                              />
-                            </span>
-                            <span className="text-[10px] text-amber-400 font-medium capitalize">
-                              {dashboardStreakInfo.streakState.replace('_', ' ')}
-                            </span>
+                            {engagementLoading && !engagementOverview ? (
+                              <span className="text-sm font-semibold text-slate-300 animate-pulse">
+                                Loading...
+                              </span>
+                            ) : (
+                              <>
+                                <span className="text-base font-bold font-mono tabular-nums text-white">
+                                  <NumberTicker
+                                    key={`${currentUser.uid}-${dashboardStreakInfo.currentStreak}`}
+                                    value={dashboardStreakInfo.currentStreak}
+                                    suffix=" Days"
+                                  />
+                                </span>
+                                <span className="text-[10px] text-amber-400 font-medium capitalize">
+                                  {dashboardStreakInfo.streakState.replace('_', ' ')}
+                                </span>
+                              </>
+                            )}
                           </div>
                           <p className="text-[11px] text-slate-300 font-normal truncate max-w-[230px]">
-                            {dashboardStreakInfo.missedYesterday
-                              ? dashboardStreakInfo.warningText
-                              : dashboardStreakInfo.currentStreak === 0 && dashboardStreakInfo.reasonWhenZero
-                                ? dashboardStreakInfo.reasonWhenZero
-                                : `Best ${dashboardStreakInfo.longestStreak}d`}
+                            {engagementLoading && !engagementOverview
+                              ? 'Updating streak & XP...'
+                              : dashboardStreakInfo.missedYesterday
+                                ? dashboardStreakInfo.warningText
+                                : dashboardStreakInfo.currentStreak === 0 && dashboardStreakInfo.reasonWhenZero
+                                  ? dashboardStreakInfo.reasonWhenZero
+                                  : `Best ${dashboardStreakInfo.longestStreak}d`}
                           </p>
                         </div>
                       </motion.button>
@@ -10058,6 +10078,7 @@ CRITICAL WEB GROUNDING DIRECTIVE:
 
                   {/* Role-Aware Engagement, Streak Recovery & Mission Engine */}
                   <UnifiedEngagementPanel
+                    key={currentUser.uid}
                     currentUser={currentUser}
                     effectiveRole={effectiveRole || currentUser.role}
                     overview={engagementOverview}
@@ -10075,7 +10096,7 @@ CRITICAL WEB GROUNDING DIRECTIVE:
 
                   {/* StudentOS Scholar Gamification Summary Card (Students only — never shows student study metrics to Admin/Faculty) */}
                   {(effectiveRole as string) === 'student' && (
-                    <DashboardGamificationCard currentUser={currentUser} />
+                    <DashboardGamificationCard key={currentUser.uid} currentUser={currentUser} />
                   )}
 
                   {/* StudentOS Life — Role-Aware Dashboard Community Hub Card (Visible to All Authenticated Roles) */}

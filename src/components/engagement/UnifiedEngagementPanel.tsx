@@ -231,10 +231,14 @@ export const UnifiedEngagementPanel: React.FC<UnifiedEngagementPanelProps> = ({
             <div className="flex items-center gap-1.5 mt-0.5">
               <Flame className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="text-base font-bold font-mono tabular-nums text-white">
-                {streakCount}d
+                {loading && !overview ? (
+                  <span className="inline-block w-8 h-4 rounded bg-slate-700/70 animate-pulse align-middle" />
+                ) : (
+                  `${streakCount}d`
+                )}
               </span>
             </div>
-            {streakCount === 0 && streakInfo.reasonWhenZero && (
+            {!(loading && !overview) && streakCount === 0 && streakInfo.reasonWhenZero && (
               <span className="text-[10px] text-slate-400 block leading-tight mt-0.5">
                 {streakInfo.reasonWhenZero}
               </span>
@@ -248,7 +252,11 @@ export const UnifiedEngagementPanel: React.FC<UnifiedEngagementPanelProps> = ({
             <div className="flex items-center gap-1.5 mt-0.5">
               <Award className="w-4 h-4 text-indigo-400 shrink-0" />
               <span className="text-base font-bold font-mono tabular-nums text-white">
-                {loading && !overview ? '—' : `${longestStreak}d`}
+                {loading && !overview ? (
+                  <span className="inline-block w-8 h-4 rounded bg-slate-700/70 animate-pulse align-middle" />
+                ) : (
+                  `${longestStreak}d`
+                )}
               </span>
             </div>
           </div>
@@ -258,7 +266,11 @@ export const UnifiedEngagementPanel: React.FC<UnifiedEngagementPanelProps> = ({
               {isAdmin || isTeacher || isCoordinator ? 'Rank XP' : 'Scholar XP'}
             </span>
             <span className="text-base font-bold font-mono tabular-nums text-amber-300 block mt-0.5">
-              {(overview?.xp ?? currentUser?.points ?? currentUser?.xp ?? 0).toLocaleString()}
+              {loading && !overview ? (
+                <span className="inline-block w-12 h-4 rounded bg-slate-700/70 animate-pulse align-middle" />
+              ) : (
+                (overview?.xp ?? currentUser?.points ?? currentUser?.xp ?? 0).toLocaleString()
+              )}
             </span>
           </div>
         </div>

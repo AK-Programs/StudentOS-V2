@@ -1992,11 +1992,7 @@ export const ProfileSettings: React.FC<ProfileSettingsProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold">{voice.name}</span>
                     <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/5 text-slate-300 shrink-0">
-                      {voice.gender === 'male'
-                        ? `Male · ${voice.accent}`
-                        : voice.gender === 'female'
-                          ? `Female · ${voice.accent}`
-                          : 'Neutral'}
+                      {voice.gender === 'male' ? 'Male' : 'Female'} · {voice.accent}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-400 mt-0.5">{voice.description}</div>

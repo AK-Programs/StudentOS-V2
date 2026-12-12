@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import {
   parseMoodAndCleanText,
   resolveTargetVoice,
+  normalizePhononVoiceId,
+  resampleFloat32,
   ENGLISH_VOICE_CATALOG,
   agentVoiceService,
 } from '../src/lib/agentVoiceService';
@@ -66,50 +68,44 @@ async function runTests() {
   assert.equal(tagged6.mood, 'curious');
   assert.equal(tagged6.cleanText, 'Have you considered how enzymes speed up this reaction?');
 
-  // 3. Mood to Voice Mapping (Auto Mood-Adaptive)
-  assert.equal(resolveTargetVoice('auto', 'calm'), 'easton');
-  assert.equal(resolveTargetVoice('auto', 'excited'), 'zoey');
-  assert.equal(resolveTargetVoice('auto', 'encouraging'), 'trevor');
-  assert.equal(resolveTargetVoice('auto', 'curious'), 'alfie');
-  assert.equal(resolveTargetVoice('auto', 'serious'), 'russell');
-  assert.equal(resolveTargetVoice('auto', 'alert'), 'spencer');
+  // 3. Mood to Voice Mapping (Auto Mood-Adaptive) using exact catalog names
+  assert.equal(resolveTargetVoice('auto', 'calm'), 'Easton');
+  assert.equal(resolveTargetVoice('auto', 'excited'), 'Zoey');
+  assert.equal(resolveTargetVoice('auto', 'encouraging'), 'Trevor');
+  assert.equal(resolveTargetVoice('auto', 'curious'), 'Alfie');
+  assert.equal(resolveTargetVoice('auto', 'serious'), 'Russell');
+  assert.equal(resolveTargetVoice('auto', 'alert'), 'Spencer');
 
-  // Locked voices
-  assert.equal(resolveTargetVoice('zoey', 'calm'), 'zoey');
-  assert.equal(resolveTargetVoice('easton', 'alert'), 'easton');
+  // Locked voices & legacy lowercase normalization
+  assert.equal(resolveTargetVoice('Zoey', 'calm'), 'Zoey');
+  assert.equal(resolveTargetVoice('easton', 'alert'), 'Easton');
+  assert.equal(normalizePhononVoiceId('easton'), 'Easton');
+  assert.equal(normalizePhononVoiceId('azelma'), null);
 
-  // 4. English-only voice catalog & wrapper compatibility
-  assert.equal(ENGLISH_VOICE_CATALOG.length, 14);
+  // Resampling check (24 kHz -> 48 kHz doubles length accurately)
+  const chunk24k = new Float32Array([0, 0.5, 1, 0.5]);
+  const resampled48k = resampleFloat32(chunk24k, 24000, 48000);
+  assert.equal(resampled48k.length, 8);
+  assert.equal(resampleFloat32(chunk24k, 24000, 24000), chunk24k);
+
+  // 4. Real 16 Phonon English voices (8 Male, 8 Female) & no Azelma
+  assert.equal(ENGLISH_VOICE_CATALOG.length, 16);
   const voiceIds = ENGLISH_VOICE_CATALOG.map((v) => v.id);
-  assert.deepEqual(
-    voiceIds.sort(),
-    [
-      'azelma',
-      'default',
-      'easton',
-      'micah',
-      'trevor',
-      'russell',
-      'alfie',
-      'hugh',
-      'edwin',
-      'spencer',
-      'freya',
-      'harper',
-      'maeve',
-      'zoey',
-    ].sort()
-  );
-  assert.equal(VOICE_CATALOG.length, 14);
-  const maleVoiceIds = ['easton', 'micah', 'trevor', 'russell', 'alfie', 'hugh', 'edwin', 'spencer'];
-  for (const maleId of maleVoiceIds) {
-    const entry = ENGLISH_VOICE_CATALOG.find((v) => v.id === maleId);
-    assert.ok(entry, `Expected male voice ${maleId} in ENGLISH_VOICE_CATALOG`);
-    assert.equal(entry!.gender, 'male');
-    assert.ok(entry!.accent === 'American' || entry!.accent === 'British');
+  const expectedVoices = [
+    'Easton', 'Micah', 'Trevor', 'Russell', 'Alfie', 'Hugh', 'Edwin', 'Spencer',
+    'Zoey', 'Harper', 'Delia', 'Everly', 'Hadley', 'Maeve', 'Freya', 'Pippa',
+  ];
+  assert.deepEqual([...voiceIds].sort(), [...expectedVoices].sort());
+  assert.equal(VOICE_CATALOG.length, 16);
+  const uniqueUrls = new Set(ENGLISH_VOICE_CATALOG.map((v) => v.phononVoiceUrl));
+  assert.equal(uniqueUrls.size, 16, 'Every voice must point to its own unique safetensors file');
+  for (const entry of ENGLISH_VOICE_CATALOG) {
+    assert.equal(entry.id, entry.name);
+    assert.ok(entry.gender === 'male' || entry.gender === 'female');
+    assert.ok(entry.accent === 'American' || entry.accent === 'British');
     assert.ok(
-      entry!.phononVoiceUrl?.includes('gradium/phonon-voices') && entry!.phononVoiceUrl?.endsWith('.safetensors'),
-      `Expected real Phonon voice URL for ${maleId}`
+      entry.phononVoiceUrl.includes('gradium/phonon-voices') && entry.phononVoiceUrl.endsWith('.safetensors'),
+      `Expected real Phonon voice URL for ${entry.name}`
     );
   }
   assert.equal(byteVoiceService.getState(), 'idle');

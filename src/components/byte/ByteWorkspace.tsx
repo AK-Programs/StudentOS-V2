@@ -53,6 +53,7 @@ import {
 } from '../../lib/studentosAiEngine';
 import { ROLE_CAPABILITY_PROFILES, normalizeByteRole } from '../../lib/byteIntelligence';
 import { MOTION_DURATION, MOTION_EASE, useReducedMotionPreference } from '../../lib/motionSystem';
+import { agentVoiceService } from '../../lib/agentVoiceService';
 
 export interface ByteWorkspaceProps {
   currentUser: any;
@@ -204,6 +205,30 @@ export const ByteWorkspace: React.FC<ByteWorkspaceProps> = ({
   const [showTeachTopicBar, setShowTeachTopicBar] = useState(false);
   const [teachTopicInput, setTeachTopicInput] = useState('');
   const [copiedMsgKey, setCopiedMsgKey] = useState<string | null>(null);
+  const [isAnyAudioPlaying, setIsAnyAudioPlaying] = useState<boolean>(() =>
+    agentVoiceService.getIsSpeaking()
+  );
+
+  useEffect(() => {
+    const unsub = agentVoiceService.subscribe(() => {
+      setIsAnyAudioPlaying(agentVoiceService.getIsSpeaking());
+    });
+    return unsub;
+  }, []);
+
+  const handleStopAudio = () => {
+    agentVoiceService.stop();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    if (speakingMsgIdx) {
+      handleToggleSpeakMessage('', speakingMsgIdx);
+    }
+  };
   const [recentFinishFlag, setRecentFinishFlag] = useState(false);
 
   const prevAiLoadingRef = useRef(aiLoading);
@@ -1118,13 +1143,25 @@ export const ByteWorkspace: React.FC<ByteWorkspaceProps> = ({
                           onClick={() => handleToggleSpeakMessage(m.content, msgKey)}
                           className={`flex items-center gap-1.5 border px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
                             isSpeaking
-                              ? 'text-rose-300 border-rose-500/35 bg-rose-500/15'
+                              ? 'text-sky-200 border-sky-500/35 bg-sky-500/15'
                               : 'bg-slate-950/60 hover:bg-slate-800 border-white/10 hover:text-white'
                           }`}
                         >
                           <Volume2 className="w-3.5 h-3.5" />
-                          <span>{isSpeaking ? 'Stop Audio' : 'Read Aloud'}</span>
+                          <span>Read Aloud</span>
                         </button>
+
+                        {(isSpeaking || (isAnyAudioPlaying && isLatestAssistant)) && (
+                          <button
+                            type="button"
+                            onClick={handleStopAudio}
+                            className="flex items-center gap-1.5 border border-rose-500/40 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 px-2.5 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer"
+                            title="Stop read-aloud"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>Stop</span>
+                          </button>
+                        )}
 
                         {prevUserMsg && !aiLoading && (
                           <button

@@ -175,7 +175,10 @@ export function getStreakDisplayInfo(
 ): StreakDisplayInfo {
   const uid = currentUser?.uid || (currentUser as any)?.id || currentUser?.email || '';
   const cached = uid ? readCachedStreakSnapshot(uid) : null;
-  const serverStreak = overview?.streak;
+  const overviewBelongsToUser = Boolean(
+    overview && (!overview.userId || !uid || overview.userId === uid)
+  );
+  const serverStreak = overviewBelongsToUser ? overview?.streak : undefined;
   const todayDate = serverStreak?.todayDate || getLocalCalendarYmd();
 
   let currentStreak = serverStreak?.currentStreak ?? cached?.currentStreak ?? Number(currentUser?.streakDays ?? 0);
@@ -663,47 +666,71 @@ export function useEngagementOverview(
 ) {
   const userId = currentUser?.uid || '';
   const role = (effectiveRole || currentUser?.role || 'student').toLowerCase();
-  const [overview, setOverview] = useState<EngagementOverview | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [overviewEntry, setOverviewEntry] = useState<{
+    userId: string;
+    data: EngagementOverview;
+  } | null>(null);
+  const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
+  const [loading, setLoading] = useState<boolean>(Boolean(userId));
   const requestCounterRef = useRef(0);
+  const latestUserRef = useRef(currentUser);
+  latestUserRef.current = currentUser;
 
   const refresh = useCallback(async () => {
-    if (!userId) {
-      setOverview(null);
+    const activeUid = userId;
+    if (!activeUid) {
+      requestCounterRef.current += 1;
+      setOverviewEntry(null);
+      setLoadedUserId(null);
       setLoading(false);
       return;
     }
     const reqId = ++requestCounterRef.current;
     setLoading(true);
-    const result = await fetchEngagementOverview(currentUser, role);
+    const result = await fetchEngagementOverview(latestUserRef.current, role);
     if (reqId !== requestCounterRef.current) return;
-    if (result) {
-      setOverview(result);
+    if (result && (!result.userId || result.userId === activeUid)) {
+      setOverviewEntry({ userId: activeUid, data: result });
+    } else {
+      setOverviewEntry((prev) => (prev?.userId === activeUid ? prev : null));
     }
+    setLoadedUserId(activeUid);
     setLoading(false);
   }, [userId, role]);
 
   useEffect(() => {
-    setOverview(null);
-    if (!userId) return;
-    refresh();
+    requestCounterRef.current += 1;
+    setOverviewEntry(null);
+    setLoadedUserId(null);
+    if (!userId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    void refresh();
 
     const onUpdate = (ev: Event) => {
       const detail = (ev as CustomEvent)?.detail;
+      if (detail?.userId && detail.userId !== userId) {
+        return;
+      }
       if (detail?.userId && detail.userId === userId && detail.streak) {
-        setOverview((prev) =>
-          prev
+        setOverviewEntry((prev) =>
+          prev && prev.userId === userId
             ? {
-                ...prev,
-                streak: {
-                  ...prev.streak,
-                  ...detail.streak,
+                userId,
+                data: {
+                  ...prev.data,
+                  streak: {
+                    ...prev.data.streak,
+                    ...detail.streak,
+                  },
                 },
               }
             : prev
         );
       }
-      refresh();
+      void refresh();
     };
     window.addEventListener(ENGAGEMENT_UPDATED_EVENT, onUpdate);
     window.addEventListener('studentos-gamification-updated', onUpdate);
@@ -715,5 +742,9 @@ export function useEngagementOverview(
     };
   }, [userId, role, refresh]);
 
-  return { overview, loading, refresh };
+  const overview =
+    userId && overviewEntry && overviewEntry.userId === userId ? overviewEntry.data : null;
+  const isSwitchingAccount = Boolean(userId && loadedUserId !== userId);
+
+  return { overview, loading: loading || isSwitchingAccount, refresh };
 }

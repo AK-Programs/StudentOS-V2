@@ -5,10 +5,10 @@
  * Unified Veylentra Agent Voice Engine (Byte & Kreylis)
  * - Zero-Data Default (0 MB Download): Native browser window.speechSynthesis
  * - Opt-In Neural Upgrade: Phonon-TTS (PhononTTS.load({ lang: 'en' })) cached in browser Cache API
- * - Real-time streaming playback piped to 24 kHz mono Web Audio AudioContext
+ * - Real-time streaming playback piped to Web Audio AudioContext (resampling to ctx.sampleRate if needed)
  * - AnalyserNode integration for real-time visualizer amplitude & orb animation
  * - AbortController barge-in: Stops immediately mid-sentence on stop or mic activation
- * - English-only voices: default, easton, zoey, harper, maeve, freya, azelma
+ * - 16 verified English voices from gradium/phonon-voices (Easton, Micah, Trevor, Russell, Alfie, Hugh, Edwin, Spencer, Zoey, Harper, Delia, Everly, Hadley, Maeve, Freya, Pippa)
  * - Mood tag parsing: [CALM], [EXCITED], [SERIOUS], [ENCOURAGING], [CURIOUS], [ALERT]
  */
 
@@ -23,53 +23,46 @@ export type AgentVoiceMood =
   | 'alert';
 
 export type PhononVoiceId =
-  | 'default'
-  | 'easton'
-  | 'micah'
-  | 'trevor'
-  | 'russell'
-  | 'alfie'
-  | 'hugh'
-  | 'edwin'
-  | 'spencer'
-  | 'zoey'
-  | 'harper'
-  | 'maeve'
-  | 'freya'
-  | 'azelma';
+  | 'Easton'
+  | 'Micah'
+  | 'Trevor'
+  | 'Russell'
+  | 'Alfie'
+  | 'Hugh'
+  | 'Edwin'
+  | 'Spencer'
+  | 'Zoey'
+  | 'Harper'
+  | 'Delia'
+  | 'Everly'
+  | 'Hadley'
+  | 'Maeve'
+  | 'Freya'
+  | 'Pippa';
 
 export type UserVoiceSelection = 'auto' | PhononVoiceId;
 
 export interface VoiceMeta {
   id: PhononVoiceId;
-  name: string;
+  name: PhononVoiceId;
   mood: AgentVoiceMood;
   description: string;
-  gender: 'female' | 'male' | 'neutral';
-  accent: 'American' | 'British' | 'Neutral';
+  gender: 'female' | 'male';
+  accent: 'American' | 'British';
   pitch: number;
   rate: number;
-  phononVoiceUrl?: string;
+  phononVoiceUrl: string;
 }
 
 const PHONON_VOICE_BASE = 'https://huggingface.co/gradium/phonon-voices/resolve/main/voices';
 
 export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
+  // Male — American
   {
-    id: 'default',
-    name: 'Default English',
-    mood: 'calm',
-    description: 'Balanced clear educational tone',
-    gender: 'neutral',
-    accent: 'Neutral',
-    pitch: 1.0,
-    rate: 1.0,
-  },
-  {
-    id: 'easton',
+    id: 'Easton',
     name: 'Easton',
     mood: 'calm',
-    description: 'Male · American · Calm, grounded explanation',
+    description: 'Male · American · Crisp, grounded explanation',
     gender: 'male',
     accent: 'American',
     pitch: 0.92,
@@ -77,21 +70,21 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     phononVoiceUrl: `${PHONON_VOICE_BASE}/LMDIYE0Oa377Qh6Z.safetensors`,
   },
   {
-    id: 'micah',
+    id: 'Micah',
     name: 'Micah',
     mood: 'calm',
-    description: 'Male · American · Steady, clear focus tone',
+    description: 'Male · American · Buoyant, clear focus tone',
     gender: 'male',
     accent: 'American',
     pitch: 0.88,
-    rate: 0.94,
+    rate: 0.96,
     phononVoiceUrl: `${PHONON_VOICE_BASE}/40QrMVgAxFiUnP9f.safetensors`,
   },
   {
-    id: 'trevor',
+    id: 'Trevor',
     name: 'Trevor',
     mood: 'encouraging',
-    description: 'Male · American · Warm, encouraging coaching',
+    description: 'Male · American · Warm, resonant coaching',
     gender: 'male',
     accent: 'American',
     pitch: 0.9,
@@ -99,32 +92,33 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     phononVoiceUrl: `${PHONON_VOICE_BASE}/0zLApsZfVLLNaEGl.safetensors`,
   },
   {
-    id: 'russell',
+    id: 'Russell',
     name: 'Russell',
     mood: 'serious',
-    description: 'Male · American · Firm voice for reminders',
+    description: 'Male · American · Energetic voice for reminders',
     gender: 'male',
     accent: 'American',
     pitch: 0.88,
     rate: 0.96,
     phononVoiceUrl: `${PHONON_VOICE_BASE}/_6Aslh2DxfmnRLmP.safetensors`,
   },
+  // Male — British
   {
-    id: 'alfie',
+    id: 'Alfie',
     name: 'Alfie',
     mood: 'curious',
     description: 'Male · British · Crisp, engaged inquiry',
     gender: 'male',
     accent: 'British',
-    pitch: 0.96,
+    pitch: 0.94,
     rate: 1.0,
     phononVoiceUrl: `${PHONON_VOICE_BASE}/X6NceqF285Gr04gb.safetensors`,
   },
   {
-    id: 'hugh',
+    id: 'Hugh',
     name: 'Hugh',
     mood: 'calm',
-    description: 'Male · British · Soft, composed narrator',
+    description: 'Male · British · Soft, attentive narrator',
     gender: 'male',
     accent: 'British',
     pitch: 0.9,
@@ -132,10 +126,10 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     phononVoiceUrl: `${PHONON_VOICE_BASE}/YyKcxPG7iIgS3jsK.safetensors`,
   },
   {
-    id: 'edwin',
+    id: 'Edwin',
     name: 'Edwin',
-    mood: 'encouraging',
-    description: 'Male · British · Clear, articulate mentor',
+    mood: 'serious',
+    description: 'Male · British · Firm, articulate mentor',
     gender: 'male',
     accent: 'British',
     pitch: 0.92,
@@ -143,32 +137,33 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     phononVoiceUrl: `${PHONON_VOICE_BASE}/zUCxzrOrugTSis03.safetensors`,
   },
   {
-    id: 'spencer',
+    id: 'Spencer',
     name: 'Spencer',
     mood: 'alert',
-    description: 'Male · British · Decisive warning delivery',
+    description: 'Male · British · Patient, clear warning delivery',
     gender: 'male',
     accent: 'British',
     pitch: 0.9,
-    rate: 1.02,
+    rate: 1.0,
     phononVoiceUrl: `${PHONON_VOICE_BASE}/JOW0vchyswkQUMDS.safetensors`,
   },
+  // Female — American
   {
-    id: 'zoey',
+    id: 'Zoey',
     name: 'Zoey',
     mood: 'excited',
-    description: 'Female · American · Bright celebratory praise',
+    description: 'Female · American · Upbeat celebratory praise',
     gender: 'female',
     accent: 'American',
-    pitch: 1.12,
-    rate: 1.05,
+    pitch: 1.1,
+    rate: 1.04,
     phononVoiceUrl: `${PHONON_VOICE_BASE}/NbpkqMVS3CJeq2j8.safetensors`,
   },
   {
-    id: 'harper',
+    id: 'Harper',
     name: 'Harper',
     mood: 'encouraging',
-    description: 'Female · American · Warm motivational guidance',
+    description: 'Female · American · Confident, friendly guidance',
     gender: 'female',
     accent: 'American',
     pitch: 1.02,
@@ -176,21 +171,55 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     phononVoiceUrl: `${PHONON_VOICE_BASE}/4SZHfMpw-p46Ywgs.safetensors`,
   },
   {
-    id: 'maeve',
+    id: 'Delia',
+    name: 'Delia',
+    mood: 'serious',
+    description: 'Female · American · Grounded, direct instruction',
+    gender: 'female',
+    accent: 'American',
+    pitch: 0.96,
+    rate: 0.96,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/nGzMHMPAWGaJFHOo.safetensors`,
+  },
+  {
+    id: 'Everly',
+    name: 'Everly',
+    mood: 'calm',
+    description: 'Female · American · Soft, relaxed explanation',
+    gender: 'female',
+    accent: 'American',
+    pitch: 1.0,
+    rate: 0.98,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/vjFyp2BcCyTlUmYb.safetensors`,
+  },
+  {
+    id: 'Hadley',
+    name: 'Hadley',
+    mood: 'calm',
+    description: 'Female · American · Even-toned, kind support',
+    gender: 'female',
+    accent: 'American',
+    pitch: 1.0,
+    rate: 0.98,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/bXwrkHhURL1VFJdG.safetensors`,
+  },
+  // Female — British
+  {
+    id: 'Maeve',
     name: 'Maeve',
     mood: 'alert',
-    description: 'Female · British · Crisp warning delivery',
+    description: 'Female · British · Crisp, attentive alerts',
     gender: 'female',
     accent: 'British',
-    pitch: 1.05,
-    rate: 1.08,
+    pitch: 1.04,
+    rate: 1.04,
     phononVoiceUrl: `${PHONON_VOICE_BASE}/6PWnV0Nq4wu7RVBT.safetensors`,
   },
   {
-    id: 'freya',
+    id: 'Freya',
     name: 'Freya',
     mood: 'curious',
-    description: 'Female · British · Thoughtful inquiry',
+    description: 'Female · British · Bright, curious inquiry',
     gender: 'female',
     accent: 'British',
     pitch: 1.08,
@@ -198,26 +227,66 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     phononVoiceUrl: `${PHONON_VOICE_BASE}/GgfEkEJtxZR7gnpy.safetensors`,
   },
   {
-    id: 'azelma',
-    name: 'Azelma',
-    mood: 'serious',
-    description: 'Female · British · Authoritative instruction',
+    id: 'Pippa',
+    name: 'Pippa',
+    mood: 'excited',
+    description: 'Female · British · Confident, upbeat energy',
     gender: 'female',
     accent: 'British',
-    pitch: 0.92,
-    rate: 0.94,
-    phononVoiceUrl: `${PHONON_VOICE_BASE}/GgfEkEJtxZR7gnpy.safetensors`,
+    pitch: 1.06,
+    rate: 1.02,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/uem82D50GRv2Dwma.safetensors`,
   },
 ];
 
 export const MOOD_VOICE_MAP: Record<AgentVoiceMood, PhononVoiceId> = {
-  calm: 'easton',
-  excited: 'zoey',
-  encouraging: 'trevor',
-  curious: 'alfie',
-  serious: 'russell',
-  alert: 'spencer',
+  calm: 'Easton',
+  excited: 'Zoey',
+  encouraging: 'Trevor',
+  curious: 'Alfie',
+  serious: 'Russell',
+  alert: 'Spencer',
 };
+
+/**
+ * Normalizes stored/passed voice names (including legacy lowercase IDs) to exact catalog names.
+ */
+export function normalizePhononVoiceId(voice?: string | null): PhononVoiceId | null {
+  if (!voice) return null;
+  const trimmed = voice.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'auto' || trimmed.toLowerCase() === 'default') {
+    return null;
+  }
+  const match = ENGLISH_VOICE_CATALOG.find(
+    (v) => v.id.toLowerCase() === trimmed.toLowerCase() || v.name.toLowerCase() === trimmed.toLowerCase()
+  );
+  return match ? match.id : null;
+}
+
+/**
+ * Linearly resamples mono Float32 PCM audio when AudioContext hardware sampleRate
+ * differs from the Phonon model output sampleRate (e.g. 24 kHz -> 48 kHz on phones).
+ */
+export function resampleFloat32(
+  input: Float32Array,
+  fromRate: number,
+  toRate: number
+): Float32Array {
+  if (!input.length || !fromRate || !toRate || fromRate === toRate) {
+    return input;
+  }
+  const ratio = fromRate / toRate;
+  const outputLength = Math.max(1, Math.round(input.length / ratio));
+  const output = new Float32Array(outputLength);
+  for (let i = 0; i < outputLength; i++) {
+    const srcIndex = i * ratio;
+    const idx0 = Math.floor(srcIndex);
+    const idx1 = Math.min(idx0 + 1, input.length - 1);
+    const frac = srcIndex - idx0;
+    output[i] = input[idx0] * (1 - frac) + input[idx1] * frac;
+  }
+  return output;
+}
 
 // Storage Keys
 export const STORAGE_KEY_VOICE_OPT_IN = 'veylentra_voice_opt_in_choice'; // 'accepted' | 'declined'
@@ -277,13 +346,14 @@ export function parseMoodAndCleanText(rawText: string): {
  * Resolves the voice ID to use given the user selection and detected mood.
  */
 export function resolveTargetVoice(
-  userSelection: UserVoiceSelection,
+  userSelection: UserVoiceSelection | string,
   mood: AgentVoiceMood
 ): PhononVoiceId {
-  if (userSelection && userSelection !== 'auto') {
-    return userSelection;
+  const normalized = normalizePhononVoiceId(userSelection);
+  if (normalized) {
+    return normalized;
   }
-  return MOOD_VOICE_MAP[mood] || 'default';
+  return MOOD_VOICE_MAP[mood] || 'Easton';
 }
 
 export type AiVoiceSwitchState = 'off' | 'downloading' | 'on';
@@ -304,6 +374,7 @@ class AgentVoiceService {
   private downloadError: string | null = null;
 
   private audioCtx: AudioContext | null = null;
+  private audioCtxResampleMode = false;
   private analyserNode: AnalyserNode | null = null;
   private activeSources: AudioBufferSourceNode[] = [];
   private activeStream: SpeechStream | null = null;
@@ -420,13 +491,17 @@ class AgentVoiceService {
   public getUserVoice(agent: 'byte' | 'kreylis'): UserVoiceSelection {
     if (typeof window === 'undefined') return 'auto';
     const key = agent === 'byte' ? STORAGE_KEY_VOICE_BYTE : STORAGE_KEY_VOICE_KREYLIS;
-    return (localStorage.getItem(key) as UserVoiceSelection) || 'auto';
+    const raw = localStorage.getItem(key);
+    if (!raw || raw === 'auto') return 'auto';
+    return normalizePhononVoiceId(raw) || 'auto';
   }
 
   public setUserVoice(agent: 'byte' | 'kreylis', voice: UserVoiceSelection): void {
     if (typeof window === 'undefined') return;
     const key = agent === 'byte' ? STORAGE_KEY_VOICE_BYTE : STORAGE_KEY_VOICE_KREYLIS;
-    localStorage.setItem(key, voice);
+    const value: UserVoiceSelection =
+      voice === 'auto' ? 'auto' : normalizePhononVoiceId(voice) || 'auto';
+    localStorage.setItem(key, value);
     this.notify();
   }
 
@@ -526,19 +601,47 @@ class AgentVoiceService {
     return this.phononLoadPromise;
   }
 
-  private initAudioChain(): { ctx: AudioContext; analyser: AnalyserNode } {
-    if (!this.audioCtx || this.audioCtx.state === 'closed') {
-      const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
-      this.audioCtx = new AudioCtxClass({ sampleRate: 24000 });
+  private async initAudioChain(
+    modelSampleRate: number
+  ): Promise<{ ctx: AudioContext; analyser: AnalyserNode }> {
+    const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+
+    const needsCreate =
+      !this.audioCtx ||
+      this.audioCtx.state === 'closed' ||
+      (!this.audioCtxResampleMode && this.audioCtx.sampleRate !== modelSampleRate);
+
+    if (needsCreate) {
+      if (this.audioCtx && this.audioCtx.state !== 'closed') {
+        try {
+          await this.audioCtx.close();
+        } catch {
+          // ignore close errors
+        }
+      }
+      try {
+        this.audioCtx = new AudioCtxClass({ sampleRate: modelSampleRate });
+      } catch {
+        this.audioCtx = new AudioCtxClass();
+      }
+      if (this.audioCtx.sampleRate !== modelSampleRate) {
+        // Mobile hardware locked AudioContext rate (e.g. 48000 Hz) — resample chunks instead of recreating.
+        this.audioCtxResampleMode = true;
+      }
       const analyser = this.audioCtx.createAnalyser();
       analyser.fftSize = 256;
       analyser.connect(this.audioCtx.destination);
       this.analyserNode = analyser;
     }
-    if (this.audioCtx.state === 'suspended') {
-      void this.audioCtx.resume();
+
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      try {
+        await this.audioCtx.resume();
+      } catch {
+        // ignore resume errors
+      }
     }
-    return { ctx: this.audioCtx, analyser: this.analyserNode! };
+    return { ctx: this.audioCtx!, analyser: this.analyserNode! };
   }
 
   private startVisualizerLoop() {
@@ -692,28 +795,29 @@ class AgentVoiceService {
   ): Promise<boolean> {
     if (!this.phononInstance) return false;
 
-    const { ctx, analyser } = this.initAudioChain();
+    const modelSampleRate = Number(this.phononInstance.sampleRate) || 24000;
+    const { ctx, analyser } = await this.initAudioChain(modelSampleRate);
     const abortCtrl = new AbortController();
     this.activeAbortController = abortCtrl;
 
     this.startVisualizerLoop();
 
     try {
-      let resolvedPhononVoice: string | undefined = voiceId === 'default' ? undefined : voiceId;
+      const meta = ENGLISH_VOICE_CATALOG.find((v) => v.id === voiceId) || ENGLISH_VOICE_CATALOG[0];
+      let resolvedPhononVoice: string | undefined = meta.name;
+
       if (resolvedPhononVoice) {
         const knownVoices = Array.isArray(this.phononInstance.voices)
           ? this.phononInstance.voices
           : [];
         if (!knownVoices.includes(resolvedPhononVoice)) {
-          const meta = ENGLISH_VOICE_CATALOG.find((v) => v.id === voiceId);
-          if (meta?.phononVoiceUrl) {
-            try {
-              await this.phononInstance.addVoice(resolvedPhononVoice, meta.phononVoiceUrl);
-            } catch (addErr) {
-              console.warn(`[AgentVoiceService] Could not load Phonon voice "${voiceId}", using default:`, addErr);
-              resolvedPhononVoice = undefined;
-            }
-          } else {
+          try {
+            await this.phononInstance.addVoice(resolvedPhononVoice, meta.phononVoiceUrl);
+          } catch (addErr) {
+            console.warn(
+              `[AgentVoiceService] Could not load Phonon voice "${resolvedPhononVoice}", using default:`,
+              addErr
+            );
             resolvedPhononVoice = undefined;
           }
         }
@@ -725,21 +829,34 @@ class AgentVoiceService {
       });
       this.activeStream = stream;
 
-      let nextStartTime = ctx.currentTime;
+      let nextStartTime = 0;
 
       for await (const chunk of stream) {
         if (abortCtrl.signal.aborted) break;
+        if (!chunk || chunk.length === 0) continue;
 
-        const buffer = ctx.createBuffer(1, chunk.length, 24000);
-        buffer.copyToChannel(chunk, 0);
+        const targetRate = ctx.sampleRate || modelSampleRate;
+        const playbackSamples =
+          targetRate !== modelSampleRate
+            ? resampleFloat32(chunk, modelSampleRate, targetRate)
+            : chunk;
+        const bufferRate = targetRate !== modelSampleRate ? targetRate : modelSampleRate;
+
+        const buffer = ctx.createBuffer(1, playbackSamples.length, bufferRate);
+        buffer.getChannelData(0).set(playbackSamples);
 
         const source = ctx.createBufferSource();
         source.buffer = buffer;
         source.connect(analyser);
 
-        const scheduledTime = Math.max(ctx.currentTime, nextStartTime);
+        const now = ctx.currentTime;
+        const scheduledTime = nextStartTime > now ? nextStartTime : now + 0.015;
         source.start(scheduledTime);
         this.activeSources.push(source);
+        source.onended = () => {
+          const idx = this.activeSources.indexOf(source);
+          if (idx >= 0) this.activeSources.splice(idx, 1);
+        };
 
         nextStartTime = scheduledTime + buffer.duration;
       }
@@ -753,9 +870,15 @@ class AgentVoiceService {
         return false;
       }
 
-      // Wait until audio buffer finishes playing
+      // Wait until the last scheduled audio chunk finishes playing
       const remainingTimeMs = Math.max(0, (nextStartTime - ctx.currentTime) * 1000);
-      await new Promise((r) => setTimeout(r, remainingTimeMs));
+      if (remainingTimeMs > 0) {
+        await new Promise((r) => setTimeout(r, remainingTimeMs));
+      }
+
+      if (abortCtrl.signal.aborted) {
+        return false;
+      }
 
       this.isSpeaking = false;
       this.stopVisualizerLoop();
