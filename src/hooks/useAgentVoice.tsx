@@ -6,7 +6,7 @@
  * - Default Engine (0 MB): Native browser window.speechSynthesis
  * - Opt-In Neural Upgrade: Phonon-TTS (only downloaded when user explicitly confirms)
  * - Explicit Permission Ask: "Download the AI voice? It is about 20 MB and stays on this device."
- * - Real AI Voice Switch state: Off | Downloading | On
+ * - Switch state: Off | On (no downloading toast, spinner, or progress line)
  */
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -25,7 +25,6 @@ import {
   Volume2,
   Check,
   ChevronDown,
-  Loader2,
   AlertCircle,
 } from 'lucide-react';
 
@@ -36,21 +35,6 @@ export interface UseAgentVoiceOptions {
 
 export const AI_VOICE_PERMISSION_TEXT =
   'Download the AI voice? It is about 20 MB and stays on this device.';
-
-export function formatVoiceProgressLine(progress: VoiceDownloadProgress | null): string {
-  if (!progress) return 'Downloading AI voice...';
-  if (progress.total && progress.total > 0) {
-    const loadedMb = (progress.loaded / (1024 * 1024)).toFixed(1);
-    const totalMb = (progress.total / (1024 * 1024)).toFixed(1);
-    const pct = progress.percent ?? Math.min(100, Math.round((progress.loaded / progress.total) * 100));
-    return `Downloading AI voice... ${pct}% (${loadedMb} / ${totalMb} MB)`;
-  }
-  if (progress.loaded > 0) {
-    const loadedMb = (progress.loaded / (1024 * 1024)).toFixed(1);
-    return `Downloading AI voice... ${loadedMb} MB`;
-  }
-  return 'Downloading AI voice...';
-}
 
 export function useAgentVoice({ agent, onTranscript }: UseAgentVoiceOptions) {
   const [isSpeaking, setIsSpeaking] = useState(agentVoiceService.getIsSpeaking());
@@ -131,8 +115,8 @@ export function useAgentVoice({ agent, onTranscript }: UseAgentVoiceOptions) {
   }, []);
 
   const toggleAiVoice = useCallback(() => {
-    const state = agentVoiceService.getAiVoiceState();
-    if (state === 'on' || state === 'downloading') {
+    const isOn = agentVoiceService.isHdVoiceEnabled() || agentVoiceService.getAiVoiceState() === 'on';
+    if (isOn) {
       agentVoiceService.setHdVoiceEnabled(false);
       setShowUpgradePrompt(false);
     } else {
@@ -296,8 +280,6 @@ export const VoiceUpgradePromptCard: React.FC<{
 }> = ({
   onAccept,
   onDecline,
-  isDownloading = false,
-  downloadProgress = null,
   downloadError = null,
   className = '',
 }) => {
@@ -315,24 +297,7 @@ export const VoiceUpgradePromptCard: React.FC<{
             {AI_VOICE_PERMISSION_TEXT}
           </p>
 
-          {isDownloading && (
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-[11px] text-sky-300 font-medium">
-                <Loader2 className="h-3 w-3 animate-spin shrink-0" />
-                <span>{formatVoiceProgressLine(downloadProgress)}</span>
-              </div>
-              {downloadProgress?.percent != null && (
-                <div className="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full bg-sky-400 transition-all duration-200"
-                    style={{ width: `${downloadProgress.percent}%` }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {downloadError && !isDownloading && (
+          {downloadError && (
             <div className="flex items-center gap-1.5 text-[11px] text-rose-300 font-medium">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
               <span>{downloadError}</span>
@@ -342,18 +307,16 @@ export const VoiceUpgradePromptCard: React.FC<{
           <div className="flex items-center gap-2 pt-0.5">
             <button
               type="button"
-              disabled={isDownloading}
               onClick={onAccept}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50 active:scale-95 transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-500 active:scale-95 transition-all cursor-pointer"
             >
               <Check className="h-3.5 w-3.5" />
               <span>Yes</span>
             </button>
             <button
               type="button"
-              disabled={isDownloading}
               onClick={onDecline}
-              className="rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700/80 hover:text-white disabled:opacity-50 transition-all cursor-pointer"
+              className="rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700/80 hover:text-white transition-all cursor-pointer"
             >
               No
             </button>
@@ -365,7 +328,7 @@ export const VoiceUpgradePromptCard: React.FC<{
 };
 
 /**
- * Reusable "AI voice" switch showing real state: Off | Downloading | On
+ * Reusable "AI voice" switch showing Off | On (no downloading toast or progress bar)
  */
 export const AiVoiceSwitch: React.FC<{
   aiVoiceState: AiVoiceSwitchState;
@@ -377,14 +340,12 @@ export const AiVoiceSwitch: React.FC<{
 }> = ({
   aiVoiceState,
   onToggle,
-  downloadProgress = null,
   downloadError = null,
   compact = false,
   className = '',
 }) => {
-  const isOn = aiVoiceState === 'on';
-  const isDownloading = aiVoiceState === 'downloading';
-  const stateLabel = isDownloading ? 'Downloading' : isOn ? 'On' : 'Off';
+  const isOn = aiVoiceState === 'on' || aiVoiceState === 'downloading';
+  const stateLabel = isOn ? 'On' : 'Off';
 
   return (
     <div className={`space-y-1.5 ${className}`}>
@@ -396,9 +357,7 @@ export const AiVoiceSwitch: React.FC<{
             </span>
             <span
               className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
-                isDownloading
-                  ? 'bg-sky-500/15 text-sky-300 border-sky-400/35'
-                  : isOn
+                isOn
                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
                   : 'bg-slate-800 text-slate-300 border-slate-700'
               }`}
@@ -410,8 +369,6 @@ export const AiVoiceSwitch: React.FC<{
             <p className="text-[11px] text-slate-400 mt-0.5">
               {isOn
                 ? 'On-device AI voice active (turn off anytime to use Web Speech)'
-                : isDownloading
-                ? 'Downloading AI voice into browser cache...'
                 : 'Using built-in Web Speech (0 MB)'}
             </p>
           )}
@@ -421,44 +378,23 @@ export const AiVoiceSwitch: React.FC<{
           type="button"
           role="switch"
           aria-label="AI voice"
-          aria-checked={isOn || isDownloading}
+          aria-checked={isOn}
           onClick={onToggle}
           className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-            isDownloading
-              ? 'bg-sky-600/80 border-sky-400/50'
-              : isOn
+            isOn
               ? 'bg-emerald-500 border-emerald-400/50'
               : 'bg-slate-800 border-slate-600'
           }`}
         >
           <span
             className={`inline-flex h-4 w-4 transform items-center justify-center rounded-full bg-white shadow transition-transform ${
-              isOn || isDownloading ? 'translate-x-6' : 'translate-x-1'
+              isOn ? 'translate-x-6' : 'translate-x-1'
             }`}
-          >
-            {isDownloading && <Loader2 className="h-2.5 w-2.5 animate-spin text-sky-600" />}
-          </span>
+          />
         </button>
       </div>
 
-      {isDownloading && (
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-[11px] text-sky-300 font-medium">
-            <Loader2 className="h-3 w-3 animate-spin shrink-0" />
-            <span>{formatVoiceProgressLine(downloadProgress)}</span>
-          </div>
-          {downloadProgress?.percent != null && (
-            <div className="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-sky-400 transition-all duration-200"
-                style={{ width: `${downloadProgress.percent}%` }}
-              />
-            </div>
-          )}
-        </div>
-      )}
-
-      {downloadError && !isDownloading && (
+      {downloadError && (
         <div className="flex items-center gap-1.5 text-[11px] text-rose-300 font-medium">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span>{downloadError}</span>
@@ -490,17 +426,16 @@ export const AgentVoiceSelector: React.FC<{
 }) => {
   const [isOpen, setIsOpen] = useState(false);
 
-  const selectedLabel =
+  const selectedVoiceMeta =
     userVoice === 'auto'
-      ? 'Auto (Mood-Adaptive)'
-      : ENGLISH_VOICE_CATALOG.find((v) => v.id === userVoice)?.name || 'Default';
+      ? null
+      : ENGLISH_VOICE_CATALOG.find((v) => v.id === userVoice) || null;
+  const selectedLabel = selectedVoiceMeta
+    ? `${selectedVoiceMeta.name}${selectedVoiceMeta.gender === 'male' ? ' (Male)' : ''}`
+    : 'Auto (Mood-Adaptive)';
 
-  const statusText =
-    aiVoiceState === 'downloading'
-      ? 'Downloading'
-      : aiVoiceState === 'on' || isHdEnabled
-      ? 'On'
-      : 'Off';
+  const isOn = aiVoiceState === 'on' || aiVoiceState === 'downloading' || isHdEnabled;
+  const statusText = isOn ? 'On' : 'Off';
 
   return (
     <div className={`relative inline-block text-left ${className}`}>
@@ -511,18 +446,16 @@ export const AgentVoiceSelector: React.FC<{
           className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-slate-600 hover:bg-slate-700/90 transition-all cursor-pointer"
         >
           <Volume2 className="h-3.5 w-3.5 text-indigo-400" />
-          <span className="max-w-[115px] truncate">{selectedLabel}</span>
+          <span className="max-w-[130px] truncate">{selectedLabel}</span>
           <ChevronDown className="h-3 w-3 text-slate-400" />
         </button>
 
         <button
           type="button"
-          onClick={() => onToggleHd(!isHdEnabled && aiVoiceState !== 'downloading')}
+          onClick={() => onToggleHd(!isOn)}
           title="Toggle AI voice"
           className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-all cursor-pointer ${
-            aiVoiceState === 'downloading'
-              ? 'bg-sky-500/20 border-sky-400/40 text-sky-300'
-              : isHdEnabled
+            isOn
               ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
               : 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300 hover:bg-indigo-500/25'
           }`}
@@ -532,7 +465,7 @@ export const AgentVoiceSelector: React.FC<{
       </div>
 
       {isOpen && (
-        <div className="absolute right-0 z-50 mt-1 w-56 rounded-xl border border-slate-700 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur-lg">
+        <div className="absolute right-0 z-50 mt-1 w-64 max-h-80 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur-lg">
           <div className="px-2 py-1 border-b border-slate-800 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             {agent === 'kreylis' ? 'Kreylis' : 'Byte'} Voice Style
           </div>
@@ -569,9 +502,16 @@ export const AgentVoiceSelector: React.FC<{
                   : 'text-slate-300 hover:bg-slate-800'
               }`}
             >
-              <div>
-                <div className="font-medium">{voice.name}</div>
-                <div className="text-[10px] opacity-75">{voice.description}</div>
+              <div className="min-w-0">
+                <div className="font-medium flex items-center gap-1.5">
+                  <span>{voice.name}</span>
+                  {voice.gender !== 'neutral' && (
+                    <span className="text-[10px] opacity-80">
+                      ({voice.gender === 'male' ? 'Male' : 'Female'} · {voice.accent})
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] opacity-75 truncate">{voice.description}</div>
               </div>
               {userVoice === voice.id && <Check className="h-3.5 w-3.5 shrink-0 ml-2" />}
             </button>

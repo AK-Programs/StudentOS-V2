@@ -165,6 +165,7 @@ import {
   BackgroundBeams,
   SplitTextReveal
 } from './components/ui/animatedComponents';
+import { MotionPrimitivesTextEffect } from './components/ui/WelcomeEffects';
 import { 
   AIUsageState, 
   getLocalUsageState, 
@@ -9766,20 +9767,26 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                           )}
                         </div>
                         <h1 className="text-xl sm:text-2xl font-bold font-display text-white tracking-tight">
-                          <SplitTextReveal text={`Welcome back, ${currentUser.name}`} />
+                          <MotionPrimitivesTextEffect
+                            text={`Welcome back, ${currentUser.name}`}
+                            className="justify-start"
+                            delay={0.04}
+                          />
                         </h1>
                       </div>
 
-                      {/* Authoritative Streak Card — Live persisted + server streak with reason & warning */}
-                      <button
+                      {/* Authoritative Streak Card — Live persisted + server streak with soft ambient glow */}
+                      <motion.button
                         type="button"
+                        whileHover={{ y: -2 }}
+                        whileTap={{ scale: 0.985 }}
                         onClick={() =>
                           handleTabSelect((effectiveRole as string) === 'student' ? 'study_hub' : 'leaderboard')
                         }
-                        className={`flex items-center gap-3 px-4 py-2.5 rounded-xl border shrink-0 cursor-pointer transition-colors shadow-sm text-left group ${
+                        className={`flex items-center gap-3 px-4 py-2.5 rounded-xl border shrink-0 cursor-pointer transition-all duration-300 text-left group ${
                           dashboardStreakInfo.missedYesterday
-                            ? 'bg-amber-950/50 hover:bg-amber-950/70 border-amber-500/40'
-                            : 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/80'
+                            ? 'bg-amber-950/55 hover:bg-amber-950/75 border-amber-500/45 shadow-[0_0_26px_-4px_rgba(245,158,11,0.32)] hover:shadow-[0_0_36px_-2px_rgba(245,158,11,0.5)]'
+                            : 'bg-slate-800/85 hover:bg-slate-800 border-amber-400/25 shadow-[0_0_26px_-4px_rgba(245,158,11,0.22)] hover:shadow-[0_0_34px_-2px_rgba(245,158,11,0.38)]'
                         }`}
                         title={
                           dashboardStreakInfo.missedYesterday
@@ -9787,7 +9794,7 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                             : dashboardStreakInfo.reasonWhenZero || 'View streak & consistency details'
                         }
                       >
-                        <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 shrink-0">
+                        <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-amber-500/15 text-amber-400 shrink-0 shadow-[0_0_14px_rgba(245,158,11,0.25)]">
                           <Flame className="w-5 h-5 text-amber-400" />
                         </div>
                         <div className="min-w-0">
@@ -9810,295 +9817,180 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                                 : `Best ${dashboardStreakInfo.longestStreak}d`}
                           </p>
                         </div>
-                      </button>
+                      </motion.button>
                     </div>
                   </motion.div>
 
-                  {/* Essential Action Cards Section (Role-based) */}
+                  {/* Essential Action Cards Section (Role-based, staggered Motion entrance + hover lift) */}
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                         Essential Actions
                       </h2>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5">
+                    <motion.div
+                      initial="hidden"
+                      animate="visible"
+                      variants={{
+                        hidden: {},
+                        visible: { transition: { staggerChildren: 0.045 } },
+                      }}
+                      className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5"
+                    >
                       {(effectiveRole as string) === 'student' && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('attendance_manager')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="attendance" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Attendance</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Check roll & stats</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('homework')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="homework" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Homework</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Tasks & due dates</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('notes')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="notes" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Notes</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Lecture notes</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('materials')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="materials" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Materials</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Class resources</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('ai_teacher')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="byte" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Byte AI</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Learning assistant</span>
-                            </div>
-                          </button>
+                          {[
+                            { id: 'attendance_manager', icon: 'attendance', title: 'Attendance', sub: 'Check roll & stats' },
+                            { id: 'homework', icon: 'homework', title: 'Homework', sub: 'Tasks & due dates' },
+                            { id: 'notes', icon: 'notes', title: 'Notes', sub: 'Lecture notes' },
+                            { id: 'materials', icon: 'materials', title: 'Materials', sub: 'Class resources' },
+                            { id: 'ai_teacher', icon: 'byte', title: 'Byte AI', sub: 'Learning assistant' },
+                          ].map((card) => (
+                            <motion.button
+                              key={card.id}
+                              type="button"
+                              variants={{
+                                hidden: { opacity: 0, y: 12 },
+                                visible: { opacity: 1, y: 0, transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] } },
+                              }}
+                              whileHover={{ y: -4 }}
+                              whileTap={{ scale: 0.98 }}
+                              onClick={() => handleTabSelect(card.id)}
+                              className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-blue-500/35 hover:bg-slate-800/60 hover:shadow-[0_10px_24px_-8px_rgba(59,130,246,0.25)] transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
+                            >
+                              <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
+                                <VeylentraIcon name={card.icon as any} size="sm" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-xs font-semibold text-slate-100 block truncate">{card.title}</span>
+                                <span className="text-[11px] text-slate-400 block truncate">{card.sub}</span>
+                              </div>
+                            </motion.button>
+                          ))}
                         </>
                       )}
 
                       {effectiveRole === 'teacher' && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('attendance_manager')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="attendance" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Attendance</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Mark daily roll</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('homework')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="homework" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Homework</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Assign & review</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('notes')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="notes" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Notes</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Lecture notes</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('materials')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="materials" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Materials</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Share resources</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('faculty')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="study_suite" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Faculty</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Gradebook & roster</span>
-                            </div>
-                          </button>
+                          {[
+                            { id: 'attendance_manager', icon: 'attendance', title: 'Attendance', sub: 'Mark daily roll' },
+                            { id: 'homework', icon: 'homework', title: 'Homework', sub: 'Assign & review' },
+                            { id: 'notes', icon: 'notes', title: 'Notes', sub: 'Lecture notes' },
+                            { id: 'materials', icon: 'materials', title: 'Materials', sub: 'Share resources' },
+                            { id: 'faculty', icon: 'study_suite', title: 'Faculty', sub: 'Gradebook & roster' },
+                          ].map((card) => (
+                            <motion.button
+                              key={card.id}
+                              type="button"
+                              variants={{
+                                hidden: { opacity: 0, y: 12 },
+                                visible: { opacity: 1, y: 0, transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] } },
+                              }}
+                              whileHover={{ y: -4 }}
+                              whileTap={{ scale: 0.98 }}
+                              onClick={() => handleTabSelect(card.id)}
+                              className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/35 hover:bg-slate-800/60 hover:shadow-[0_10px_24px_-8px_rgba(16,185,129,0.25)] transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
+                            >
+                              <div className="w-9 h-9 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
+                                <VeylentraIcon name={card.icon as any} size="sm" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-xs font-semibold text-slate-100 block truncate">{card.title}</span>
+                                <span className="text-[11px] text-slate-400 block truncate">{card.sub}</span>
+                              </div>
+                            </motion.button>
+                          ))}
                         </>
                       )}
 
                       {effectiveRole === 'parent' && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('parent_portal')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="user" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">My Children</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Student profiles</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('parent_portal')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="attendance" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Attendance</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Daily register</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('parent_portal')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="homework" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Homework</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Track assignments</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('whats_new')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="notification" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Notices</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Announcements</span>
-                            </div>
-                          </button>
+                          {[
+                            { key: 'children', id: 'parent_portal', icon: 'user', title: 'My Children', sub: 'Student profiles' },
+                            { key: 'attendance', id: 'parent_portal', icon: 'attendance', title: 'Attendance', sub: 'Daily register' },
+                            { key: 'homework', id: 'parent_portal', icon: 'homework', title: 'Homework', sub: 'Track assignments' },
+                            { key: 'notices', id: 'whats_new', icon: 'notification', title: 'Notices', sub: 'Announcements' },
+                          ].map((card) => (
+                            <motion.button
+                              key={card.key}
+                              type="button"
+                              variants={{
+                                hidden: { opacity: 0, y: 12 },
+                                visible: { opacity: 1, y: 0, transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] } },
+                              }}
+                              whileHover={{ y: -4 }}
+                              whileTap={{ scale: 0.98 }}
+                              onClick={() => handleTabSelect(card.id)}
+                              className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-blue-500/35 hover:bg-slate-800/60 hover:shadow-[0_10px_24px_-8px_rgba(59,130,246,0.25)] transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
+                            >
+                              <div className="w-9 h-9 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center shrink-0">
+                                <VeylentraIcon name={card.icon as any} size="sm" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-xs font-semibold text-slate-100 block truncate">{card.title}</span>
+                                <span className="text-[11px] text-slate-400 block truncate">{card.sub}</span>
+                              </div>
+                            </motion.button>
+                          ))}
                         </>
                       )}
 
                       {['coordinator', 'admin', 'super_admin'].includes(effectiveRole) && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('attendance_manager')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="attendance" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Attendance</span>
-                              <span className="text-[11px] text-slate-400 block truncate">School register</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('homework')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="homework" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Homework</span>
-                              <span className="text-[11px] text-slate-400 block truncate">School submissions</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('notes')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="notes" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Notes</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Lecture notes</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect('materials')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="materials" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">Materials</span>
-                              <span className="text-[11px] text-slate-400 block truncate">Resource vault</span>
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTabSelect(effectiveRole === 'coordinator' ? 'whats_new' : 'admin')}
-                            className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 hover:bg-slate-800/50 transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
-                          >
-                            <div className="w-9 h-9 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
-                              <VeylentraIcon name="settings" size="sm" />
-                            </div>
-                            <div className="min-w-0">
-                              <span className="text-xs font-semibold text-slate-100 block truncate">
-                                {effectiveRole === 'coordinator' ? 'Notices' : 'Admin'}
-                              </span>
-                              <span className="text-[11px] text-slate-400 block truncate">Control panel</span>
-                            </div>
-                          </button>
+                          {[
+                            { id: 'attendance_manager', icon: 'attendance', title: 'Attendance', sub: 'School register' },
+                            { id: 'homework', icon: 'homework', title: 'Homework', sub: 'School submissions' },
+                            { id: 'notes', icon: 'notes', title: 'Notes', sub: 'Lecture notes' },
+                            { id: 'materials', icon: 'materials', title: 'Materials', sub: 'Resource vault' },
+                            {
+                              id: effectiveRole === 'coordinator' ? 'whats_new' : 'admin',
+                              icon: 'settings',
+                              title: effectiveRole === 'coordinator' ? 'Notices' : 'Admin',
+                              sub: 'Control panel',
+                            },
+                          ].map((card) => (
+                            <motion.button
+                              key={card.id}
+                              type="button"
+                              variants={{
+                                hidden: { opacity: 0, y: 12 },
+                                visible: { opacity: 1, y: 0, transition: { duration: 0.24, ease: [0.16, 1, 0.3, 1] } },
+                              }}
+                              whileHover={{ y: -4 }}
+                              whileTap={{ scale: 0.98 }}
+                              onClick={() => handleTabSelect(card.id)}
+                              className="p-3.5 sm:p-4 rounded-xl bg-slate-900 border border-slate-800 hover:border-rose-500/35 hover:bg-slate-800/60 hover:shadow-[0_10px_24px_-8px_rgba(244,63,94,0.25)] transition-colors flex flex-col items-start justify-between gap-3 text-left cursor-pointer group shadow-sm"
+                            >
+                              <div className="w-9 h-9 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
+                                <VeylentraIcon name={card.icon as any} size="sm" />
+                              </div>
+                              <div className="min-w-0">
+                                <span className="text-xs font-semibold text-slate-100 block truncate">{card.title}</span>
+                                <span className="text-[11px] text-slate-400 block truncate">{card.sub}</span>
+                              </div>
+                            </motion.button>
+                          ))}
                         </>
                       )}
-                    </div>
+                    </motion.div>
                   </div>
 
                   {/* Core Metrics Summary Strip (Students only; non-students get dedicated role-scoped panel below) */}
                   {(effectiveRole as string) === 'student' && (
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                      <div
+                    <motion.div
+                      initial="hidden"
+                      animate="visible"
+                      variants={{
+                        hidden: {},
+                        visible: { transition: { staggerChildren: 0.05, delayChildren: 0.1 } },
+                      }}
+                      className="grid grid-cols-2 lg:grid-cols-4 gap-3.5"
+                    >
+                      <motion.div
+                        variants={{ hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0, transition: { duration: 0.24 } } }}
+                        whileHover={{ y: -3 }}
                         onClick={() => { setStudyHubSubTab('tasks'); handleTabSelect('study_hub'); }}
-                        className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors flex items-center justify-between cursor-pointer shadow-sm"
+                        className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 hover:border-indigo-500/35 hover:shadow-md transition-colors flex items-center justify-between cursor-pointer shadow-sm"
                       >
                         <div className="space-y-1">
                           <span className="text-xs font-medium text-slate-400">Open Tasks</span>
@@ -10109,11 +10001,13 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                         <div className="h-8 w-8 bg-indigo-500/10 border border-indigo-500/20 rounded-lg flex items-center justify-center text-indigo-400 shrink-0">
                           <CheckSquare className="w-4 h-4" />
                         </div>
-                      </div>
+                      </motion.div>
 
-                      <div
+                      <motion.div
+                        variants={{ hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0, transition: { duration: 0.24 } } }}
+                        whileHover={{ y: -3 }}
                         onClick={() => handleTabSelect('notes')}
-                        className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors flex items-center justify-between cursor-pointer shadow-sm"
+                        className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 hover:border-amber-500/35 hover:shadow-md transition-colors flex items-center justify-between cursor-pointer shadow-sm"
                       >
                         <div className="space-y-1">
                           <span className="text-xs font-medium text-slate-400">Saved Notes</span>
@@ -10124,11 +10018,13 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                         <div className="h-8 w-8 bg-amber-500/10 border border-amber-500/20 rounded-lg flex items-center justify-center text-amber-400 shrink-0">
                           <FileText className="w-4 h-4" />
                         </div>
-                      </div>
+                      </motion.div>
 
-                      <div
+                      <motion.div
+                        variants={{ hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0, transition: { duration: 0.24 } } }}
+                        whileHover={{ y: -3 }}
                         onClick={() => handleTabSelect('brain_battle')}
-                        className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors flex items-center justify-between cursor-pointer shadow-sm"
+                        className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/35 hover:shadow-md transition-colors flex items-center justify-between cursor-pointer shadow-sm"
                       >
                         <div className="space-y-1">
                           <span className="text-xs font-medium text-slate-400">Brain Battles</span>
@@ -10139,11 +10035,13 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                         <div className="h-8 w-8 bg-emerald-500/10 border border-emerald-500/20 rounded-lg flex items-center justify-center text-emerald-400 shrink-0">
                           <Trophy className="w-4 h-4" />
                         </div>
-                      </div>
+                      </motion.div>
 
-                      <div
+                      <motion.div
+                        variants={{ hidden: { opacity: 0, y: 10 }, visible: { opacity: 1, y: 0, transition: { duration: 0.24 } } }}
+                        whileHover={{ y: -3 }}
                         onClick={() => handleTabSelect('pomodoro')}
-                        className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors flex items-center justify-between cursor-pointer shadow-sm"
+                        className="p-4 sm:p-5 rounded-xl bg-slate-900 border border-slate-800 hover:border-rose-500/35 hover:shadow-md transition-colors flex items-center justify-between cursor-pointer shadow-sm"
                       >
                         <div className="space-y-1">
                           <span className="text-xs font-medium text-slate-400">Study Hours</span>
@@ -10154,8 +10052,8 @@ CRITICAL WEB GROUNDING DIRECTIVE:
                         <div className="h-8 w-8 bg-rose-500/10 border border-rose-500/20 rounded-lg flex items-center justify-center text-rose-400 shrink-0">
                           <Clock className="w-4 h-4" />
                         </div>
-                      </div>
-                    </div>
+                      </motion.div>
+                    </motion.div>
                   )}
 
                   {/* Role-Aware Engagement, Streak Recovery & Mission Engine */}

@@ -227,8 +227,10 @@ export const MotionPrimitivesTextEffect: React.FC<{
     return <span className={className}>{text}</span>;
   }
 
+  const hasCustomJustify = /\bjustify-(start|end|between|around|evenly|center)\b/.test(className);
+
   return (
-    <span className={`inline-flex flex-wrap justify-center gap-x-2 ${className}`}>
+    <span className={`inline-flex flex-wrap ${hasCustomJustify ? '' : 'justify-center'} gap-x-2 ${className}`}>
       {words.map((word, idx) => (
         <motion.span
           key={`${word}-${idx}`}
@@ -249,6 +251,28 @@ export const MotionPrimitivesTextEffect: React.FC<{
 };
 
 /**
+ * Short Magic UI confetti burst helper (guarded for reduced motion & headless runtimes)
+ */
+export function triggerCelebrationConfetti(options?: { particleCount?: number; originY?: number }) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    void confetti({
+      particleCount: options?.particleCount ?? 42,
+      spread: 72,
+      startVelocity: 26,
+      gravity: 0.85,
+      scalar: 0.85,
+      origin: { y: options?.originY ?? 0.54 },
+      colors: ['#38bdf8', '#34d399', '#fbbf24', '#818cf8'],
+      disableForReducedMotion: true,
+    });
+  } catch {
+    // ignore canvas confetti failures in headless environments
+  }
+}
+
+/**
  * DotLottie welcome arrival burst + celebratory Magic UI confetti pulse
  */
 export const WelcomeLottieBurst: React.FC<{ triggerConfetti?: boolean }> = ({
@@ -258,21 +282,8 @@ export const WelcomeLottieBurst: React.FC<{ triggerConfetti?: boolean }> = ({
 
   useEffect(() => {
     ensureDotLottieWasm();
-    if (!triggerConfetti || prefersReduced || typeof window === 'undefined') return;
-    try {
-      void confetti({
-        particleCount: 42,
-        spread: 68,
-        startVelocity: 26,
-        gravity: 0.85,
-        scalar: 0.85,
-        origin: { y: 0.56 },
-        colors: ['#38bdf8', '#34d399', '#fbbf24', '#818cf8'],
-        disableForReducedMotion: true,
-      });
-    } catch {
-      // ignore canvas confetti failures in headless environments
-    }
+    if (!triggerConfetti || prefersReduced) return;
+    triggerCelebrationConfetti({ particleCount: 44, originY: 0.56 });
   }, [prefersReduced, triggerConfetti]);
 
   if (prefersReduced) return null;

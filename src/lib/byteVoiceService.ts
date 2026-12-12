@@ -103,13 +103,9 @@ class ByteVoiceServiceWrapper {
     agentVoiceService.subscribe(() => {
       const isSpeaking = agentVoiceService.getIsSpeaking();
       const isLoading = agentVoiceService.isModelLoading();
-      const dlProgress = agentVoiceService.getDownloadProgress();
       const dlError = agentVoiceService.getDownloadError();
 
-      if (isLoading) {
-        const pct = dlProgress?.percent != null ? ` ${dlProgress.percent}%` : '';
-        this.setStatusMessage(`Downloading AI voice...${pct}`);
-      } else if (dlError) {
+      if (dlError) {
         this.setStatusMessage(dlError);
       } else if (!isSpeaking && this.statusMessage) {
         this.setStatusMessage(null);
@@ -259,12 +255,6 @@ class ByteVoiceServiceWrapper {
     const isValidPhononVoice =
       options?.voiceId && ENGLISH_VOICE_CATALOG.some((v) => v.id === options.voiceId);
     const voiceOverride = isValidPhononVoice ? (options!.voiceId as PhononVoiceId) : undefined;
-
-    if (agentVoiceService.isHdVoiceEnabled() && !agentVoiceService.hasLoadedPhonon()) {
-      const msg = 'Downloading AI voice...';
-      this.setStatusMessage(msg);
-      options?.onStatusMessage?.(msg);
-    }
 
     return agentVoiceService.speak(rawText, {
       agent: 'byte',

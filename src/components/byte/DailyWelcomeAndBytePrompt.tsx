@@ -43,6 +43,7 @@ import {
   MotionPrimitivesTextEffect,
   ReactBitsParticles,
   WelcomeLottieBurst,
+  triggerCelebrationConfetti,
 } from '../ui/WelcomeEffects';
 
 export interface DailyWelcomeAndBytePromptProps {
@@ -113,6 +114,7 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
       markDailyWelcomeShownToday(uid, todayYmd);
       setPhase('ask');
       setByteMood(streakInfo.missedYesterday ? 'warning' : 'greeting');
+      triggerCelebrationConfetti({ particleCount: 28, originY: 0.45 });
     }, WELCOME_DURATION_MS);
 
     return () => {
@@ -266,8 +268,8 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
           {/* Aceternity Spotlight & Beams + React Bits Particles + DotLottie Welcome Burst */}
           <AceternitySpotlight />
           <BackgroundBeams className="opacity-45" />
-          <ReactBitsParticles count={24} />
-          <WelcomeLottieBurst triggerConfetti={!streakInfo.missedYesterday} />
+          <ReactBitsParticles count={28} />
+          <WelcomeLottieBurst triggerConfetti />
 
           <motion.div
             initial={{ opacity: 0, y: 20, scale: 0.94 }}
@@ -290,10 +292,16 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
               <MotionPrimitivesTextEffect text={`${greeting},`} delay={0.1} />
             </div>
 
-            {/* React Bits SplitTextReveal Name */}
-            <h1 className="text-3xl sm:text-5xl font-black font-display text-white tracking-tight">
-              <SplitTextReveal text={currentUser.name} delay={0.18} stagger={0.05} />
-            </h1>
+            {/* Aceternity Spotlight Behind Name + React Bits SplitTextReveal */}
+            <div className="relative inline-flex items-center justify-center px-6 py-1">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 -inset-y-4 rounded-full bg-radial from-sky-400/30 via-cyan-400/12 to-transparent blur-2xl"
+              />
+              <h1 className="relative text-3xl sm:text-5xl font-black font-display text-white tracking-tight">
+                <SplitTextReveal text={currentUser.name} delay={0.18} stagger={0.05} />
+              </h1>
+            </div>
 
             {/* Live Streak Reward Display with Magic UI NumberTicker */}
             <motion.div
@@ -359,20 +367,25 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
-          className="fixed inset-0 z-[90] bg-slate-950/82 backdrop-blur-xl flex items-center justify-center p-4"
+          transition={{ duration: 0.28 }}
+          className="fixed inset-0 z-[90] bg-slate-950/82 backdrop-blur-xl flex items-center justify-center p-4 overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-label="Byte Daily Reminder"
         >
+          {/* Ambient Spotlight & React Bits Particles behind Byte Reminder */}
+          <AceternitySpotlight className="opacity-40" />
+          <ReactBitsParticles count={18} />
+
           <motion.div
-            initial={{ opacity: 0, scale: 0.72, x: 140, y: 180 }}
-            animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
-            exit={{ opacity: 0, scale: 0.85, x: 120, y: 140 }}
-            transition={{ type: 'spring', damping: 22, stiffness: 210 }}
+            initial={{ opacity: 0, scale: 0.88, y: 28 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.9, y: 22 }}
+            transition={{ type: 'spring', damping: 21, stiffness: 240, delay: 0.12 }}
             className={`w-full max-w-md bg-slate-900/95 border rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 relative overflow-hidden transition-colors duration-300 ${activeEmotion.palette.ringClass}`}
           >
             <BackgroundBeams className="opacity-20" />
+            <ReactBitsParticles count={10} />
 
             {/* Top Streak Row Beside Byte */}
             <div className="relative z-10 flex items-center justify-between gap-2">
@@ -418,43 +431,51 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
               </div>
             )}
 
-            {/* Animated Floating Byte Character Driven by Emotion Engine & Rive State Machine */}
+            {/* Byte floats smoothly into center first, driven by Emotion Engine & Rive State Machine */}
             <div className="relative z-10 flex flex-col items-center text-center space-y-3">
               <motion.div
-                animate={{ y: [0, -activeEmotion.motion.bobAmplitude, 0] }}
-                transition={{
-                  duration: activeEmotion.motion.bobDuration,
-                  repeat: Infinity,
-                  ease: 'easeInOut',
-                }}
-                className="w-28 h-28 flex items-center justify-center relative"
+                initial={{ opacity: 0, scale: 0.48, y: 96 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ type: 'spring', damping: 16, stiffness: 205 }}
+                className="relative"
               >
-                <div
-                  className={`absolute inset-2 rounded-full blur-xl pointer-events-none transition-colors duration-300 ${activeEmotion.palette.glowClass}`}
-                />
-                <EmotionAvatarCanvas
-                  character="byte"
-                  size={112}
-                  mood={byteMood}
-                  isSpeaking={isSpeakingVoice}
-                  onClick={() => {
-                    try {
-                      if (phase === 'briefing' && currentLine) {
-                        speakCurrentLine(currentLine);
-                      } else {
-                        setByteMood('greeting');
-                      }
-                    } catch (err: any) {
-                      showLightweightVoiceToast(err?.message || 'Getting my voice ready');
-                    }
+                <motion.div
+                  animate={{ y: [0, -activeEmotion.motion.bobAmplitude, 0] }}
+                  transition={{
+                    duration: activeEmotion.motion.bobDuration,
+                    repeat: Infinity,
+                    ease: 'easeInOut',
                   }}
-                />
+                  className="w-28 h-28 flex items-center justify-center relative"
+                >
+                  <div
+                    className={`absolute inset-2 rounded-full blur-xl pointer-events-none transition-colors duration-300 ${activeEmotion.palette.glowClass}`}
+                  />
+                  <EmotionAvatarCanvas
+                    character="byte"
+                    size={112}
+                    mood={byteMood}
+                    isSpeaking={isSpeakingVoice}
+                    onClick={() => {
+                      try {
+                        if (phase === 'briefing' && currentLine) {
+                          speakCurrentLine(currentLine);
+                        } else {
+                          setByteMood('greeting');
+                        }
+                      } catch (err: any) {
+                        showLightweightVoiceToast(err?.message || 'Getting my voice ready');
+                      }
+                    }}
+                  />
+                </motion.div>
               </motion.div>
 
               {phase === 'ask' && (
                 <motion.div
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.18, duration: 0.3 }}
                   className="space-y-4 w-full"
                 >
                   <div className="space-y-1">
@@ -473,7 +494,7 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
                     <button
                       type="button"
                       onClick={handleDeclinePrompt}
-                      className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm border border-white/10 transition-colors cursor-pointer"
+                      className="py-2.5 px-4 rounded-xl bg-slate-800/95 hover:bg-slate-700 text-slate-100 font-bold text-sm border border-slate-600/80 shadow-[0_0_20px_rgba(148,163,184,0.22)] hover:shadow-[0_0_28px_rgba(148,163,184,0.38)] transition-all cursor-pointer"
                     >
                       No
                     </button>
@@ -481,7 +502,7 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
                       disabled={loadingBriefing}
                       onClick={handleAcceptPrompt}
                       background="rgba(14, 165, 233, 0.95)"
-                      className="py-2.5 px-4 rounded-xl text-slate-950 font-black text-sm shadow-lg shadow-sky-500/25 justify-center"
+                      className="py-2.5 px-4 rounded-xl text-slate-950 font-black text-sm shadow-[0_0_24px_rgba(56,189,248,0.42)] hover:shadow-[0_0_32px_rgba(56,189,248,0.62)] transition-shadow justify-center"
                     >
                       <Check className="w-4 h-4" />
                       <span>{loadingBriefing ? 'Checking...' : 'Yes'}</span>
@@ -493,13 +514,18 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
               {phase === 'briefing' && currentLine && (
                 <motion.div
                   key={currentLine.id}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.22 }}
+                  initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  transition={{ type: 'spring', damping: 22, stiffness: 260 }}
                   onClick={handleContinueLine}
                   className="w-full text-left p-4 rounded-2xl bg-slate-950/85 border border-white/10 hover:border-sky-500/40 transition-colors cursor-pointer space-y-2.5"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.22, delay: 0.04 }}
+                    className="flex items-center justify-between gap-2"
+                  >
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider ${
                         currentLine.tone === 'urgent'
@@ -529,19 +555,34 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
                         {lineIndex + 1} / {briefingLines.length}
                       </span>
                     </div>
-                  </div>
+                  </motion.div>
 
-                  <p className="text-sm sm:text-base font-bold text-white leading-snug">
+                  <motion.p
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.26, delay: 0.1 }}
+                    className="text-sm sm:text-base font-bold text-white leading-snug"
+                  >
                     {currentLine.text}
-                  </p>
+                  </motion.p>
 
                   {currentLine.detail && (
-                    <p className="text-xs text-slate-300 leading-relaxed">
+                    <motion.p
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.26, delay: 0.18 }}
+                      className="text-xs text-slate-300 leading-relaxed"
+                    >
                       {currentLine.detail}
-                    </p>
+                    </motion.p>
                   )}
 
-                  <div className="flex items-center justify-between gap-2 pt-2">
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: 0.24 }}
+                    className="flex items-center justify-between gap-2 pt-2"
+                  >
                     {currentLine.actionTab ? (
                       <button
                         type="button"
@@ -571,7 +612,7 @@ export const DailyWelcomeAndBytePrompt: React.FC<DailyWelcomeAndBytePromptProps>
                       <span>{isLastLine ? 'Done' : 'Tap to continue'}</span>
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
-                  </div>
+                  </motion.div>
                 </motion.div>
               )}
             </div>

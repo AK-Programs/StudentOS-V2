@@ -49,7 +49,10 @@ export interface VoiceMeta {
   accent: 'American' | 'British' | 'Neutral';
   pitch: number;
   rate: number;
+  phononVoiceUrl?: string;
 }
+
+const PHONON_VOICE_BASE = 'https://huggingface.co/gradium/phonon-voices/resolve/main/voices';
 
 export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
   {
@@ -66,131 +69,144 @@ export const ENGLISH_VOICE_CATALOG: VoiceMeta[] = [
     id: 'easton',
     name: 'Easton',
     mood: 'calm',
-    description: 'Calm, grounded & composed American explanation',
+    description: 'Male · American · Calm, grounded explanation',
     gender: 'male',
     accent: 'American',
-    pitch: 0.95,
-    rate: 0.95,
+    pitch: 0.92,
+    rate: 0.96,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/LMDIYE0Oa377Qh6Z.safetensors`,
   },
   {
     id: 'micah',
     name: 'Micah',
     mood: 'calm',
-    description: 'Deep, steady American male voice for focus',
+    description: 'Male · American · Steady, clear focus tone',
     gender: 'male',
     accent: 'American',
-    pitch: 0.9,
-    rate: 0.92,
+    pitch: 0.88,
+    rate: 0.94,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/40QrMVgAxFiUnP9f.safetensors`,
   },
   {
     id: 'trevor',
     name: 'Trevor',
     mood: 'encouraging',
-    description: 'Warm, coaching British male voice for study tips',
+    description: 'Male · American · Warm, encouraging coaching',
     gender: 'male',
-    accent: 'British',
-    pitch: 0.98,
+    accent: 'American',
+    pitch: 0.9,
     rate: 0.98,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/0zLApsZfVLLNaEGl.safetensors`,
   },
   {
     id: 'russell',
     name: 'Russell',
     mood: 'serious',
-    description: 'Authoritative American male voice for reminders',
+    description: 'Male · American · Firm voice for reminders',
     gender: 'male',
     accent: 'American',
-    pitch: 0.92,
-    rate: 0.95,
+    pitch: 0.88,
+    rate: 0.96,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/_6Aslh2DxfmnRLmP.safetensors`,
   },
   {
     id: 'alfie',
     name: 'Alfie',
     mood: 'curious',
-    description: 'Enthusiastic British male voice for scientific inquiry',
+    description: 'Male · British · Crisp, engaged inquiry',
     gender: 'male',
     accent: 'British',
-    pitch: 1.05,
-    rate: 1.02,
+    pitch: 0.96,
+    rate: 1.0,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/X6NceqF285Gr04gb.safetensors`,
   },
   {
     id: 'hugh',
     name: 'Hugh',
     mood: 'calm',
-    description: 'Sophisticated British male narrator tone',
+    description: 'Male · British · Soft, composed narrator',
     gender: 'male',
     accent: 'British',
-    pitch: 0.94,
+    pitch: 0.9,
     rate: 0.96,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/YyKcxPG7iIgS3jsK.safetensors`,
   },
   {
     id: 'edwin',
     name: 'Edwin',
     mood: 'encouraging',
-    description: 'Encouraging American male mentor tone',
+    description: 'Male · British · Clear, articulate mentor',
     gender: 'male',
-    accent: 'American',
-    pitch: 0.97,
+    accent: 'British',
+    pitch: 0.92,
     rate: 0.98,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/zUCxzrOrugTSis03.safetensors`,
   },
   {
     id: 'spencer',
     name: 'Spencer',
     mood: 'alert',
-    description: 'Firm, decisive British male voice for urgent alerts',
+    description: 'Male · British · Decisive warning delivery',
     gender: 'male',
     accent: 'British',
-    pitch: 0.95,
+    pitch: 0.9,
     rate: 1.02,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/JOW0vchyswkQUMDS.safetensors`,
   },
   {
     id: 'zoey',
     name: 'Zoey',
     mood: 'excited',
-    description: 'Bright, joyful & celebratory praise',
+    description: 'Female · American · Bright celebratory praise',
     gender: 'female',
     accent: 'American',
-    pitch: 1.15,
+    pitch: 1.12,
     rate: 1.05,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/NbpkqMVS3CJeq2j8.safetensors`,
   },
   {
     id: 'harper',
     name: 'Harper',
     mood: 'encouraging',
-    description: 'Warm, empathetic & motivational guidance',
+    description: 'Female · American · Warm motivational guidance',
     gender: 'female',
     accent: 'American',
-    pitch: 1.0,
+    pitch: 1.02,
     rate: 1.0,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/4SZHfMpw-p46Ywgs.safetensors`,
   },
   {
     id: 'maeve',
     name: 'Maeve',
     mood: 'alert',
-    description: 'Sharp, urgent & clear warning delivery',
+    description: 'Female · British · Crisp warning delivery',
     gender: 'female',
     accent: 'British',
     pitch: 1.05,
-    rate: 1.1,
+    rate: 1.08,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/6PWnV0Nq4wu7RVBT.safetensors`,
   },
   {
     id: 'freya',
     name: 'Freya',
     mood: 'curious',
-    description: 'Inquisitive, thoughtful & engaging inquiry',
+    description: 'Female · British · Thoughtful inquiry',
     gender: 'female',
     accent: 'British',
-    pitch: 1.1,
+    pitch: 1.08,
     rate: 1.0,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/GgfEkEJtxZR7gnpy.safetensors`,
   },
   {
     id: 'azelma',
     name: 'Azelma',
     mood: 'serious',
-    description: 'Firm, authoritative & disciplined instruction',
+    description: 'Female · British · Authoritative instruction',
     gender: 'female',
     accent: 'British',
-    pitch: 0.88,
-    rate: 0.92,
+    pitch: 0.92,
+    rate: 0.94,
+    phononVoiceUrl: `${PHONON_VOICE_BASE}/GgfEkEJtxZR7gnpy.safetensors`,
   },
 ];
 
@@ -683,8 +699,28 @@ class AgentVoiceService {
     this.startVisualizerLoop();
 
     try {
+      let resolvedPhononVoice: string | undefined = voiceId === 'default' ? undefined : voiceId;
+      if (resolvedPhononVoice) {
+        const knownVoices = Array.isArray(this.phononInstance.voices)
+          ? this.phononInstance.voices
+          : [];
+        if (!knownVoices.includes(resolvedPhononVoice)) {
+          const meta = ENGLISH_VOICE_CATALOG.find((v) => v.id === voiceId);
+          if (meta?.phononVoiceUrl) {
+            try {
+              await this.phononInstance.addVoice(resolvedPhononVoice, meta.phononVoiceUrl);
+            } catch (addErr) {
+              console.warn(`[AgentVoiceService] Could not load Phonon voice "${voiceId}", using default:`, addErr);
+              resolvedPhononVoice = undefined;
+            }
+          } else {
+            resolvedPhononVoice = undefined;
+          }
+        }
+      }
+
       const stream = this.phononInstance.stream(text, {
-        voice: voiceId === 'default' ? undefined : voiceId,
+        voice: resolvedPhononVoice,
         signal: abortCtrl.signal,
       });
       this.activeStream = stream;
@@ -763,24 +799,46 @@ class AgentVoiceService {
     return new Promise((resolve) => {
       try {
         const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = 'en-US';
+        utterance.lang = meta.accent === 'British' ? 'en-GB' : 'en-US';
         utterance.pitch = meta.pitch;
         utterance.rate = meta.rate;
 
-        // Find closest native English voice
+        // Find closest native English voice matching gender & accent
         const voices = window.speechSynthesis.getVoices();
-        const englishVoices = voices.filter((v) => v.lang.startsWith('en'));
+        const englishVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
 
         if (englishVoices.length > 0) {
+          const isExplicitFemale = (name: string) =>
+            /female|woman|girl|zira|samantha|victoria|karen|susan|hazel|libby|sonia|aria|jenny|ava|emma|serena|kate|moira|tessa|fiona|shelley|sandy|flo/i.test(
+              name
+            );
+          const isExplicitMale = (name: string) =>
+            !isExplicitFemale(name) &&
+            /\bmale\b|david|mark|guy|ryan|christopher|eric|steffan|george|daniel|alex|fred|arthur|oliver|aaron|reed|rocko|eddy|thomas|james|brian|liam|rishi|grandpa/i.test(
+              name
+            );
+
           if (meta.gender === 'male') {
-            const male = englishVoices.find((v) => /male|david|george|daniel/i.test(v.name));
-            if (male) utterance.voice = male;
+            const preferredLocale = meta.accent === 'British' ? 'en-gb' : 'en-us';
+            const maleSameLocale = englishVoices.find(
+              (v) => v.lang.toLowerCase().startsWith(preferredLocale) && isExplicitMale(v.name)
+            );
+            const maleAnyEnglish = englishVoices.find((v) => isExplicitMale(v.name));
+            const pickedMale = maleSameLocale || maleAnyEnglish;
+            if (pickedMale) {
+              utterance.voice = pickedMale;
+            } else {
+              // If the browser only exposes generic voices, lower pitch noticeably
+              utterance.pitch = Math.min(meta.pitch, 0.78);
+            }
           } else if (meta.gender === 'female') {
-            const female = englishVoices.find((v) => /female|samantha|zira|karen|victoria/i.test(v.name));
+            const female = englishVoices.find((v) => isExplicitFemale(v.name));
             if (female) utterance.voice = female;
           } else {
             utterance.voice = englishVoices[0];
           }
+        } else if (meta.gender === 'male') {
+          utterance.pitch = Math.min(meta.pitch, 0.78);
         }
 
         // Simulate subtle audio level pulsing for visualizer

@@ -101,6 +101,17 @@ async function runTests() {
     ].sort()
   );
   assert.equal(VOICE_CATALOG.length, 14);
+  const maleVoiceIds = ['easton', 'micah', 'trevor', 'russell', 'alfie', 'hugh', 'edwin', 'spencer'];
+  for (const maleId of maleVoiceIds) {
+    const entry = ENGLISH_VOICE_CATALOG.find((v) => v.id === maleId);
+    assert.ok(entry, `Expected male voice ${maleId} in ENGLISH_VOICE_CATALOG`);
+    assert.equal(entry!.gender, 'male');
+    assert.ok(entry!.accent === 'American' || entry!.accent === 'British');
+    assert.ok(
+      entry!.phononVoiceUrl?.includes('gradium/phonon-voices') && entry!.phononVoiceUrl?.endsWith('.safetensors'),
+      `Expected real Phonon voice URL for ${maleId}`
+    );
+  }
   assert.equal(byteVoiceService.getState(), 'idle');
   assert.equal(typeof byteVoiceService.subscribeStatusMessage, 'function');
   assert.equal(typeof byteVoiceService.getPreferences, 'function');
