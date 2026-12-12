@@ -129,6 +129,8 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
           useCamera={stage.useCamera}
           gestureSensitivity={gestureSensitivity}
           onChangeGestureSensitivity={setGestureSensitivity}
+          userId={currentUser?.uid}
+          schoolId={currentUser?.schoolId}
           onOpenGuide={openGuide}
           onExitAr={() => setStage({ kind: 'welcome' })}
         />
@@ -159,6 +161,7 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
           effectiveRole={effectiveRole}
           tasks={tasks}
           gestureSensitivity={gestureSensitivity}
+          onChangeGestureSensitivity={setGestureSensitivity}
           onNavigateVeylentraTab={onNavigateVeylentraTab}
           onOpenGuide={openGuide}
           onExitAr={() => setStage({ kind: 'welcome' })}
@@ -414,12 +417,12 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                 </div>
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">Option B</div>
-                  <h3 className="text-lg font-bold text-white">3D Veylentra Spatial Workspace</h3>
+                  <h3 className="text-lg font-bold text-white">Full Veylentra Website AR</h3>
                 </div>
               </div>
 
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                Open your real authenticated Veylentra modules as floating, resizable spatial panels over your live camera view — with Learning Twin, Study Hub, real-time hand gesture controls, and an AR virtual keyboard.
+                Open the complete, real authenticated Veylentra web application directly inside your AR space — preserving your layout, menus, dialogs, forms, permissions, AR virtual keyboard typing, and two-hand transform lock.
               </p>
 
               {/* Study Focus vs Full App Navigation */}
@@ -434,11 +437,11 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold">Study Focus Layout</span>
+                    <span className="text-xs font-bold">Study Focus Website Launch</span>
                     {spatialMode === 'study_focus' && <CheckCircle2 className="w-4 h-4 text-indigo-400" />}
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Launches Learning Twin and Study Hub side-by-side in floating spatial windows over your camera feed.
+                    Launches the full interactive Veylentra app opened straight to your Study Hub &amp; Learning Twin view.
                   </p>
                 </button>
 
@@ -452,11 +455,11 @@ export const ArWorldWorkspace: React.FC<ArWorldWorkspaceProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold">Full App Spatial Navigation</span>
+                    <span className="text-xs font-bold">Complete App Navigation</span>
                     {spatialMode === 'full_app' && <CheckCircle2 className="w-4 h-4 text-indigo-400" />}
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Opens the Spatial Launcher, Learning Twin, and Study Hub with one-tap transitions to your permitted Veylentra sections.
+                    Opens your full home Dashboard with complete navigation, flashcards, assignments, dialogs, and AR Virtual Keyboard.
                   </p>
                 </button>
               </div>

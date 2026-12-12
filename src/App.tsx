@@ -624,9 +624,16 @@ export default function App() {
       window.removeEventListener('studentos_launch_tour', handleLaunchTour);
     };
   }, []);
+  const isArEmbed = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ar_embed') === '1';
+
   const [activeTab, setActiveTab] = useState<string>(() => {
     try {
       if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const arTab = params.get('ar_tab');
+        if (arTab && params.get('ar_embed') === '1') {
+          return arTab;
+        }
         const cachedRole = currentUser?.role;
         const urlIntent = parseNotificationIntentFromLocation(window.location.search, window.location.hash);
         if (urlIntent) {
@@ -656,6 +663,13 @@ export default function App() {
   const [dueCardsCount, setDueCardsCount] = useState<number>(0);
   const [studyHubSubTab, setStudyHubSubTab] = useState<'dashboard' | 'tasks' | 'planner' | 'flashcards' | 'learning_twin'>(() => {
     try {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const arSub = params.get('ar_subtab');
+        if (arSub === 'dashboard' || arSub === 'tasks' || arSub === 'planner' || arSub === 'flashcards' || arSub === 'learning_twin') {
+          return arSub;
+        }
+      }
       const saved = localStorage.getItem('s_os_studyhub_subtab');
       if (saved === 'dashboard' || saved === 'tasks' || saved === 'planner' || saved === 'flashcards' || saved === 'learning_twin') {
         return saved;
@@ -716,10 +730,11 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (isArEmbed) return;
     try {
       localStorage.setItem('s_os_studyhub_subtab', studyHubSubTab);
     } catch (_) {}
-  }, [studyHubSubTab]);
+  }, [studyHubSubTab, isArEmbed]);
 
   useEffect(() => {
     if (activeTab === 'tasks') setStudyHubSubTab('tasks');
@@ -731,8 +746,21 @@ export default function App() {
       return;
     }
 
+    if (isArEmbed && typeof window !== 'undefined' && window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage(
+          { type: 'VEYLENTRA_AR_ROUTE_CHANGED', tab: activeTab, subTab: studyHubSubTab },
+          window.location.origin
+        );
+      } catch {
+        // Ignore cross-origin errors
+      }
+    }
+
     try {
-      localStorage.setItem('s_os_active_tab', activeTab);
+      if (!isArEmbed) {
+        localStorage.setItem('s_os_active_tab', activeTab);
+      }
       presenceService.updateCurrentTab(activeTab);
       if (currentUser) {
         logTabOpen(activeTab, currentUser);
@@ -743,7 +771,19 @@ export default function App() {
         }
       }
     } catch (_) {}
-  }, [activeTab, currentUser]);
+  }, [activeTab, currentUser, isArEmbed, studyHubSubTab]);
+
+  useEffect(() => {
+    if (!isArEmbed || typeof window === 'undefined') return;
+    const onArMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.data?.type === 'VEYLENTRA_AR_NAVIGATE' && event.data?.target?.tab) {
+        handleLearningTwinNavigate(event.data.target);
+      }
+    };
+    window.addEventListener('message', onArMessage);
+    return () => window.removeEventListener('message', onArMessage);
+  }, [isArEmbed]);
 
   // Ensure Parent role always defaults to parental portal
   useEffect(() => {
@@ -1207,11 +1247,13 @@ export default function App() {
       setSelectedFlashcardDeckId(null);
     }
     setActiveTab(tab);
-    localStorage.setItem('s_os_active_tab', tab);
-    if (tab === 'whats_new') {
-      window.history.pushState(null, '', '/whats-new');
-    } else if (typeof window !== 'undefined' && (window.location.pathname === '/whats-new' || window.location.pathname === '/whats_new')) {
-      window.history.pushState(null, '', '/');
+    if (!isArEmbed) {
+      localStorage.setItem('s_os_active_tab', tab);
+      if (tab === 'whats_new') {
+        window.history.pushState(null, '', '/whats-new');
+      } else if (typeof window !== 'undefined' && (window.location.pathname === '/whats-new' || window.location.pathname === '/whats_new')) {
+        window.history.pushState(null, '', '/');
+      }
     }
     if (window.innerWidth < 1024) {
       setSidebarOpen(false);
@@ -15120,7 +15162,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
         />
       )}
 
-      {currentUser && (
+      {currentUser && !isArEmbed && (
         <DailyWelcomeAndBytePrompt
           currentUser={currentUser}
           effectiveRole={effectiveRole}
@@ -15161,7 +15203,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
       )}
 
       {/* First-Time Guided Onboarding Setup Modal */}
-      {isOnboardingModalOpen && (
+      {isOnboardingModalOpen && !isArEmbed && (
         <StudentOSOnboardingModal
           currentUser={currentUser}
           isOpen={isOnboardingModalOpen}
@@ -15174,7 +15216,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
       )}
 
       {/* Role-Aware Spotlight Product Tour */}
-      {isProductTourOpen && (
+      {isProductTourOpen && !isArEmbed && (
         <GuidedProductTour
           userRole={effectiveRole || 'student'}
           onNavigateTab={handleTabSelect}
@@ -15525,7 +15567,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
       })()}
 
       {/* Global Winter Seasonal Badge Unlock Celebration Modal */}
-      {currentUser && !isLocked && (
+      {currentUser && !isLocked && !isArEmbed && (
         <BadgeUnlockCelebrationModal
           currentUserId={currentUser.uid}
           onViewCollection={() => {
@@ -15542,7 +15584,7 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
       )}
 
       {/* Global Scholar Level-Up & Regular Academic Badge Celebration Overlays */}
-      {currentUser && !isLocked && (
+      {currentUser && !isLocked && !isArEmbed && (
         <>
           <LevelUpCelebrationModal
             currentUserId={currentUser.uid}
@@ -15560,20 +15602,22 @@ Could you please guide me step-by-step on how to solve this, explaining the theo
       )}
 
       {/* Global VYTRON Launcher (HoloLab + AR World + Simulation Sandbox) for Learning Twin cross-navigation */}
-      <VytronModal
-        isOpen={globalVytronLaunch.open}
-        initialMode={globalVytronLaunch.mode}
-        initialHoloLabModuleId={globalVytronLaunch.holoLabModuleId}
-        initialOpenArWorld={globalVytronLaunch.openArWorld}
-        currentUser={currentUser}
-        effectiveRole={effectiveRole}
-        tasks={tasks}
-        onNavigateVeylentraTab={(target) => {
-          setGlobalVytronLaunch((prev) => ({ ...prev, open: false }));
-          handleLearningTwinNavigate(target);
-        }}
-        onClose={() => setGlobalVytronLaunch((prev) => ({ ...prev, open: false }))}
-      />
+      {!isArEmbed && (
+        <VytronModal
+          isOpen={globalVytronLaunch.open}
+          initialMode={globalVytronLaunch.mode}
+          initialHoloLabModuleId={globalVytronLaunch.holoLabModuleId}
+          initialOpenArWorld={globalVytronLaunch.openArWorld}
+          currentUser={currentUser}
+          effectiveRole={effectiveRole}
+          tasks={tasks}
+          onNavigateVeylentraTab={(target) => {
+            setGlobalVytronLaunch((prev) => ({ ...prev, open: false }));
+            handleLearningTwinNavigate(target);
+          }}
+          onClose={() => setGlobalVytronLaunch((prev) => ({ ...prev, open: false }))}
+        />
+      )}
 
     </div>
   );

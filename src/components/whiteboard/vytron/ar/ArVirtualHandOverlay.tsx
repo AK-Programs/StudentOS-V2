@@ -75,28 +75,55 @@ export const ArVirtualHandOverlay: React.FC<ArVirtualHandOverlayProps> = ({
       const snap = snapshotRef.current;
       if (snap && snap.trackingActive && snap.hands.length > 0) {
         const isPinch = snap.gesture === 'pinch' || snap.gesture === 'pinch_drag';
-        const isFist = snap.gesture === 'closed_fist';
+        const isFist = snap.gesture === 'closed_fist' || snap.gesture === 'two_hand_lock';
         const isPaused = snap.paused;
         const primaryStroke = isPaused
           ? '#94a3b8'
-          : isFist
+          : snap.transformLocked || isFist
           ? '#f59e0b'
           : isPinch
           ? '#34d399'
           : '#38bdf8';
 
-        // Two-hand visual transform bridge
+        // Two-hand visual transform bridge + lock/unlock radial progress gauge
         if (snap.hands.length === 2) {
           const p0 = snap.hands[0].viewportLandmarks[9];
           const p1 = snap.hands[1].viewportLandmarks[9];
+          const mx = ((p0.x + p1.x) / 2) * w;
+          const my = ((p0.y + p1.y) / 2) * h;
+
           ctx.save();
           ctx.beginPath();
           ctx.setLineDash([6, 6]);
           ctx.moveTo(p0.x * w, p0.y * h);
           ctx.lineTo(p1.x * w, p1.y * h);
-          ctx.strokeStyle = '#818cf8';
+          ctx.strokeStyle = snap.transformLocked ? '#f59e0b' : '#818cf8';
           ctx.lineWidth = 2.5;
           ctx.stroke();
+
+          if (snap.transformState === 'lock_pending' || snap.transformState === 'unlock_pending') {
+            const pct = Math.max(0.05, Math.min(1, snap.lockProgress));
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(mx, my, 24, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(mx, my, 24, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+            ctx.strokeStyle = snap.transformState === 'lock_pending' ? '#f59e0b' : '#34d399';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 10px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(snap.transformState === 'lock_pending' ? 'LOCK' : 'OPEN', mx, my);
+          }
           ctx.restore();
         }
 
@@ -117,7 +144,7 @@ export const ArVirtualHandOverlay: React.FC<ArVirtualHandOverlayProps> = ({
             ctx.closePath();
             ctx.fillStyle = isPinch
               ? 'rgba(52, 211, 153, 0.16)'
-              : isFist
+              : snap.transformLocked || isFist
               ? 'rgba(245, 158, 11, 0.16)'
               : 'rgba(56, 189, 248, 0.15)';
             ctx.fill();
@@ -179,7 +206,11 @@ export const ArVirtualHandOverlay: React.FC<ArVirtualHandOverlayProps> = ({
         ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
         ctx.strokeStyle = primaryStroke;
         ctx.lineWidth = 2.5;
-        ctx.fillStyle = isPinch ? 'rgba(52, 211, 153, 0.24)' : 'rgba(56, 189, 248, 0.14)';
+        ctx.fillStyle = isPinch
+          ? 'rgba(52, 211, 153, 0.24)'
+          : snap.transformLocked
+          ? 'rgba(245, 158, 11, 0.18)'
+          : 'rgba(56, 189, 248, 0.14)';
         ctx.fill();
         ctx.stroke();
 
@@ -187,6 +218,13 @@ export const ArVirtualHandOverlay: React.FC<ArVirtualHandOverlayProps> = ({
         ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
         ctx.fillStyle = '#ffffff';
         ctx.fill();
+
+        if (snap.transformLocked) {
+          ctx.fillStyle = '#f59e0b';
+          ctx.font = 'bold 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('LOCKED', cx, Math.max(14, cy - ringRadius - 8));
+        }
 
         // Gesture acceptance expanding ripple (350ms)
         const sinceAccepted = now - snap.acceptedAt;

@@ -22,6 +22,7 @@ import {
   type ArGestureSnapshot,
   type ArSessionPhase,
 } from '../lib/arHandTrackingEngine';
+import type { ArGestureCalibration } from '../lib/arWorkspaceStore';
 import { requestArCameraStream, stopMediaStreamSafely } from '../lib/arCapabilityAndGestureEngine';
 
 export interface UseArCameraAndHandSessionOptions {
@@ -29,6 +30,7 @@ export interface UseArCameraAndHandSessionOptions {
   gesturesEnabled: boolean;
   gesturesPaused: boolean;
   sensitivity: number;
+  calibration?: Partial<ArGestureCalibration>;
   initialFacing?: 'user' | 'environment';
   onGestureFrame?: (snapshot: ArGestureSnapshot) => void;
 }
@@ -39,6 +41,7 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
     gesturesEnabled,
     gesturesPaused,
     sensitivity,
+    calibration,
     initialFacing = 'user',
     onGestureFrame,
   } = options;
@@ -47,7 +50,9 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
   const containerRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const snapshotRef = useRef<ArGestureSnapshot>({ ...INITIAL_GESTURE_SNAPSHOT });
-  const classifierRef = useRef<ArLandmarkGestureClassifier>(new ArLandmarkGestureClassifier({ sensitivity }));
+  const classifierRef = useRef<ArLandmarkGestureClassifier>(
+    new ArLandmarkGestureClassifier({ sensitivity, calibration })
+  );
   const onGestureFrameRef = useRef(onGestureFrame);
   const gesturesEnabledRef = useRef(gesturesEnabled);
   const gesturesPausedRef = useRef(gesturesPaused);
@@ -75,7 +80,39 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
 
   useEffect(() => {
     classifierRef.current.setSensitivity(sensitivity);
-  }, [sensitivity]);
+    if (calibration) {
+      classifierRef.current.setCalibration({
+        pointerSensitivity: calibration.pointerSensitivity ?? sensitivity,
+        ...calibration,
+      });
+    }
+  }, [sensitivity, calibration]);
+
+  const lockTransform = useCallback(() => {
+    classifierRef.current.lockTransform();
+    const nextSnap: ArGestureSnapshot = {
+      ...snapshotRef.current,
+      transformState: 'locked',
+      transformLocked: true,
+      lockProgress: 1,
+      statusMessage: 'Transform Locked — release unlock gesture or tap Unlock',
+    };
+    snapshotRef.current = nextSnap;
+    setHudSnapshot(nextSnap);
+  }, []);
+
+  const unlockTransform = useCallback(() => {
+    classifierRef.current.unlockTransform();
+    const nextSnap: ArGestureSnapshot = {
+      ...snapshotRef.current,
+      transformState: snapshotRef.current.trackingActive ? 'one_hand' : 'idle',
+      transformLocked: false,
+      lockProgress: 0,
+      statusMessage: 'Transform Unlocked — ready',
+    };
+    snapshotRef.current = nextSnap;
+    setHudSnapshot(nextSnap);
+  }, []);
 
   const stopSession = useCallback(() => {
     stopMediaStreamSafely(streamRef.current);
@@ -293,6 +330,8 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
 
             const prevGesture = snapshotRef.current.gesture;
             const prevActive = snapshotRef.current.trackingActive;
+            const prevTransformState = snapshotRef.current.transformState;
+            const prevLocked = snapshotRef.current.transformLocked;
             snapshotRef.current = snap;
 
             // Dispatch gesture actions immediately via ref callback
@@ -302,6 +341,8 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
             if (
               snap.gesture !== prevGesture ||
               snap.trackingActive !== prevActive ||
+              snap.transformState !== prevTransformState ||
+              snap.transformLocked !== prevLocked ||
               now - lastHudUpdate > 140
             ) {
               lastHudUpdate = now;
@@ -349,6 +390,9 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
     phase === 'tracking_error';
 
   const statusLabel = (() => {
+    if (hudSnapshot.transformLocked && (phase === 'hand_detected' || phase === 'tracking_ready' || phase === 'tracking_lost')) {
+      return 'Transform Locked';
+    }
     switch (phase) {
       case 'camera_requesting':
         return 'Initializing camera...';
@@ -389,5 +433,7 @@ export function useArCameraAndHandSession(options: UseArCameraAndHandSessionOpti
     switchCamera,
     retryCamera,
     stopSession,
+    lockTransform,
+    unlockTransform,
   };
 }

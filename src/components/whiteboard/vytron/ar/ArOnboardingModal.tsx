@@ -118,10 +118,10 @@ const GESTURE_GUIDE_ITEMS: GestureGuideItem[] = [
   },
   {
     id: 'closed_fist',
-    name: 'Closed Fist',
-    action: 'Freeze or lock current manipulation',
-    posture: 'Curl all four fingers and thumb into a closed fist.',
-    movement: 'Hold still to freeze object drag/rotate until you open your hand.',
+    name: 'Closed Fist / Two-Hand Lock',
+    action: '1 fist freezes live motion · 2 fists lock transform',
+    posture: 'Curl all four fingers and thumb into a closed fist (use both hands to persist Lock).',
+    movement: 'Hold 2 fists briefly (~0.5s) to lock position/scale/rotation; hold 2 open palms or tap Unlock to unlock.',
     svg: (
       <svg viewBox="0 0 80 80" className="w-14 h-14">
         <circle cx="40" cy="40" r="34" fill="#0f172a" stroke="#f59e0b" strokeWidth="1.5" />
@@ -367,10 +367,10 @@ export const ArOnboardingModal: React.FC<ArOnboardingModalProps> = ({
                 <div className="rounded-xl bg-slate-900 border border-indigo-500/30 p-4 space-y-1.5">
                   <div className="font-bold text-indigo-300 flex items-center gap-1.5">
                     <Monitor className="w-4 h-4" />
-                    Option B — 3D Veylentra
+                    Option B — Full Website AR
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Open your real, already-signed-in Veylentra workspace (Learning Twin, Study Hub, and permitted navigation) in floating spatial panels with gesture controls and an AR virtual keyboard.
+                    Use the complete, signed-in Veylentra website inside AR with pointer highlight, pinch clicking, two-finger scrolling, AR virtual keyboard typing, and two-hand transform lock.
                   </p>
                 </div>
               </div>
