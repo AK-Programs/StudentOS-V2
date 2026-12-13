@@ -12,7 +12,7 @@
  * - Mood tag parsing: [CALM], [EXCITED], [SERIOUS], [ENCOURAGING], [CURIOUS], [ALERT]
  */
 
-import { PhononTTS, type SpeechStream } from 'phonon-tts';
+import { PhononTTS, type SpeechStream } from './phonon-tts';
 
 export type AgentVoiceMood =
   | 'calm'

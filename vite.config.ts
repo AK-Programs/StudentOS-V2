@@ -132,6 +132,9 @@ export default defineConfig(() => {
     },
     build: {
       chunkSizeWarningLimit: 4000,
+      rollupOptions: {
+        external: ['phonon-tts'],
+      },
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
