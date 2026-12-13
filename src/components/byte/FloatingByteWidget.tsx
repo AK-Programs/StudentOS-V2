@@ -78,7 +78,6 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
   if (!currentUser) {
     return null;
   }
-
   const userId = currentUser.uid || currentUser.email || 'guest';
   const activeRole = effectiveRole || currentUser.role || 'student';
 
