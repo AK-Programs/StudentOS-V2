@@ -75,12 +75,8 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
   onNavigateTab,
   onOpenByteOrionModal
 }) => {
-  if (!currentUser) {
-    return null;
-  }
-
-  const userId = currentUser.uid || currentUser.email || 'guest';
-  const activeRole = effectiveRole || currentUser.role || 'student';
+  const userId = currentUser?.uid || currentUser?.email || 'guest';
+  const activeRole = effectiveRole || currentUser?.role || 'student';
 
   const [isMinimized, setIsMinimized] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
@@ -142,6 +138,8 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
   };
 
   useEffect(() => {
+    if (!currentUser) return;
+
     const unsubStatus = byteVoiceService.subscribeStatusMessage((msg) => {
       setVoiceStatusMsg(msg);
     });
@@ -156,7 +154,7 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
       clearLongPressTimers();
       byteVoiceService.stop();
     };
-  }, []);
+  }, [currentUser]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -352,6 +350,8 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
 
   // Celebrate completed personal tasks
   useEffect(() => {
+    if (!currentUser) return;
+
     const currentCompleted = tasks.filter(t => t.completed).length;
     if (currentCompleted > prevCompletedTasksCount.current) {
       setCurrentMood('celebration');
@@ -365,7 +365,11 @@ export const FloatingByteWidget: React.FC<FloatingByteWidgetProps> = ({
       setTimeout(() => setCurrentMood('idle'), 2800);
     }
     prevCompletedTasksCount.current = currentCompleted;
-  }, [tasks]);
+  }, [currentUser, tasks]);
+
+  if (!currentUser) {
+    return null;
+  }
 
   if (!isAllowedTab) {
     return null;
