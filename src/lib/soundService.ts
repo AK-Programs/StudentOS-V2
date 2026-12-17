@@ -191,6 +191,10 @@ class SoundService {
     return this.prefs.muted;
   }
 
+  public getMuted(): boolean {
+    return Boolean(this.prefs.muted);
+  }
+
   public setCategoryEnabled(cat: keyof SoundCategoryPreferences, enabled: boolean) {
     this.prefs.categories[cat] = enabled;
     this.saveToStorage();
