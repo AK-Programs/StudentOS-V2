@@ -45,7 +45,7 @@
     "phonon-tts": "latest",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-konva": "^19.3.2",
+    "react-konva": "18.2.10",
     "recharts": "^2.13.3",
     "three": "^0.187.0",
     "three-stdlib": "^2.35.14",
