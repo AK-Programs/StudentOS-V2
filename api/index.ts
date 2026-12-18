@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { isIP } from 'node:net';
+import webpush from 'web-push';
 
 /**
  * @license
@@ -2430,10 +2432,576 @@ COORDINATE RULES:
   return null;
 }
 
+const SERVERLESS_VAPID_PUBLIC_KEY =
+  'BLdXVgRSMH1XO-DH4Y8hJ5qzd-BlUw6rVC7BmoBvrTp5sbNcrO05MdgeVSSaI7MPZVl_PLJd8nbNy989mkA3Wfs';
+const SERVERLESS_BROADCAST_ROLES = new Set([
+  'teacher',
+  'faculty',
+  'coordinator',
+  'admin',
+  'super_admin',
+]);
+
+function getPushSupabaseConfig() {
+  const url = (
+    process.env.VITE_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    'https://zwpoutanhsujezglbson.supabase.co'
+  ).trim();
+  const serviceRoleKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!serviceRoleKey || isServerlessKeyInvalid(serviceRoleKey)) {
+    throw Object.assign(new Error('Supabase service role is not configured for push notifications.'), { status: 503 });
+  }
+  return {
+    url,
+    key: serviceRoleKey,
+    headers: {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+    },
+  };
+}
+
+function getPushVapidConfig() {
+  const configuredPublicKey = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+  const privateKey = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+  return {
+    publicKey: SERVERLESS_VAPID_PUBLIC_KEY,
+    privateKey,
+    configured:
+      Boolean(privateKey) &&
+      (!configuredPublicKey || configuredPublicKey === SERVERLESS_VAPID_PUBLIC_KEY),
+  };
+}
+
+function isAnonymousPushUserId(uid: string): boolean {
+  const value = uid.trim().toLowerCase();
+  return !value || ['anonymous', 'usr_anonymous', 'guest', 'user_guest'].includes(value);
+}
+
+function isPublicPushEndpoint(endpoint: URL): boolean {
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) return false;
+  const hostname = endpoint.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') || hostname.endsWith('.internal')) {
+    return false;
+  }
+  const ipVersion = isIP(hostname);
+  if (ipVersion === 4) {
+    const [a, b] = hostname.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return false;
+  } else if (ipVersion === 6 && (
+    hostname === '::1' || hostname.startsWith('fc') || hostname.startsWith('fd') || hostname.startsWith('fe80:')
+  )) {
+    return false;
+  }
+  return Boolean(hostname);
+}
+
+async function getPushActor(req: any) {
+  const result = await resolveServerlessSchoolActor(
+    req,
+    'A valid signed-in session is required for push notifications.'
+  );
+  if (!result.ok || isAnonymousPushUserId(result.actor.userId)) return null;
+  return result.actor;
+}
+
+function normalizePushAudienceToken(value: unknown): string {
+  const token = String(value || '').toLowerCase().trim();
+  if (!token || /^(all|all grades|all sections|all_grades|all_sections|everyone|none)$/.test(token)) {
+    return 'all';
+  }
+  return token.replace(/^(grade|class|section|sec)\s+/i, '').replace(/[\s_]+/g, '');
+}
+
+function expandPushRoles(targetRole: unknown, targetRoles: unknown): Set<string> {
+  const roles = [
+    ...(Array.isArray(targetRoles) ? targetRoles : []),
+    ...(targetRole ? [targetRole] : []),
+  ]
+    .map((role) => String(role || '').toLowerCase().trim())
+    .filter(Boolean);
+  if (!roles.length || roles.includes('all')) return new Set(['all']);
+
+  const expanded = new Set<string>();
+  for (const role of roles) {
+    if (role === 'faculty' || role === 'staff') {
+      ['teacher', 'coordinator', 'hod', 'admin', 'super_admin'].forEach((item) => expanded.add(item));
+    } else {
+      expanded.add(role);
+    }
+  }
+  return expanded;
+}
+
+function matchesPushAudience(subscription: any, target: {
+  targetUserId?: string;
+  targetRole?: string;
+  targetRoles?: string[];
+  targetGrade?: string;
+  targetClass?: string;
+  targetSection?: string;
+  targetSchoolId?: string;
+}) {
+  const keys = subscription.keys && typeof subscription.keys === 'object' ? subscription.keys : {};
+  const userId = String(subscription.user_id || keys.userId || '');
+  const role = String(subscription.role || keys.role || '').toLowerCase().trim();
+  const grade = normalizePushAudienceToken(subscription.grade || keys.grade);
+  const section = normalizePushAudienceToken(subscription.section || keys.section);
+  const wantedUser = String(target.targetUserId || 'all');
+  if (wantedUser !== 'all' && userId !== wantedUser) return false;
+
+  const roles = expandPushRoles(target.targetRole, target.targetRoles);
+  if (!roles.has('all') && (!role || !roles.has(role))) return false;
+  const wantedGrade = normalizePushAudienceToken(target.targetGrade || target.targetClass);
+  if (wantedGrade !== 'all' && grade !== wantedGrade) return false;
+  const wantedSection = normalizePushAudienceToken(target.targetSection);
+  if (wantedSection !== 'all' && section !== wantedSection) return false;
+  if (
+    target.targetUserId === 'all' &&
+    target.targetSchoolId &&
+    target.targetSchoolId !== 'all' &&
+    subscription.school_id &&
+    subscription.school_id !== target.targetSchoolId
+  ) return false;
+  return keys.isActive !== false;
+}
+
+async function dispatchServerlessWebPush(params: any) {
+  const cfg = getPushSupabaseConfig();
+  const vapid = getPushVapidConfig();
+  const subscriptionsUrl = `${cfg.url}/rest/v1/push_subscriptions?select=user_id,endpoint,p256dh,auth,role,grade,section,school_id,keys`;
+  const subscriptionsResponse = await fetch(subscriptionsUrl, { headers: cfg.headers });
+  if (!subscriptionsResponse.ok) {
+    const error = await subscriptionsResponse.text().catch(() => '');
+    throw Object.assign(
+      new Error(`Could not read push subscriptions (${subscriptionsResponse.status}): ${error}`),
+      { status: 502 }
+    );
+  }
+  const rows = await subscriptionsResponse.json();
+  const matched = (Array.isArray(rows) ? rows : []).filter((row: any) => {
+    try {
+      return isPublicPushEndpoint(new URL(String(row.endpoint || ''))) &&
+        matchesPushAudience(row, params);
+    } catch {
+      return false;
+    }
+  });
+  const notificationId = String(params.notificationId || `notif_${Date.now()}`);
+  if (!vapid.configured) {
+    return {
+      status: 'ok',
+      provider: 'fcm_webpush',
+      vapidConfigured: false,
+      notificationId,
+      sentCount: 0,
+      failCount: 0,
+      totalCandidates: matched.length,
+      fcmSendResult: 'VAPID_PRIVATE_KEY_NOT_CONFIGURED',
+      error: 'Set VAPID_PRIVATE_KEY and the matching VAPID_PUBLIC_KEY for Web Push delivery.',
+      deliveryLogs: [],
+    };
+  }
+
+  webpush.setVapidDetails(
+    'mailto:notifications@veylentra.app',
+    vapid.publicKey,
+    vapid.privateKey
+  );
+  const title = String(params.title || 'Veylentra Alert');
+  const body = String(params.body || params.message || '');
+  const linkTab = String(params.linkTab || 'notice_viewer');
+  const callId = String(params.callId || '');
+  const url = `/?tab=${encodeURIComponent(linkTab)}&notifId=${encodeURIComponent(notificationId)}${
+    callId ? `&callId=${encodeURIComponent(callId)}` : ''
+  }`;
+  const payload = JSON.stringify({
+    notification: { title, body, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png' },
+    data: {
+      notificationId,
+      notifId: notificationId,
+      callId,
+      title,
+      body,
+      route: linkTab,
+      linkTab,
+      type: String(params.type || 'announcement'),
+      schoolId: String(params.targetSchoolId || 'default_school'),
+      tag: String(params.tag || `veylentra-notif-${notificationId}`),
+      url,
+    },
+    title,
+    body,
+    linkTab,
+    notifId: notificationId,
+    callId,
+    type: String(params.type || 'announcement'),
+    url,
+    timestamp: Date.now(),
+  });
+  const ttlHours = Number(params.ttlHours);
+  const ttl = Number.isFinite(ttlHours)
+    ? Math.max(60, Math.min(720, ttlHours) * 3600)
+    : 86400;
+  let sentCount = 0;
+  let failCount = 0;
+  const deliveryLogs: any[] = [];
+
+  await Promise.all(matched.map(async (row: any) => {
+    const keys = row.keys && typeof row.keys === 'object' ? row.keys : {};
+    const p256dh = row.p256dh || keys.p256dh;
+    const auth = row.auth || keys.auth;
+    if (!row.endpoint || !p256dh || !auth) return;
+    try {
+      const result = await webpush.sendNotification(
+        { endpoint: row.endpoint, keys: { p256dh, auth } },
+        payload,
+        { TTL: ttl, urgency: 'high' }
+      );
+      sentCount++;
+      deliveryLogs.push({ userId: row.user_id, status: 'delivered', statusCode: result.statusCode });
+    } catch (error: any) {
+      failCount++;
+      const statusCode = Number(error?.statusCode) || 500;
+      deliveryLogs.push({ userId: row.user_id, status: 'failed', statusCode });
+      if (statusCode === 404 || statusCode === 410) {
+        await fetch(
+          `${cfg.url}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(row.endpoint)}`,
+          { method: 'DELETE', headers: cfg.headers }
+        ).catch(() => null);
+      }
+    }
+  }));
+  return {
+    status: 'ok',
+    provider: 'fcm_webpush',
+    vapidConfigured: true,
+    notificationId,
+    sentCount,
+    failCount,
+    totalCandidates: matched.length,
+    fcmSendResult: sentCount > 0 ? 'DELIVERED' : (matched.length ? 'DELIVERY_FAILED' : 'NO_TOKENS_REGISTERED'),
+    deliveryLogs,
+  };
+}
+
+async function handlePushRoutes(req: any, res: any, pathname: string, requestId: string): Promise<boolean> {
+  const method = String(req.method || 'GET').toUpperCase();
+  if (pathname === '/api/push/fcm-config' || pathname === '/api/push/vapid-public-key') {
+    if (method !== 'GET') {
+      sendJson(res, 405, { success: false, error: 'Method not allowed.', requestId });
+      return true;
+    }
+    const vapid = getPushVapidConfig();
+    sendJson(
+      res,
+      200,
+      pathname.endsWith('/vapid-public-key')
+        ? { publicKey: vapid.publicKey }
+        : {
+            vapidPublicKey: vapid.publicKey,
+            vapidConfigured: vapid.configured,
+            provider: 'fcm',
+            projectId: 'gen-lang-client-0785563242',
+          }
+    );
+    return true;
+  }
+
+  if (pathname === '/api/push/debug-status' && method === 'GET') {
+    try {
+      const cfg = getPushSupabaseConfig();
+      const result = await fetch(
+        `${cfg.url}/rest/v1/push_subscriptions?select=id`,
+        { headers: cfg.headers }
+      );
+      const vapid = getPushVapidConfig();
+      sendJson(res, result.ok ? 200 : 502, {
+        vapidConfigured: vapid.configured,
+        vapidPublicKeyPrefix: `${vapid.publicKey.slice(0, 16)}...`,
+        serviceRoleConfigured: true,
+        supabaseStatus: result.status,
+        activeSubscriptionCount: result.ok ? (await result.json()).length : null,
+        requestId,
+      });
+    } catch (error: any) {
+      sendJson(res, Number(error?.status) || 502, { success: false, error: error?.message || 'Push status check failed.', requestId });
+    }
+    return true;
+  }
+
+  const routes = new Set([
+    '/api/push/fcm-token',
+    '/api/push/fcm-token/delete',
+    '/api/push/subscribe',
+    '/api/push/unsubscribe',
+    '/api/push/send',
+    '/api/notifications/broadcast',
+  ]);
+  if (!routes.has(pathname)) return false;
+  if (method !== 'POST') {
+    sendJson(res, 405, { success: false, error: 'Method not allowed.', requestId });
+    return true;
+  }
+
+  const actor = await getPushActor(req);
+  if (!actor) {
+    sendJson(res, 401, { success: false, error: 'A valid signed-in session is required for push notifications.', requestId });
+    return true;
+  }
+  const body = (await parseJsonBody(req)) || {};
+  const cfg = getPushSupabaseConfig();
+
+  if (pathname === '/api/push/fcm-token' || pathname === '/api/push/subscribe') {
+    const subscription = body.subscription || {};
+    const endpoint = String(subscription.endpoint || '').trim();
+    const p256dh = String(subscription.keys?.p256dh || '').trim();
+    const auth = String(subscription.keys?.auth || '').trim();
+    let parsedEndpoint: URL | null = null;
+    try {
+      parsedEndpoint = new URL(endpoint);
+    } catch {}
+    if (
+      !parsedEndpoint ||
+      !isPublicPushEndpoint(parsedEndpoint) ||
+      !p256dh ||
+      !auth
+    ) {
+      sendJson(res, 400, { success: false, error: 'A valid HTTPS Web Push subscription is required.', requestId });
+      return true;
+    }
+    const deviceId = String(body.deviceId || `dev_${crypto.randomBytes(6).toString('hex')}`).slice(0, 128);
+    const existingResponse = await fetch(
+      `${cfg.url}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}&select=user_id&limit=1`,
+      { headers: cfg.headers }
+    );
+    if (!existingResponse.ok) {
+      sendJson(res, 502, { success: false, error: 'Could not verify push subscription ownership.', requestId });
+      return true;
+    }
+    const existingRows = await existingResponse.json();
+    const existingOwner = Array.isArray(existingRows) ? existingRows[0]?.user_id : null;
+    if (existingOwner && existingOwner !== actor.userId) {
+      sendJson(res, 409, { success: false, error: 'This push subscription belongs to another account.', requestId });
+      return true;
+    }
+    const now = new Date().toISOString();
+    const keys = {
+      p256dh,
+      auth,
+      userId: actor.userId,
+      deviceId,
+      deviceLabel: String(body.deviceLabel || body.userAgent || 'Web Browser').slice(0, 120),
+      role: actor.role,
+      grade: actor.grade || '',
+      section: actor.section || '',
+      schoolId: actor.schoolId || 'default_school',
+      fcmToken: String(body.fcmToken || body.token || endpoint),
+      isActive: true,
+      updatedAt: now,
+    };
+    const response = await fetch(
+      `${cfg.url}/rest/v1/push_subscriptions?on_conflict=endpoint`,
+      {
+        method: 'POST',
+        headers: {
+          ...cfg.headers,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify({
+          user_id: actor.userId,
+          endpoint,
+          device_id: deviceId,
+          p256dh,
+          auth,
+          role: actor.role,
+          grade: actor.grade || '',
+          section: actor.section || '',
+          school_id: actor.schoolId || 'default_school',
+          keys,
+          updated_at: now,
+        }),
+      }
+    );
+    if (!response.ok) {
+      const error = await response.text().catch(() => '');
+      sendJson(res, 502, { success: false, error: 'Could not save push subscription.', details: error, requestId });
+      return true;
+    }
+    sendJson(res, 200, { status: 'ok', deviceId, userId: actor.userId, tokenStored: true, requestId });
+    return true;
+  }
+
+  if (pathname === '/api/push/fcm-token/delete' || pathname === '/api/push/unsubscribe') {
+    const filters = [`user_id=eq.${encodeURIComponent(actor.userId)}`];
+    const endpoint = String(body.token || body.endpoint || '').trim();
+    const deviceId = String(body.deviceId || '').trim();
+    if (endpoint.startsWith('https://')) filters.push(`endpoint=eq.${encodeURIComponent(endpoint)}`);
+    else if (deviceId) filters.push(`device_id=eq.${encodeURIComponent(deviceId)}`);
+    const response = await fetch(
+      `${cfg.url}/rest/v1/push_subscriptions?${filters.join('&')}`,
+      { method: 'DELETE', headers: cfg.headers }
+    );
+    if (!response.ok) {
+      sendJson(res, 502, { success: false, error: 'Could not remove push subscription.', requestId });
+      return true;
+    }
+    sendJson(res, 200, { status: 'ok', requestId });
+    return true;
+  }
+
+  if (pathname === '/api/push/send') {
+    const role = String(actor.role || 'student').toLowerCase().trim();
+    const staff = ['teacher', 'faculty', 'coordinator', 'hod', 'admin', 'super_admin'].includes(role);
+    const targetUserId = String(body.targetUserId || (staff ? 'all' : actor.userId)).trim();
+    if (!staff && targetUserId !== actor.userId) {
+      sendJson(res, 403, { success: false, error: 'Students may only send push notifications to themselves.', requestId });
+      return true;
+    }
+    try {
+      const result = await dispatchServerlessWebPush(staff
+        ? body
+        : {
+            ...body,
+            targetUserId: actor.userId,
+            targetRole: 'all',
+            targetRoles: ['all'],
+            targetGrade: 'all',
+            targetSection: 'all',
+          });
+      sendJson(res, 200, { ...result, requestId });
+    } catch (error: any) {
+      sendJson(res, Number(error?.status) || 502, { success: false, error: error?.message || 'Push dispatch failed.', requestId });
+    }
+    return true;
+  }
+
+  if (!SERVERLESS_BROADCAST_ROLES.has(String(actor.role || '').toLowerCase().trim())) {
+    sendJson(res, 403, { success: false, error: 'Only faculty, coordinators, and administrators can broadcast.', requestId });
+    return true;
+  }
+  const title = String(body.title || '').trim();
+  const message = String(body.message || body.body || '').trim();
+  if (!title || !message) {
+    sendJson(res, 400, { success: false, error: 'Broadcast title and message are required.', requestId });
+    return true;
+  }
+  const allowedTargets = new Set([
+    'all', 'student', 'teacher', 'faculty', 'coordinator', 'hod', 'admin', 'super_admin',
+  ]);
+  const targetRoles = (Array.isArray(body.targetRoles) ? body.targetRoles : [body.targetRole || 'all'])
+    .map((value: unknown) => String(value || '').toLowerCase().trim())
+    .filter((value: string) => allowedTargets.has(value));
+  if (!targetRoles.length) {
+    sendJson(res, 400, { success: false, error: 'A valid target role is required.', requestId });
+    return true;
+  }
+  const targetGrade = String(body.targetGrade || body.targetClass || 'all').trim() || 'all';
+  const targetSection = String(body.targetSection || 'all').trim() || 'all';
+  const targetRole = String(body.targetRole || targetRoles[0]).toLowerCase().trim();
+  const id = String(body.id || body.notificationId || `broadcast_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`);
+  const now = new Date().toISOString();
+  const requestedTtl = Number(body.ttlHours);
+  const ttlHours = Number.isFinite(requestedTtl) ? Math.max(1, Math.min(720, requestedTtl)) : 72;
+  const linkTab = String(body.linkTab || 'notice_viewer');
+  const type = String(body.type || 'announcement');
+  const priority = String(body.priority || 'normal');
+  const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
+  const notificationPayload = {
+    id,
+    title,
+    message,
+    type,
+    priority,
+    createdAt: now,
+    expiresAt,
+    isRead: false,
+    targetUserId: 'all',
+    targetRole,
+    targetRoles,
+    targetClass: targetGrade,
+    targetGrade,
+    targetSection,
+    linkTab,
+    dedupeKey: String(body.dedupeKey || ''),
+    senderId: actor.userId,
+    senderName: actor.name,
+    senderRole: actor.role,
+  };
+  const notificationResponse = await fetch(`${cfg.url}/rest/v1/notifications`, {
+    method: 'POST',
+    headers: {
+      ...cfg.headers,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: JSON.stringify({
+      id,
+      title,
+      message,
+      content: message,
+      type,
+      user_id: null,
+      target_user_id: 'all',
+      target_class: targetGrade,
+      target_section: targetSection,
+      link_tab: linkTab,
+      is_read: false,
+      created_at: now,
+      payload: notificationPayload,
+    }),
+  });
+  if (!notificationResponse.ok) {
+    const error = await notificationResponse.text().catch(() => '');
+    sendJson(res, 502, { success: false, error: 'Could not save broadcast notification.', details: error, requestId });
+    return true;
+  }
+
+  let sentCount = 0;
+  let pushError: string | undefined;
+  try {
+    const result = await dispatchServerlessWebPush({
+      notificationId: id,
+      title,
+      body: message,
+      type,
+      linkTab,
+      targetUserId: 'all',
+      targetRole,
+      targetRoles,
+      targetClass: targetGrade,
+      targetGrade,
+      targetSection,
+      targetSchoolId: actor.schoolId,
+      ttlHours,
+    });
+    sentCount = result.sentCount;
+    if (result.error) pushError = result.error;
+  } catch (error: any) {
+    pushError = error?.message || 'Push dispatch failed.';
+  }
+  sendJson(res, 200, { success: true, id, sentCount, ...(pushError ? { pushError } : {}), requestId });
+  return true;
+}
+
 export default async function handler(req: any, res: any) {
   const url = req.url || '';
-  const pathname = url.split('?')[0];
+  const pathname = (url.split('?')[0] || '').replace(/\/+$/, '') || '/';
   const requestId = 'req_' + Math.random().toString(36).substring(2, 10);
+
+  try {
+    if (await handlePushRoutes(req, res, pathname, requestId)) return;
+  } catch (error: any) {
+    sendJson(res, Number(error?.status) || 500, {
+      success: false,
+      error: error?.message || 'Push request failed.',
+      requestId,
+    });
+    return;
+  }
 
   // 1. Health check
   if (pathname === '/api/health' || pathname === '/api/health/') {
