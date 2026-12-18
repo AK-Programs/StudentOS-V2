@@ -42,7 +42,7 @@ import { getAppNotifications, saveAppNotification, markNotificationAsRead, markA
 import { requestFCMPermission, setupFCMForegroundListener } from './lib/fcmNotifications';
 import { useContextHoldMenu, useDismissContextMenu } from './lib/useContextHoldMenu';
 import { awardStudentXP, isHalloweenBadgeDateRange } from './lib/gamification';
-import { getSavedTheme } from './lib/themeSystem';
+import { applyTheme, getSavedAccent, getSavedTheme } from './lib/themeSystem';
 import { ALL_GRADE_OPTIONS, getSectionsForGrade } from './config/academicHierarchy';
 import { StudentGamificationHub } from './components/StudentGamificationHub';
 import {
@@ -280,6 +280,9 @@ export function getUserProfileTitle(profile: UserProfile | null, effectiveRole?:
 }
 
 export default function App() {
+  useEffect(() => {
+    applyTheme(getSavedTheme(), getSavedAccent());
+  }, []);
 
   useEffect(() => {
     if (window.opener && window.location.hash.includes('access_token=')) {
@@ -1260,8 +1263,7 @@ export default function App() {
     }
   };
   
-  // Theme & Accessibility States
-  const [lightMode, setLightMode] = useState<boolean>(false);
+  // Accessibility States
   const [fontSize, setFontSize] = useState<'standard' | 'large' | 'huge'>('standard');
   const [highContrast, setHighContrast] = useState<boolean>(false);
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(() => {
@@ -1632,28 +1634,6 @@ export default function App() {
   const [newFeedbackCategory, setNewFeedbackCategory] = useState<'facilities' | 'academic' | 'events'>('facilities');
   const [newChatText, setNewChatText] = useState<string>('');
   const [joinRoomCode, setJoinRoomCode] = useState<string>('');
-
-  // Persistent Light/Dark/Auto Theme System State
-  const [themeMode, setThemeMode] = useState<'light' | 'dark' | 'auto'>(() => {
-    return (localStorage.getItem('s_os_theme') as any) || 'dark';
-  });
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (themeMode === 'light') {
-      root.classList.add('light-theme');
-    } else if (themeMode === 'dark') {
-      root.classList.remove('light-theme');
-    } else {
-      const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (systemPrefersDark) {
-        root.classList.remove('light-theme');
-      } else {
-        root.classList.add('light-theme');
-      }
-    }
-    localStorage.setItem('s_os_theme', themeMode);
-  }, [themeMode]);
 
   // AI Chat states
   const [selectedPersona, setSelectedPersona] = useState<string>('study_buddy');
@@ -7298,7 +7278,10 @@ CRITICAL WEB GROUNDING DIRECTIVE:
   };
 
   return (
-    <div className={`min-h-screen transition-colors duration-300 font-sans ${lightMode ? 'bg-slate-50 text-slate-800' : 'bg-slate-950 text-slate-100'}`}>
+    <div
+      className="min-h-screen transition-colors duration-300 font-sans"
+      style={{ background: 'var(--background)', color: 'var(--text)' }}
+    >
       
       {/* 🔒 Screen Lock Screen Overlay */}
       {isLocked && (
